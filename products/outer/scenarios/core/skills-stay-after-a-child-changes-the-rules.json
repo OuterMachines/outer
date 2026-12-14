@@ -244,11 +244,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/.outer/rules/skills-stay.md",
-              "text": "Answer plainly. [skills-stay-rule]"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/.outer/rules/skills-stay.md",
+                "text": "Answer plainly. [skills-stay-rule]"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -273,10 +277,13 @@
         },
         "match": {
           "messageIncludes": [
-            {
-              "$binding": "harness",
-              "pointer": "/outer/createTask/goal"
-            }
+            { "$binding": "harness", "pointer": "/outer/createTask/goal" },
+            "status: completed",
+            "\"path\": \"folder/.outer/rules/skills-stay.md\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 34"
           ],
           "toolName": {
             "$binding": "harness",
@@ -440,14 +447,14 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "text": "A Task below asks to change this Space's rules.",
-              "question": {
-                "passOn": {
-                  "$binding": "sk-asked"
-                }
-              }
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "A Task below asks to change this Space's rules.",
+                "question": { "passOn": { "$binding": "sk-asked" } }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -470,7 +477,12 @@
           "$binding": "sk-parent"
         },
         "match": {
-          "messageIncludes": ["showed the person what was asked"],
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":",
+            "\"replayed\": false"
+          ],
           "toolName": {
             "$binding": "harness",
             "pointer": "/turn/toolName"

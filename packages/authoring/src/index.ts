@@ -1,7 +1,16 @@
 export { tool } from "@outer/processor"
 export {
+  DISPOSABLE_JOB_BROKER,
+  placeDriverControlSocketName,
   type PlaceCapabilityReport,
+  type PlaceCapacityCharge,
   type PlaceConformanceFixture,
+  type PlaceDriverApi,
+  type PlaceDriverDeclaration,
+  type PlaceDriverHostApi,
+  type PlaceDriverPreparation,
+  type PlaceDriverPrepared,
+  type PlacePreparationInput,
   type PlaceProfile,
   type PlaceProviderApi,
   type PlaceResource,

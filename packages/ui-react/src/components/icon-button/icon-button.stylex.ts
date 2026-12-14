@@ -29,6 +29,14 @@ export const styles = stylex.create({
     boxShadow: "none",
     color: { default: t.foregroundMuted, ":hover": t.foregroundBase },
   },
+  nativePressed: {
+    borderColor: `color-mix(in srgb, ${t.foregroundBase} 30%, transparent)`,
+    backgroundColor: {
+      default: `color-mix(in srgb, ${t.foregroundBase} 22%, transparent)`,
+      ":hover": `color-mix(in srgb, ${t.foregroundBase} 27%, transparent)`,
+    },
+    color: { default: t.foregroundBase, ":hover": t.foregroundBase },
+  },
   tooltipContent: {
     display: "inline-flex",
     alignItems: "center",

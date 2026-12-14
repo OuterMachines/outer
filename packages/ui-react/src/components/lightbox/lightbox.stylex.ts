@@ -80,11 +80,13 @@ export const styles = stylex.create({
     objectFit: "contain",
     userSelect: "none",
     borderRadius: 8,
-    transitionProperty: "scale",
-    transitionDuration: "150ms",
-    transitionTimingFunction: "ease-out",
   },
-  zoomed: (zoom: number) => ({ scale: String(zoom) }),
+  imageStage: {
+    alignItems: "flex-start",
+    justifyContent: "flex-start",
+    overscrollBehavior: "contain",
+  },
+  zoomableImage: { flexShrink: 0, margin: "auto" },
   actions: {
     position: "absolute",
     top: 16,

@@ -116,7 +116,7 @@ export function copyOnEditFor(input: {
                   ? new CheckoutRefused({
                       folderId: request.folderId,
                       folders: [...cause.paths],
-                      message: `${cause.paths.join(", ")} ${cause.paths.length === 1 ? "was" : "were"} changed in the Space's folder since you read ${cause.paths.length === 1 ? "it" : "them"}, where you changed ${cause.paths.length === 1 ? "it" : "them"} without a checkout, so nothing was checked out: read ${cause.paths.length === 1 ? "it" : "each"} with task_files read and origin true, write ${cause.paths.length === 1 ? "it" : "each"} again and check out again.`,
+                      message: `${cause.paths.join(", ")} ${cause.paths.length === 1 ? "was" : "were"} changed in the Space's folder since you read ${cause.paths.length === 1 ? "it" : "them"}, where you changed ${cause.paths.length === 1 ? "it" : "them"} without a checkout, so nothing was checked out: read ${cause.paths.length === 1 ? "it" : "each"} with tools.files.task read and origin true, write ${cause.paths.length === 1 ? "it" : "each"} again and check out again.`,
                     })
                   : new FolderEditCopyFailed({
                       message: cause.message,

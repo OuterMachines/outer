@@ -267,15 +267,7 @@ export const makeRexServer = (input: { readonly root: string }) =>
         const spawned = yield* spawnProjectedCommand(
           makeProjectedCommand(
             found,
-            [
-              "server",
-              "run",
-              "--state-dir",
-              state,
-              "--restore=false",
-              "--log-level",
-              "warn",
-            ],
+            ["server", "run", "--state-dir", state, "--restore=false"],
             { environmentProjection, stdin: "ignore", cwd: home },
           ),
         )

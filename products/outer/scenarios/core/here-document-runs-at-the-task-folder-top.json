@@ -90,9 +90,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "n=six; cat <<EOF > temporary/hd-document\nhd-document-$n\nEOF\nread a b <<< 'hd string'; echo \"hd-$a-$b\" > temporary/hd-string; touch hd-new 2>/dev/null && echo hd-top-made || echo hd-top-re\"\"fused; echo \"hd-left-$(ls -A | grep -c '^sh-thd-')\""
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "n=six; cat <<EOF > temporary/hd-document\nhd-document-$n\nEOF\nread a b <<< 'hd string'; echo \"hd-$a-$b\" > temporary/hd-string; touch hd-new 2>/dev/null && echo hd-top-made || echo hd-top-re\"\"fused; echo \"hd-left-$(ls -A | grep -c '^sh-thd-')\""
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

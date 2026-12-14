@@ -85,6 +85,11 @@ export function startWithin(input: {
       input.taskId,
       input.at,
     )
+    yield* tasks.closeEndedWaits({
+      taskId: input.taskId,
+      excludeAttemptId: attemptId,
+      at: input.at,
+    })
     const inserted = yield* insertAttempt({
       attempt: {
         attemptId,
@@ -300,14 +305,11 @@ export function releaseWithin(input: {
       }
       if (changed) yield* followers(taskId, view)
       if (view.held) continue
+      if (yield* tasks.heldElsewhere(taskId)) continue
       const live = yield* liveAttemptOf(taskId)
       const release = releasesNow(view)
       if (live !== undefined) {
-        if (
-          release.pending.length > 0 &&
-          view.startsFromGates &&
-          !(yield* tasks.heldElsewhere(taskId))
-        ) {
+        if (release.pending.length > 0 && view.startsFromGates) {
           const previous = handIns.get(live.attemptId)
           handIns.set(live.attemptId, {
             attempt: live,
@@ -323,7 +325,6 @@ export function releaseWithin(input: {
         continue
       }
       if (release.now && view.startsFromGates) {
-        if (yield* tasks.heldElsewhere(taskId)) continue
         started.push(
           yield* startReleased({
             taskId,
@@ -342,7 +343,6 @@ export function releaseWithin(input: {
           revisit(taskId)
           break
         case "start":
-          if (yield* tasks.heldElsewhere(taskId)) break
           started.push(
             yield* startReleased({
               taskId,

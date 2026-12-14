@@ -1,3 +1,5 @@
+import { makeProofStore } from "@outermachines/volume"
+import { makeCommittedRanges } from "#outer/folders/committed-ranges"
 import {
   type FolderOrigin,
   type HeldAdvance,
@@ -128,6 +130,7 @@ import {
   type FolderCaptureSource,
   type FolderLeadBundleRef,
   type ManagedFileTreeEntry,
+  type ManagedFileTreeNodeEntry,
   type SpaceFolderVersion,
   type SpaceFolderVersionId,
   type SpaceFolderVersionRef,
@@ -190,6 +193,7 @@ import {
   folderBaseDeclared,
   folderBaseDigests,
   folderBaseFresh,
+  folderBasePrepared,
   type FolderBaseKey,
   folderBaseKeysIn,
   folderDiskKey,
@@ -456,6 +460,12 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
     readonly versionOnThisComputer: (
       request: FolderVersionCustodyRequest,
     ) => Effect.Effect<boolean, SpaceFolderError>
+    readonly hasPreparedVersion: (
+      request: FolderVersionCustodyRequest & {
+        readonly placeId: string
+        readonly onDisk: boolean
+      },
+    ) => Effect.Effect<boolean>
     readonly custodyArrivals: Stream.Stream<void>
     readonly preparedBundles: (
       request: FolderVersionCustodyRequest,
@@ -472,6 +482,13 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
         readonly path: string
       },
     ) => Effect.Effect<boolean, SpaceFolderError>
+    readonly committedDirectory: (
+      version: SpaceFolderVersion,
+      prefix: string,
+    ) => Effect.Effect<
+      ReadonlyArray<ManagedFileTreeNodeEntry> | undefined,
+      SpaceFolderError
+    >
     readonly spaceFolderManifest: (
       version: SpaceFolderVersion,
     ) => Effect.Effect<SpaceFolderListing, SpaceFolderError>
@@ -479,6 +496,7 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
       contentDigest: string,
       version?: SpaceFolderVersion,
     ) => Effect.Effect<string, SpaceFolderError>
+    readonly committedRanges: ReturnType<typeof makeCommittedRanges>
     readonly spaceFolderBytes: (
       contentDigest: string,
       version?: SpaceFolderVersion,
@@ -1202,6 +1220,7 @@ export type TaskMerges = {
   readonly dropBranch: (input: {
     readonly taskId: string
     readonly folderIds: ReadonlyArray<string> | undefined
+    readonly summarize?: boolean | undefined
   }) => Effect.Effect<ReadonlyArray<DroppedBranch>, FolderMergeRefused>
   readonly versions: TaskBranchVersions
 }
@@ -1334,6 +1353,7 @@ function makeRuntime(input: {
       ensureManifestContent,
       contentArriving,
       ensureManifestPaths,
+      committedDirectory,
       ensureVersionTrees,
       ensureVersionPaths,
       ensureVersionBlob,
@@ -2270,10 +2290,7 @@ function makeRuntime(input: {
         Effect.asVoid,
       ),
       takeCopySwept: taskFolders.takeCopySwept,
-      withdrawReleasedFolders: (taskIds) =>
-        Effect.forEach(taskIds, taskFolders.dropReleasedLinks, {
-          discard: true,
-        }),
+      withdrawReleasedFolders: taskFolders.withdrawReleasedFolders,
       commitTaskFiles,
       sealTaskCopies: held.sealTaskCopies,
       versionOfBranch: held.versionOfBranch,
@@ -2528,6 +2545,24 @@ function makeRuntime(input: {
       ensureVersionCustody: versionCustody.ensureVersionCustody,
       holdsVersion: versionCustody.holdsVersion,
       versionOnThisComputer,
+      hasPreparedVersion: ({ folderId, versionId, placeId, onDisk }) =>
+        folderBasePrepared(
+          {
+            foldersRoot: input.root,
+            folderId,
+            baseClass: folderBaseClassOf({
+              placeId,
+              computerId: localComputer.computerId,
+              onDisk,
+            }),
+          },
+          versionId,
+          localComputer.computerId,
+        ).pipe(
+          Effect.provideService(FileSystem, fileSystem),
+          Effect.provideService(Path, path),
+          Effect.orElseSucceed(() => false),
+        ),
       custodyArrivals: Stream.fromPubSub(custodyArrivals),
       preparedBundles: versionCustody.preparedBundles,
       bundles,
@@ -2565,6 +2600,7 @@ function makeRuntime(input: {
                 ),
               ),
             ),
+      committedDirectory,
       spaceFolderManifest: (version) =>
         ensureVersionTrees(version).pipe(
           Effect.andThen(
@@ -2580,6 +2616,16 @@ function makeRuntime(input: {
             readSpaceFolderText({ objects: input.objects, contentDigest }),
           ),
         ),
+      committedRanges: makeCommittedRanges(
+        input.content,
+        ensureVersionBlob,
+        yield* Effect.cached(
+          makeProofStore(path.join(input.root, "verified-ranges")).pipe(
+            Effect.provideService(FileSystem, fileSystem),
+            Effect.provideService(Path, path),
+          ),
+        ),
+      ),
       spaceFolderBytes: (contentDigest, version) =>
         (version === undefined
           ? Effect.void

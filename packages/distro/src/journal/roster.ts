@@ -1,4 +1,10 @@
 import {
+  taskJobStarted,
+  taskJobStopRequested,
+  taskJobReceipt,
+} from "#outer/execution-host/declared-job-kinds"
+import { computerJobGpusKind } from "#outer/execution-host/computer-job-gpus"
+import {
   journalCommandMutationStartedKind,
   journalCommandOutcomeKind,
   collectiveJournalCommandOutcomeKind,
@@ -90,6 +96,7 @@ const journalKindRoster: ReadonlyArray<JournalKind> = [
   computerPlacesOfferedKind,
   computerPlacesProvisioningKind,
   computerVmPlacesKind,
+  computerJobGpusKind,
   ...computerKinds,
   ...computerLeadKinds,
   fleetRosterIssuedKind,
@@ -100,6 +107,9 @@ const journalKindRoster: ReadonlyArray<JournalKind> = [
   ...conversationKinds,
   ...folderKinds,
   ...taskStreamKinds,
+  taskJobStarted,
+  taskJobStopRequested,
+  taskJobReceipt,
   ...raiseStreamKinds,
   taskLateDecisionKind,
   taskReadKind,

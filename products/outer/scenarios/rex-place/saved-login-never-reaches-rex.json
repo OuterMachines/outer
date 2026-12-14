@@ -152,7 +152,7 @@
         },
         "match": {
           "messageIncludes": ["[sl]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -221,9 +221,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "console.log(JSON.stringify(await tools.mcp__outer__mcp_passwords_request_password({ site: 'rex-login.example.com', username: 'rex-bot', kind: 'login', holder: 'space' })))"
+              "source": "export default async function main() { return await tools.passwords.request_password({ site: 'rex-login.example.com', username: 'rex-bot', kind: 'login', holder: 'space' }) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -370,9 +371,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Tests\", \"--focus=false\", \"--\", \"/bin/zsh\", \"-f\"] })); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.rex.rex({ args: [\"run\", \"--label\", \"Tests\", \"--focus=false\", \"--\", \"/bin/zsh\", \"-f\"] })); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -447,9 +449,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('filled', () => tools.mcp__outer__mcp_passwords_fill_login({ site: 'rex-login.example.com', username: 'rex-bot', place: 'rex', calls: [{ tool: 'rex', server: 'rex', arguments: { args: ['send', '-b', 'Tests', '--', 'rex-place-typed-{{password}}'] } }] })); await call('direct', () => tools.mcp__outer__mcp_rex_rex({ args: [\"send\", \"-b\", \"Tests\", \"--\", \"rex-place-direct-{{password}}\"] })); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('filled', () => tools.passwords.fill_login({ site: 'rex-login.example.com', username: 'rex-bot', place: 'rex', calls: [{ tool: 'rex', server: 'rex', arguments: { args: ['send', '-b', 'Tests', '--', 'rex-place-typed-{{password}}'] } }] })); await call('direct', () => tools.rex.rex({ args: [\"send\", \"-b\", \"Tests\", \"--\", \"rex-place-direct-{{password}}\"] })); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -540,10 +543,10 @@
         },
         "match": {
           "messageIncludes": [
-            "filled {",
+            "filled threw ",
             "did not type: rex never takes a saved login: a secret there is typed by the person after rex_hand_over",
-            "direct {",
-            "\"text\":\"rex never takes a saved login"
+            "direct threw rex never takes a saved login: a secret there is typed by the person after rex_hand_over",
+            "nothing was typed"
           ]
         },
         "timeoutMs": 15000
@@ -555,6 +558,30 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "filled threw " }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "did not type: rex never takes a saved login: a secret there is typed by the person after rex_hand_over"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "direct threw rex never takes a saved login: a secret there is typed by the person after rex_hand_over"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "nothing was typed" }
         }
       ]
     },

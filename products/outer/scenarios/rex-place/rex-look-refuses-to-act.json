@@ -91,7 +91,7 @@
         },
         "match": {
           "messageIncludes": ["[lr]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -160,9 +160,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('op', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"send\", \"block\": \"Tests\"})); await call('method', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"block_call\", \"block\": \"Tests\", \"method\": \"write\"})); await call('words', () => tools.mcp__outer__mcp_rex_rex_look({ args: ['send', 'rex-place-look'] })); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('op', () => tools.rex.rex_look({\"op\": \"send\", \"block\": \"Tests\"})); await call('method', () => tools.rex.rex_look({\"op\": \"block_call\", \"block\": \"Tests\", \"method\": \"write\"})); await call('words', () => tools.rex.rex_look({ args: ['send', 'rex-place-look'] })); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -186,9 +187,10 @@
         },
         "match": {
           "messageIncludes": [
-            "block_call looks only with the methods",
-            "op: expected one of",
-            "args: unknown field"
+            "op threw rex_look takes op, one of the looks it lists, with only the fields that op takes",
+            "method threw block_call looks only with the methods",
+            "words threw rex_look takes op, one of the looks it lists, with only the fields that op takes",
+            "Nothing ran."
           ]
         },
         "timeoutMs": 8000
@@ -200,6 +202,32 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "op threw rex_look takes op, one of the looks it lists, with only the fields that op takes"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "method threw block_call looks only with the methods"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "words threw rex_look takes op, one of the looks it lists, with only the fields that op takes"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "Nothing ran." }
         }
       ]
     },

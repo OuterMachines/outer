@@ -63,6 +63,7 @@ import {
 } from "#services/host-process/local-places"
 
 export type HostProcessFolderSandbox = {
+  readonly jobRenderMinor?: number
   readonly taskFolder: string
   readonly laidOutFolders?: ReadonlyArray<string>
   readonly laidOutBelow?: HostSandboxRules["laidOutBelow"]
@@ -94,23 +95,21 @@ export type HostProcessLaunchWrapper = (input: {
   readonly confinement: HostProcessLaunchConfinement
   readonly execServer: HostExecServer
 }) => Effect.Effect<
-  {
-    readonly command: string
-    readonly args: ReadonlyArray<string>
-    readonly currentArgs?: Effect.Effect<ReadonlyArray<string>>
-    readonly commandRules?: HostExecCommandRules
-    readonly mcpServer: {
-      readonly command: string
-      readonly args: ReadonlyArray<string>
-    }
-    readonly ownMcpServer?: (
-      grants: OwnMcpServerGrants,
-    ) => Effect.Effect<SandboxPrefix, HostSandboxUnavailable>
-    readonly readOnly?: SandboxPrefix
-    readonly hostsCommands?: boolean
-    readonly leavesSandbox?: boolean
-    readonly reach?: PlaceReach
-  } | null,
+  | (SandboxPrefix & {
+      readonly commandRules?: HostExecCommandRules
+      readonly mcpServer: {
+        readonly command: string
+        readonly args: ReadonlyArray<string>
+      }
+      readonly ownMcpServer?: (
+        grants: OwnMcpServerGrants,
+      ) => Effect.Effect<SandboxPrefix, HostSandboxUnavailable>
+      readonly readOnly?: SandboxPrefix
+      readonly hostsCommands?: boolean
+      readonly leavesSandbox?: boolean
+      readonly reach?: PlaceReach
+    })
+  | null,
   PlaceError,
   Scope.Scope
 >
@@ -492,15 +491,7 @@ function openHostProcessTransport(input: {
         reach: confined?.kind === "wrapped" ? confined.reach : undefined,
         processPrefix:
           confined?.kind === "wrapped"
-            ? {
-                command: confined.command,
-                args: confined.args,
-                ...(confined.currentArgs === undefined
-                  ? {}
-                  : { currentArgs: confined.currentArgs }),
-                hostsCommands: confined.hostsCommands,
-                leavesSandbox: confined.leavesSandbox === true,
-              }
+            ? confined
             : confined === undefined &&
                 input.profile.confinementClass === "unconfined"
               ? null
@@ -588,6 +579,18 @@ function openHostProcessTransport(input: {
         yield* Scope.close(processScope, Exit.fail(reason))
         yield* Ref.set(status, "stopped")
       })
+    const processes =
+      opened.processPrefix === undefined
+        ? undefined
+        : hostProcess(
+            server,
+            opened.processPrefix,
+            opened.mcpServers,
+            opened.processPrefix?.hostsCommands === true
+              ? processScope
+              : undefined,
+            leavesSandbox(opened.processPrefix),
+          )
     const resource: Types.Mutable<
       Omit<PlaceResource, "request"> & {
         readonly value: HostProcessPlaceValue
@@ -627,18 +630,7 @@ function openHostProcessTransport(input: {
         opened.readOnly === undefined
           ? undefined
           : hostReadOnlyProcess(server, opened.readOnly),
-      startProcess:
-        opened.processPrefix === undefined
-          ? undefined
-          : hostProcess(
-              server,
-              opened.processPrefix,
-              opened.mcpServers,
-              opened.processPrefix?.hostsCommands === true
-                ? processScope
-                : undefined,
-              leavesSandbox(opened.processPrefix),
-            ),
+      startProcess: processes?.start,
       keptToolServer:
         opened.processPrefix === undefined
           ? undefined
@@ -669,6 +661,9 @@ function openHostProcessTransport(input: {
     }
     if (opened.processPrefix?.hostsCommands === true)
       resource.confinesCommands = true
+    if (processes?.lookup) resource.lookupExecutable = processes.lookup
+    if (processes?.render) resource.verifyJobRenderNode = processes.render
+    if (processes?.prepare) resource.prepareCommands = processes.prepare
     if (
       opened.processPrefix !== undefined &&
       leavesSandbox(opened.processPrefix)
@@ -678,8 +673,8 @@ function openHostProcessTransport(input: {
   })
 }
 
-function leavesSandbox(prefix: { readonly leavesSandbox: boolean } | null) {
-  return prefix === null || prefix.leavesSandbox
+function leavesSandbox(prefix: { readonly leavesSandbox?: boolean } | null) {
+  return prefix === null || prefix.leavesSandbox === true
 }
 
 function wrappedLaunch(input: {

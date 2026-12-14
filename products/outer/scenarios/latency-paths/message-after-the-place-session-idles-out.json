@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "latency-paths",
-    "shows": "After its place session idled out while its harness session was kept, the quiet Task is sent the person's next message, which is answered with a file write that runs in a place session opened again, then a reply: the request carries the first reply, the Task's second Attempt runs in the sandbox and ends completed",
+    "shows": "After the Place session closes for idleness, the next message reaches the kept harness with its first reply. The second Attempt finds the first file intact, writes a different file in the same Folder and finishes in the sandbox.",
     "reports": [
       {
         "step": "im-latency",
@@ -129,6 +129,23 @@
       ]
     },
     {
+      "id": "im-first-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "ic-task" },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            { "$binding": "harness", "pointer": "/native/writeA/path" }
+          ]
+        },
+        "equals": { "$binding": "harness", "pointer": "/native/writeA/content" }
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
+    },
+    {
       "id": "im-command",
       "operation": "model.respond",
       "input": {
@@ -137,7 +154,7 @@
         },
         "actions": {
           "$binding": "harness",
-          "pointer": "/native/writeA/actions"
+          "pointer": "/native/writeB/actions"
         }
       },
       "assert": [
@@ -175,6 +192,23 @@
           }
         }
       ]
+    },
+    {
+      "id": "im-second-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "ic-task" },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            { "$binding": "harness", "pointer": "/native/writeB/path" }
+          ]
+        },
+        "equals": { "$binding": "harness", "pointer": "/native/writeB/content" }
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
     },
     {
       "id": "im-answer-two",

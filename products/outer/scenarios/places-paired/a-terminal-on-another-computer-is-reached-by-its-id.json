@@ -73,7 +73,7 @@
         },
         "match": {
           "messageIncludes": ["[pt]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -96,24 +96,20 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": {
-                "$concat": [
-                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
-                  "await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'ptbox', place: '",
-                  {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      {
-                        "$binding": "paired-second-computer"
-                      }
-                    ]
-                  },
-                  "' })); store('pt', id(out[0])); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pt'), text: 'cd temporary && export PT=pt-$((6*7)) && echo pt-on-$(uname -s) $PWD', keys: ['Enter'] }));",
-                  " console.log(out.join(' | '))"
-                ]
-              }
+              "source": "export default async function main({ label, place, text }) { const opened = await tools.terminals.terminal_open({ label, place }); const terminal = opened.content[0].text.match(/\\bt-[a-z0-9]{6}\\b/)?.[0]; if (!terminal) throw new Error('Missing terminal ID'); store('terminal', terminal); const sent = await tools.terminals.terminal_send({ terminal, text, keys: ['Enter'] }); return 'opened ' + JSON.stringify(opened) + ' | set ' + JSON.stringify(sent) }",
+              "input": {
+                "label": "ptbox",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                },
+                "text": "cd temporary && export PT=pt-$((6*7)) && echo pt-on-$(uname -s) $PWD"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -236,15 +232,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": {
-                "$concat": [
-                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
-                  "await call('echoed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pt'), text: 'echo \"[$PT]\"', keys: ['Enter'] })); await call('listed', () => tools.mcp__outer__mcp_terminals_terminal_list({}));",
-                  " console.log(out.join(' | '))"
-                ]
-              }
+              "source": "export default async function main() { const echoed = await tools.terminals.terminal_send({ terminal: load('terminal'), text: 'echo \"[$PT]\"', keys: ['Enter'] }); const listed = await tools.terminals.terminal_list({}); return 'echoed ' + JSON.stringify(echoed) + ' | listed ' + JSON.stringify(listed) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -426,9 +417,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('read', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('pt') })); console.log(out.join(' | '))"
+              "source": "export default async function main() { return 'read ' + JSON.stringify(await tools.terminals.terminal_read({ terminal: load('terminal') })) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -516,15 +508,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": {
-                "$concat": [
-                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
-                  "await call('away', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pt'), text: 'touch pt-after-stop', keys: ['Enter'] }));",
-                  " console.log(out.join(' | '))"
-                ]
-              }
+              "source": "export default async function main() { try { await tools.terminals.terminal_send({ terminal: load('terminal'), text: 'touch pt-after-stop', keys: ['Enter'] }) } catch (error) { return 'away ' + error.message } throw new Error('Sending to an offline terminal unexpectedly succeeded') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -574,9 +561,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "ls temporary/pt-after-stop pt-after-stop 2>&1; echo pt-none-$?"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "ls temporary/pt-after-stop pt-after-stop 2>&1; echo pt-none-$?"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

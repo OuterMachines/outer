@@ -1,3 +1,6 @@
+import { taskHasJobs } from "#outer/execution-host/declared-job-store"
+import { blockingHandlesOfTask } from "#outer/handles/store"
+import { OUTER_JOB_HANDLE_SERVER_ID } from "@outer/gate/contracts/handles"
 import { PREWARM_PLUGIN_ID } from "@outer/gate/contracts/space-declaration"
 import { latestTaskPlaceBinding } from "#outer/place/repository"
 import { TaskCopyPlaces } from "#outer/folders/copy-on-edit/task-copy-places"
@@ -7,7 +10,6 @@ import {
   type TaskTrigger,
 } from "@outer/gate/contracts/task-trigger"
 import type { CommittedExecutionSelection } from "@outer/gate/contracts/execution-selection"
-import type { TaskPlaceEntry } from "@outer/gate/contracts/place"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
 import type { FleetFactRef } from "@outer/gate/contracts/fleet-fact"
 import { typedByPerson } from "#outer/conversation/typed-by-person"
@@ -79,6 +81,7 @@ import { TaskHolders } from "#outer/lead/task-holders"
 import {
   Clock,
   Data,
+  Duration,
   Effect,
   Context as EffectContext,
   Exit,
@@ -183,7 +186,10 @@ import {
   rulesNotAppliedText,
 } from "#outer/task/core/rules-refused"
 import { parentTaskIdOf } from "#outer/task/core/task-parent"
-import { asksItsCreatorToDecide } from "#outer/task/core/asked-questions"
+import {
+  asksItsCreatorToDecide,
+  attemptAsksPersonQuestion,
+} from "#outer/task/core/asked-questions"
 import {
   listTaskViewOutputs,
   projectTaskView,
@@ -321,10 +327,6 @@ export type TaskCommandServiceApi = {
   readonly recordExecutionSelection: (input: {
     readonly taskId: string
     readonly executionSelection: CommittedExecutionSelection
-  }) => TaskCommandEffect<TaskRecord>
-  readonly recordPlacesInUse: (input: {
-    readonly taskId: string
-    readonly list: ReadonlyArray<TaskPlaceEntry> | undefined
   }) => TaskCommandEffect<TaskRecord>
   readonly followDeclaration: (input: {
     readonly taskId: string
@@ -1312,10 +1314,13 @@ export const taskCommandServiceLayer = Layer.effectContext(
           )
         : Effect.void
 
+    const SETTLE_SEAL_WITHIN = Duration.seconds(45)
+
     const sealedBeforeSettling = (
       taskId: string,
       succeeded: boolean,
       which: "all" | "unsealed",
+      within?: Duration.Input,
     ) =>
       Effect.gen(function* () {
         if (
@@ -1330,7 +1335,22 @@ export const taskCommandServiceLayer = Layer.effectContext(
           task.value.settlement?.lifecycle === "terminal"
         )
           return null
-        return yield* sealCopies(task.value, { which })
+        const sealing = sealCopies(task.value, { which })
+        if (within === undefined) return yield* sealing
+        const gathered = yield* sealing.pipe(Effect.timeoutOption(within))
+        if (Option.isSome(gathered)) return gathered.value
+        yield* Effect.logWarning(
+          "Sealing a Task's edit copies before settling timed out.",
+          { taskId, waitedMs: Duration.toMillis(within) },
+        )
+        return yield* Effect.fail(
+          new TaskCommandPolicyError({
+            taskId,
+            operation: "sealEditCopies",
+            reason:
+              "busy: Sealing this Task's edit copies took too long, so it was not settled. Try again in a moment.",
+          }),
+        )
       })
 
     const getRequiredStoredTask = (taskId: string) =>
@@ -1715,13 +1735,15 @@ export const taskCommandServiceLayer = Layer.effectContext(
       }
     }
 
-    const endsDone = (task: TaskRecord) =>
+    const endsDone = (task: TaskRecord, ignoreOwnSettle = false) =>
       Effect.gen(function* () {
         if (task.standing === true || task.external !== undefined) return false
         const latest = latestOwnAttempt(task)
         if (latest === undefined) return false
         if ((yield* waitingMergesOf(task.taskId)).length > 0) return true
-        const request = yield* turnEndRequestOf(latest.attemptId)
+        const request = ignoreOwnSettle
+          ? undefined
+          : yield* turnEndRequestOf(latest.attemptId)
         if (
           task.executor?.kind === "program" ||
           request?.settle === true ||
@@ -1742,13 +1764,15 @@ export const taskCommandServiceLayer = Layer.effectContext(
         ),
       )
 
-    const askedToSettle = (task: TaskRecord) =>
+    const askedToSettle = (task: TaskRecord, ignoreOwnSettle = false) =>
       Effect.gen(function* () {
         if (task.standing === true && task.declaration !== undefined)
           return false
         const latest = latestOwnAttempt(task)
         if (latest === undefined) return false
-        const request = yield* turnEndRequestOf(latest.attemptId)
+        const request = ignoreOwnSettle
+          ? undefined
+          : yield* turnEndRequestOf(latest.attemptId)
         return (
           request?.settle === true ||
           (yield* settleRequestOf(task.taskId)) !== null
@@ -1765,9 +1789,13 @@ export const taskCommandServiceLayer = Layer.effectContext(
         ),
       )
 
-    const endsItself = (task: TaskRecord) =>
+    const endsItself = (task: TaskRecord, ignoreOwnSettle = false) =>
       Effect.gen(function* () {
-        if (task.standing !== true || task.declaration !== undefined)
+        if (
+          ignoreOwnSettle ||
+          task.standing !== true ||
+          task.declaration !== undefined
+        )
           return false
         const latest = latestOwnAttempt(task)
         if (latest === undefined) return false
@@ -1819,6 +1847,7 @@ export const taskCommandServiceLayer = Layer.effectContext(
       readonly final?: boolean | undefined
       readonly endsStanding?: true | undefined
       readonly tellsCreator?: true | undefined
+      readonly asksStillOpen?: true | undefined
     }) =>
       Effect.gen(function* () {
         if (
@@ -1827,11 +1856,12 @@ export const taskCommandServiceLayer = Layer.effectContext(
           (input.attempt ?? input.task.attempts.at(-1)) === undefined
         )
           return false
+        const ignoreOwnSettle = input.asksStillOpen === true
         if (input.outcome === "succeeded") {
           if ((yield* SettlementGathered)?.unmerged?.next === "keep")
             return true
           if (
-            (yield* endsItself(input.task)) ||
+            (yield* endsItself(input.task, ignoreOwnSettle)) ||
             (yield* personEndsStanding(input.task))
           )
             return false
@@ -1843,7 +1873,7 @@ export const taskCommandServiceLayer = Layer.effectContext(
           (input.final !== true &&
             input.outcome === "succeeded" &&
             input.attempt !== undefined &&
-            (yield* endsDone(input.task)))
+            (yield* endsDone(input.task, ignoreOwnSettle)))
         )
       })
 
@@ -1884,6 +1914,56 @@ export const taskCommandServiceLayer = Layer.effectContext(
         }
       })
 
+    const settlementBlockers = (taskId: string) =>
+      Effect.all([
+        taskHasJobs(taskId).pipe(
+          Effect.provideService(SqliteGatewayDatabase, sqlite),
+        ),
+        blockingHandlesOfTask(sqlite, taskId),
+      ]).pipe(
+        Effect.map(([jobs, handles]) => ({ jobs, handles })),
+        Effect.mapError(
+          (cause) =>
+            new TaskCommandPolicyError({
+              taskId,
+              operation: "settleTask",
+              reason: cause.message,
+              cause,
+            }),
+        ),
+      )
+
+    const hasRunningJobs = (taskId: string) =>
+      settlementBlockers(taskId).pipe(
+        Effect.map(({ jobs, handles }) => jobs || handles.length > 0),
+      )
+
+    const settlementBlockedReason = (
+      blockers: Effect.Success<ReturnType<typeof settlementBlockers>>,
+    ) => {
+      const hasJobProcess =
+        blockers.jobs ||
+        blockers.handles.some(
+          (row) => row.handle.serverId === OUTER_JOB_HANDLE_SERVER_ID,
+        )
+      const otherHandles = blockers.handles.filter(
+        (row) => row.handle.serverId !== OUTER_JOB_HANDLE_SERVER_ID,
+      )
+      if (hasJobProcess && otherHandles.length === 0)
+        return "processes_running: You still have a process Outer started running, so you did not settle. Wait for it to finish or stop it with the tool that started it. Then settle again."
+      if (otherHandles.length > 0 && !hasJobProcess) {
+        const named = otherHandles
+          .map((row) =>
+            row.handle.label === null
+              ? `${row.handle.kind} handle ${row.handle.handleId}`
+              : `${row.handle.kind} handle ${row.handle.handleId} (${row.handle.label})`,
+          )
+          .join(", ")
+        return `processes_running: You still have an active handle that blocks settlement (${named}), so you did not settle. Wait for it to finish or close it with the tool that started it. Then settle again.`
+      }
+      return "processes_running: You still have a process or handle Outer started active, so you did not settle. Wait for it to finish or stop or close it with the tool that started it. Then settle again."
+    }
+
     const settledTelling = (
       input: {
         readonly decision: Extract<TaskProgressDecision, { kind: "settle" }>
@@ -1914,6 +1994,25 @@ export const taskCommandServiceLayer = Layer.effectContext(
                 ...input.decision,
                 summary: `${input.decision.summary}\n\n${leftBehind.said}`,
               }
+        const staysOpen = yield* keepsOpenWhenSettled({
+          task: input.task,
+          outcome: input.decision.outcome,
+          attempt: input.decision.attempt,
+          final: input.final,
+          endsStanding: input.endsStanding,
+          tellsCreator: input.tellsCreator,
+          asksStillOpen: input.decision.asksStillOpen,
+        })
+        if (decision.outcome === "succeeded" && !staysOpen) {
+          const blockers = yield* settlementBlockers(input.task.taskId)
+          if (blockers.jobs || blockers.handles.length > 0) {
+            return yield* new TaskCommandPolicyError({
+              taskId: input.task.taskId,
+              operation: "settleTask",
+              reason: settlementBlockedReason(blockers),
+            })
+          }
+        }
         const canceledBy =
           input.decision.outcome === "canceled"
             ? (input.canceledBy ??
@@ -1976,14 +2075,6 @@ export const taskCommandServiceLayer = Layer.effectContext(
         const revisedAttemptId =
           input.decision.attempt?.attemptId ??
           input.task.attempts.at(-1)?.attemptId
-        const staysOpen = yield* keepsOpenWhenSettled({
-          task: input.task,
-          outcome: input.decision.outcome,
-          attempt: input.decision.attempt,
-          final: input.final,
-          endsStanding: input.endsStanding,
-          tellsCreator: input.tellsCreator,
-        })
         const decided = settlementForDecision({
           ...input,
           decision,
@@ -2142,10 +2233,33 @@ export const taskCommandServiceLayer = Layer.effectContext(
             decision: { kind: "open" } as const,
           }
         if (decision.kind !== "settle") return { task: input.task, decision }
+        const ignoreOwnSettle = decision.asksStillOpen === true
+        const asksAboveOnOpenQuestion =
+          decision.asksStillOpen === true &&
+          (yield* endsDone(persistedTaskRecord(input.task), ignoreOwnSettle)) &&
+          decision.attempt !== undefined &&
+          (yield* attemptAsksPersonQuestion({
+            database: sqlite,
+            taskId: input.task.taskId,
+            attemptId: decision.attempt.attemptId,
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TaskCommandPolicyError({
+                  taskId: input.task.taskId,
+                  operation: "attemptAsksPersonQuestion",
+                  reason: cause.message,
+                  cause,
+                }),
+            ),
+          ))
         const decidedAbove =
           decision.asksStillOpen === true &&
-          ((yield* endsDone(persistedTaskRecord(input.task))) ||
-            (yield* askedToSettle(persistedTaskRecord(input.task))))
+          (asksAboveOnOpenQuestion ||
+            (yield* askedToSettle(
+              persistedTaskRecord(input.task),
+              ignoreOwnSettle,
+            )))
         const tellsCreator =
           decision.asksStillOpen === true &&
           !decidedAbove &&
@@ -2166,6 +2280,26 @@ export const taskCommandServiceLayer = Layer.effectContext(
             ),
           ))
         if (decision.asksStillOpen === true && !decidedAbove && !tellsCreator)
+          return { task: input.task, decision: { kind: "open" } as const }
+        const final =
+          decision.attempt !== undefined &&
+          callEndedIn({
+            turns: input.task.content.turns,
+            attemptId: decision.attempt.execution.attemptRef.attemptId,
+          }) !== undefined
+        const staysOpen = yield* keepsOpenWhenSettled({
+          task: persistedTaskRecord(input.task),
+          outcome: decision.outcome,
+          attempt: decision.attempt,
+          final,
+          ...(tellsCreator ? { tellsCreator: true as const } : {}),
+          asksStillOpen: decision.asksStillOpen,
+        })
+        if (
+          decision.outcome === "succeeded" &&
+          !staysOpen &&
+          (yield* hasRunningJobs(input.task.taskId))
+        )
           return { task: input.task, decision: { kind: "open" } as const }
         if (decision.asksStillOpen === true && decision.attempt !== undefined) {
           const attempt = decision.attempt
@@ -2228,12 +2362,7 @@ export const taskCommandServiceLayer = Layer.effectContext(
           recordedAt: input.recordedAt ?? new Date().toISOString(),
           metadata: input.metadata,
           ...(tellsCreator ? { tellsCreator: true as const } : {}),
-          final:
-            decision.attempt !== undefined &&
-            callEndedIn({
-              turns: input.task.content.turns,
-              attemptId: decision.attempt.execution.attemptRef.attemptId,
-            }) !== undefined,
+          final,
         })
         return { task, decision }
       })
@@ -2651,12 +2780,14 @@ export const taskCommandServiceLayer = Layer.effectContext(
           return gathered
         const program = task.executor?.kind === "program"
         if (
-          (decision.asksStillOpen === true && !(yield* askedToSettle(task))) ||
+          (decision.asksStillOpen === true &&
+            !(yield* askedToSettle(task, true))) ||
           (yield* keepsOpenWhenSettled({
             task,
             outcome: decision.outcome,
             attempt: decision.attempt,
             final: false,
+            asksStillOpen: decision.asksStillOpen,
           }))
         )
           return gathered
@@ -3208,33 +3339,6 @@ export const taskCommandServiceLayer = Layer.effectContext(
           )
         })
 
-    const recordPlacesInUse: TaskCommandServiceApi["recordPlacesInUse"] = (
-      input,
-    ) =>
-      Effect.gen(function* () {
-        const task = yield* getRequiredStoredTask(input.taskId)
-        const { list: _list, pinnedAt: _pinnedAt, ...kept } = task.place ?? {}
-        const was = task.place?.list
-        if (
-          input.list === undefined
-            ? was === undefined
-            : was !== undefined &&
-              canonicalJson(input.list) === canonicalJson(was)
-        )
-          return task
-        const place =
-          input.list === undefined
-            ? kept
-            : { ...kept, list: input.list, pinnedAt: nowIso() }
-        const { place: _place, ...unplaced } = task
-        return yield* recordTask(
-          decodeTaskRecordRevision(
-            task,
-            Object.keys(place).length === 0 ? unplaced : { ...task, place },
-          ),
-        )
-      })
-
     const followDeclaration: TaskCommandServiceApi["followDeclaration"] = (
       input,
     ) =>
@@ -3763,7 +3867,6 @@ export const taskCommandServiceLayer = Layer.effectContext(
       recordAuthorityState,
       ensureAuthorityGrant,
       recordExecutionSelection,
-      recordPlacesInUse,
       followDeclaration,
       followSettledTask,
       replaceTriggers,
@@ -4270,8 +4373,6 @@ export const taskCommandServiceLayer = Layer.effectContext(
         commandCommit([input.taskId], commands.ensureAuthorityGrant(input)),
       recordExecutionSelection: (input) =>
         commandCommit([input.taskId], commands.recordExecutionSelection(input)),
-      recordPlacesInUse: (input) =>
-        commandCommit([input.taskId], commands.recordPlacesInUse(input)),
       followDeclaration: (input) =>
         commandCommit([input.taskId], commands.followDeclaration(input)),
       followSettledTask: (input) =>
@@ -4329,6 +4430,7 @@ export const taskCommandServiceLayer = Layer.effectContext(
           input.taskId,
           input.outcome === "succeeded",
           "unsealed",
+          SETTLE_SEAL_WITHIN,
         ).pipe(
           Effect.flatMap((gathered) =>
             commandCommit(

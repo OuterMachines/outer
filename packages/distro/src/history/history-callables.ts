@@ -115,14 +115,14 @@ function historyCallable(input: {
 const SearchHistoryCallable = historyCallable({
   name: OuterTaskToolNames.searchHistory,
   description:
-    "Search what was said and done in Tasks you can read: turns, messages, the reply ending each turn, tool calls and their output. Ranked excerpts, each with its taskId and position; read_task with taskId and around: position opens it. Reading another Space counts as reading it.",
+    "Search what was said and done in Tasks you can read: turns, messages, the reply ending each turn, tool calls and their output. Ranked excerpts, each with its taskId and position; tools.tasks.read with taskId and around: position opens it. Reading another Space counts as reading it.",
   inputSchema: publishedToolInputJsonSchema(SearchHistoryInputSchema),
 })
 
 const QueryHistoryCallable = historyCallable({
   name: OuterTaskToolNames.queryHistory,
   description:
-    "One read-only SQLite SELECT over this Space's history, or spaces': tasks(task_id, space_id, parent_id, root_id, short_id, title, status, started_by, created_at, updated_at, outcome_kind, outcome_summary) and entries(task_id, space_id, entry_id, position, at, kind: turn|message|tool|reply (a turn's last text), author, tool, held_on, text). read_task {taskId, around: position} opens one. At most 200 rows, 64 KB, 10 s. Reading another Space counts as reading it.",
+    "One read-only SQLite SELECT over this Space's history, or spaces': tasks(task_id, space_id, parent_id, root_id, short_id, title, status, started_by, created_at, updated_at, outcome_kind, outcome_summary) and entries(task_id, space_id, entry_id, position, at, kind: turn|message|tool|reply (a turn's last text), author, tool, held_on, text). tools.tasks.read {taskId, around: position} opens one. At most 200 rows, 64 KB, 10 s. Reading another Space counts as reading it.",
   inputSchema: publishedToolInputJsonSchema(QueryHistoryInputSchema),
 })
 

@@ -1,11 +1,11 @@
 import type { RunnerPromptPart } from "@outer/invocation-runtime-protocol"
 import { BASE_TEXT } from "#outer/instruction/base-text"
-import { PLACES_USE_ID } from "#outer/instruction/place-section"
+import { ATTEMPT_PLACE_ID } from "#outer/instruction/place-section"
 import { MCP_SERVERS_SECTION_ID } from "#outer/instruction/tool-sections"
 
 const REBUILDS: ReadonlySet<string> = new Set([
   BASE_TEXT.contributionId,
-  PLACES_USE_ID,
+  ATTEMPT_PLACE_ID,
 ])
 
 const UNTOLD: ReadonlySet<string> = new Set([

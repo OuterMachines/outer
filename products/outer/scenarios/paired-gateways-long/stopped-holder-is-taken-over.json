@@ -124,7 +124,7 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["takeover-input-amber"],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -360,7 +360,7 @@
             "stopped answering while it ran this Attempt",
             "is not known here"
           ],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 60000,
         "taskId": {
@@ -503,7 +503,7 @@
             "takeover-input-amber",
             "takeover-woken-answer"
           ],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 60000
       },
@@ -687,7 +687,7 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["Answer once more, asked on the first computer."],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 60000
       },

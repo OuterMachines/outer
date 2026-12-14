@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "triggers",
-    "shows": "A root Task makes a child that waits on a weekday cron trigger, adds its own schedule wait with update_task add_trigger and ends its turn: its trigger fires and wakes it in a second Attempt with the child still waiting, and the wait closes. Until 2026-11-29 the event was queued behind the child's unsettled dependency and the root never woke."
+    "shows": "A root Task creates a child that waits on a weekday trigger. The root adds its own schedule through tools.tasks.update and ends its turn. Its trigger closes the wait and starts a second Attempt while the child is still waiting. Until 2026-11-29 the child's unsettled dependency blocked the root's event."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -100,32 +100,36 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "weekday",
-                  "title": "Weekday check",
-                  "goal": {
-                    "statement": "Check the build. [rw-child]",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed",
-                  "triggers": [
-                    {
-                      "key": "weekday-morning",
-                      "source": {
-                        "kind": "schedule",
-                        "schedule": {
-                          "kind": "cron",
-                          "expression": "0 8 * * 1-5"
-                        },
-                        "timezone": "America/New_York"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "weekday",
+                    "title": "Weekday check",
+                    "goal": {
+                      "statement": "Check the build. [rw-child]",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed",
+                    "triggers": [
+                      {
+                        "key": "weekday-morning",
+                        "source": {
+                          "kind": "schedule",
+                          "schedule": {
+                            "kind": "cron",
+                            "expression": "0 8 * * 1-5"
+                          },
+                          "timezone": "America/New_York"
+                        }
                       }
-                    }
-                  ]
-                }
-              ]
+                    ]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -148,7 +152,11 @@
           "$binding": "rw-task"
         },
         "match": {
-          "messageIncludes": ["[rw-root]", "Created 1 Task: weekday"]
+          "messageIncludes": [
+            "[rw-root]",
+            "\"created\": [",
+            "\"key\": \"weekday\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -189,19 +197,20 @@
         },
         "actions": [
           {
-            "tool": "update_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "add_trigger",
-              "trigger": {
-                "key": "soon",
-                "source": {
-                  "kind": "schedule",
-                  "schedule": {
-                    "kind": "interval",
-                    "everyMs": 15000
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": {
+                "action": "add_trigger",
+                "trigger": {
+                  "key": "soon",
+                  "source": {
+                    "kind": "schedule",
+                    "schedule": { "kind": "interval", "everyMs": 15000 }
                   }
                 }
-              }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -224,7 +233,7 @@
           "$binding": "rw-task"
         },
         "match": {
-          "messageIncludes": ["[rw-root]", "Added trigger soon"]
+          "messageIncludes": ["[rw-root]", "\"added\": \"soon\""]
         },
         "timeoutMs": 20000
       },

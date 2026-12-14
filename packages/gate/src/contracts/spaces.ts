@@ -11,7 +11,6 @@ import {
   PlaceIdSchema,
   TaskPlaceRequestEntrySchema,
 } from "@outer/gate/contracts/place"
-import { ManagerComputersSchema } from "@outer/gate/contracts/manager-computers"
 import { FolderInstructionsMaxBytesSchema } from "@outer/gate/contracts/folder-instructions"
 import { SpaceFolderIdSchema } from "@outer/gate/contracts/space-folders"
 import {
@@ -287,6 +286,7 @@ export const SpaceModuleRuntimePlaceAttachMutationSchema = Schema.Struct({
   placeId: SpacePlaceAttachmentSchema.fields.placeId,
   computer: Schema.optional(GatewayNonEmptyStringSchema),
   network: SpacePlaceAttachmentSchema.fields.network,
+  jobGpu: SpacePlaceAttachmentSchema.fields.jobGpu,
   vmSize: SpacePlaceAttachmentSchema.fields.vmSize,
   vmDiskBytes: SpacePlaceAttachmentSchema.fields.vmDiskBytes,
   vmCount: SpacePlaceAttachmentSchema.fields.vmCount,
@@ -326,12 +326,6 @@ export const SpaceModuleIdleCompactionSetMutationSchema = Schema.Struct({
   type: Schema.Literal("conversations.idle_compaction.set"),
   enabled: Schema.NullOr(Schema.Boolean),
 })
-
-export const SpaceModuleRuntimeManagerComputersSetMutationSchema =
-  Schema.Struct({
-    type: Schema.Literal("runtime.managerComputers.set"),
-    managerComputers: ManagerComputersSchema,
-  })
 
 const SpacesNullableEvidenceSearchProviderIdSchema = Schema.NullOr(
   GatewayNonEmptyStringSchema,
@@ -400,7 +394,6 @@ export const SpaceModuleMutationSchema = Schema.Union([
   SpaceModuleRuntimePlaceAttachMutationSchema,
   SpaceModuleRuntimePlaceDetachMutationSchema,
   SpaceModuleRuntimePlaceOrderSetMutationSchema,
-  SpaceModuleRuntimeManagerComputersSetMutationSchema,
   SpaceModuleFolderPrewarmSetMutationSchema,
   SpaceModuleFolderInstructionsSetMutationSchema,
   SpaceModuleIdleCompactionSetMutationSchema,

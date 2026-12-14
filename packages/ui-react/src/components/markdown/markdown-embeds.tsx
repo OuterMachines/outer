@@ -122,30 +122,6 @@ const formatDuration = (seconds: number): string => {
   return `${minutes}:${String(remainder).padStart(2, "0")}`
 }
 
-export interface MarkdownCompareLabel {
-  readonly badge: string
-  readonly caption?: string
-}
-
-export function splitCompareLabel(
-  text: string,
-  fallbackBadge: string,
-): MarkdownCompareLabel {
-  const trimmed = text.trim()
-  if (trimmed.length === 0) return { badge: fallbackBadge }
-  const separator =
-    /^(Before|After|Old|New|Light|Dark)\s*(?:—|--|:|-)\s*(.+)$/iu
-  const match = separator.exec(trimmed)
-  if (match !== null) {
-    return {
-      badge: match[1] ?? fallbackBadge,
-      caption: match[2]?.trim() || undefined,
-    }
-  }
-  if (trimmed.length <= 16) return { badge: trimmed }
-  return { badge: fallbackBadge, caption: trimmed }
-}
-
 function FramedEmbedImage({
   src,
   alt,

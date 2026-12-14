@@ -32,7 +32,7 @@ const listenAt = (
     (server) => Effect.sync(() => server.close()),
   )
 
-const ownSocketAt = (
+export const ownSocketAt = (
   socketPath: string,
   onConnection: (socket: Net.Socket) => void,
 ) =>
@@ -156,11 +156,14 @@ export const serveVmRelay = (input: {
   })
 
 export const closeVmRelay = (
-  relays: Map<string, Scope.Closeable>,
+  relays: Map<
+    string,
+    { readonly scope: Scope.Closeable; readonly socketPath: string }
+  >,
   instanceId: string,
 ) =>
   Effect.gen(function* () {
     const relay = relays.get(instanceId)
     relays.delete(instanceId)
-    if (relay !== undefined) yield* Scope.close(relay, Exit.void)
+    if (relay !== undefined) yield* Scope.close(relay.scope, Exit.void)
   })

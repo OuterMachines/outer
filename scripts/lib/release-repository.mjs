@@ -9,6 +9,7 @@ export const TERMINALS_REPOSITORY_FIELD = "outerTerminalsRepository"
 export const HOLO_REPOSITORY_FIELD = "outerHoloRepository"
 export const CRYO_REPOSITORY_FIELD = "outerCryoRepository"
 const VISOR_REPOSITORY_FIELD = "outerVisorRepository"
+const VOLUME_REPOSITORY_FIELD = "outerVolumeRepository"
 const FLAUXDE_REPOSITORY_FIELD = "outerFlauxdeRepository"
 
 const repositoryRoot = path.resolve(
@@ -28,6 +29,7 @@ const RootPackageSchema = Schema.fromJsonString(
     [HOLO_REPOSITORY_FIELD]: ReleaseRepositoryName,
     [CRYO_REPOSITORY_FIELD]: ReleaseRepositoryName,
     [VISOR_REPOSITORY_FIELD]: ReleaseRepositoryName,
+    [VOLUME_REPOSITORY_FIELD]: ReleaseRepositoryName,
     [FLAUXDE_REPOSITORY_FIELD]: ReleaseRepositoryName,
   }),
 )
@@ -70,6 +72,12 @@ export function readHoloRepository(root = repositoryRoot) {
 export function readCryoRepository(root = repositoryRoot) {
   return parseReleaseRepository(
     readRootRepositories(root)[CRYO_REPOSITORY_FIELD],
+  )
+}
+
+export function readVolumeRepository(root = repositoryRoot) {
+  return parseReleaseRepository(
+    readRootRepositories(root)[VOLUME_REPOSITORY_FIELD],
   )
 }
 

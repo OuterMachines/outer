@@ -18,6 +18,7 @@ import {
 } from "#outer/distribution/downloadable-plugin"
 import {
   compatibleMarketplacePlugins,
+  currentMarketplaceRuntimeBinding,
   decodeMarketplaceListing,
   MARKETPLACE_CATALOG_URL_ENV,
   MARKETPLACE_IMAGE_MAXIMUM_BYTES,
@@ -29,6 +30,7 @@ import {
   pluginDownloadAddressIssue,
   releaseFeedOf,
   RELEASE_SERVER_RUNTIME_PACKS_SCHEMA_VERSION,
+  sameRuntimeBinding,
 } from "#outer/distribution/hosted-marketplace"
 import { releaseServerRuntimePackProvisionsFile } from "#outer/runtime-packs/provision-sources"
 import { validateRuntimePackProvision } from "@outer/services/runtime-executable"
@@ -386,13 +388,37 @@ export function withProductMarketplace(distribution: ProductDistribution) {
             error: listing.failure.message,
           }
         const readAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+        const binding = currentMarketplaceRuntimeBinding()
+        const retained =
+          compatibleMarketplacePlugins(listing.success, binding).plugins
+            .length === 0 && state.listing !== null
+            ? state.listing.plugins.filter((entry) =>
+                sameRuntimeBinding(entry.binding, binding),
+              )
+            : []
+        if (retained.length > 0)
+          yield* Effect.logWarning(
+            "The plugin marketplace moved past this Gateway's contract revision; keeping its last compatible plugin listings until this computer updates.",
+            {
+              address: state.source.address,
+              retained: retained.length,
+              gatewayContractRevision: binding.gatewayContractRevision,
+            },
+          )
+        const keptListing: MarketplaceListing =
+          retained.length === 0
+            ? listing.success
+            : {
+                ...listing.success,
+                plugins: [...listing.success.plugins, ...retained],
+              }
         yield* fs.makeDirectory(feedsRoot, { recursive: true }).pipe(
           Effect.andThen(
             encodeFeedCache({
               schemaVersion: FEED_CACHE_SCHEMA_VERSION,
               address: state.source.address,
               readAt,
-              listing: listing.success,
+              listing: keptListing,
             }),
           ),
           Effect.flatMap((text) =>
@@ -411,12 +437,12 @@ export function withProductMarketplace(distribution: ProductDistribution) {
           ),
           Semaphore.withPermit(writes),
         )
-        yield* keepImages(listing.success, located.address)
+        yield* keepImages(keptListing, located.address)
         if (!state.source.personal)
           yield* keepRuntimePackProvisions(located.address)
         return {
           ...state,
-          listing: listing.success,
+          listing: keptListing,
           readAt,
           reachable: true,
           error: null,

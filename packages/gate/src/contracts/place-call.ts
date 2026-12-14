@@ -219,9 +219,15 @@ export const PlaceOutputPieceSchema = Schema.Struct({
 })
 export type PlaceOutputPiece = Schema.Schema.Type<typeof PlaceOutputPieceSchema>
 
+const commandCwd = Schema.optional(Text).annotate({
+  description:
+    "The shell's final physical working directory when it changed or the command failed.",
+})
+
 export const PlaceExitSchema = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   signal: Schema.NullOr(Text),
+  cwd: commandCwd,
 })
 export type PlaceExit = Schema.Schema.Type<typeof PlaceExitSchema>
 
@@ -271,6 +277,7 @@ export const PlaceAnswerSchema = Schema.Union([
       description: "The name of the signal that ended the command, if one did.",
     }),
     folder: Schema.String,
+    cwd: commandCwd,
   }),
   Schema.Struct({
     kind: Schema.Literal("process.start"),
@@ -335,6 +342,10 @@ export const PlaceAnswerSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("session"),
     folder: Text,
+    cwd: Schema.optional(Text).annotate({
+      description:
+        "The working directory for relative operations when it differs from the Task folder.",
+    }),
     environment: Schema.Record(Schema.String, Schema.String),
     folders: Schema.optional(
       Schema.Array(Schema.Struct({ folderId: Text, folder: Text })),
@@ -434,7 +445,7 @@ export const PlaceCallRequestSchema = Schema.Struct({
   placeId: Schema.optional(Text),
   placeInUse: Schema.optional(Schema.Literal(true)).annotate({
     description:
-      "Set when placeId is the Task's place in use and the call itself named no place, so the Gateway may send a call that addresses an id it handed out to the place that holds that id.",
+      "Set when the call omitted its Place and placeId refers to the Attempt’s selected Place. The Gateway can then route operations on an existing ID to the Place holding it.",
   }),
   toolCallId: Text,
   toolName: Text,

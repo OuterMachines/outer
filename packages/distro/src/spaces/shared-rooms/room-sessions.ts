@@ -315,12 +315,10 @@ export function exchangeSharedSpaceSession(input: {
   })
 }
 
-export function resolveSharedSpaceRoomToken(token: string) {
+function currentRoomSession(tokenHash: string) {
   return Effect.gen(function* () {
-    if (!isSharedSpaceRoomToken(token)) return null
     const database = yield* SqliteGatewayDatabase
     const nowIso = new Date(yield* Clock.currentTimeMillis).toISOString()
-    const tokenHash = yield* hashRoomToken(token)
     const row = yield* database.db
       .select()
       .from(outerSharedSpaceSessions)
@@ -344,7 +342,6 @@ export function resolveSharedSpaceRoomToken(token: string) {
       personId: verified.memberPersonId,
       tokenId: tokenHash,
       authPrincipal: "room_token" as const,
-      tokenPrefix: token.slice(0, 12),
       expiresAt: row.expiresAt,
       roomSession: {
         spaceId: verified.spaceId,
@@ -352,7 +349,37 @@ export function resolveSharedSpaceRoomToken(token: string) {
         role: verified.role,
         roomPublicKey: verified.roomPublicKey,
       },
-    } satisfies GatewayAuthContext
+    }
+  })
+}
+
+export function resolveSharedSpaceRoomToken(token: string) {
+  return Effect.gen(function* () {
+    if (!isSharedSpaceRoomToken(token)) return null
+    const session = yield* currentRoomSession(yield* hashRoomToken(token))
+    return session === null
+      ? null
+      : ({
+          ...session,
+          tokenPrefix: token.slice(0, 12),
+        } satisfies GatewayAuthContext)
+  })
+}
+
+export function isCurrentRoomSession(auth: GatewayAuthContext) {
+  return Effect.gen(function* () {
+    if (
+      auth.authPrincipal !== "room_token" ||
+      !auth.roomSession ||
+      !auth.tokenId
+    )
+      return false
+    const current = yield* currentRoomSession(auth.tokenId)
+    return (
+      current !== null &&
+      current.personId === auth.personId &&
+      canonicalJson(auth.roomSession) === canonicalJson(current.roomSession)
+    )
   })
 }
 

@@ -9,7 +9,7 @@
   "artifacts": {
     "suite": "delegation",
     "step": "execution-core 4A",
-    "shows": "What llm() may reach follows the Task's own read restriction. With OpenCode enabled beside Pi, a script in Main's conversation root that names OpenCode in llm() reaches the model through OpenCode: the scripted model receives the call's own request, and the script gets back what the model said. Harbour's rules are then changed to allow only Pi; once the root has consumed a result from Harbour the same call is refused as read-restricted, with the words that name the Space it read from, and after a Gateway restart, when the root's next Attempt is planned under that restriction with no harness prepared for llm() beyond its own, the call is refused the same way, by the restriction"
+    "shows": "A Pi Task in Main uses tools.llm.ask to reach OpenCode and returns the scripted model's answer. After Harbour allows only Pi and the Task reads a result from there, the same call is refused with the name of the restricted Space. The refusal survives a Gateway restart and an Attempt prepared with only its own harness."
   },
   "requires": ["space", "harness", "ds-harbour"],
   "steps": [
@@ -90,6 +90,102 @@
       ]
     },
     {
+      "id": "rl-opencode-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rl-opencode-main",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "scenarios"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-opencode-harbour",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "opencode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "rl-opencode-harbour",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "harbour"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-opencode-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/processors",
+          "filter": {
+            "pointer": "/processorId",
+            "equals": "opencode"
+          }
+        },
+        "pointer": "/0/signIn",
+        "expect": {
+          "equals": "signed_in"
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/processorId",
+      "assert": [
+        {
+          "pointer": "/0/models/*/routeId",
+          "expect": {
+            "contains": "anthropic-api-key/claude-haiku-4-5"
+          }
+        },
+        {
+          "pointer": "/0/models/*/available",
+          "expect": {
+            "contains": true
+          }
+        }
+      ]
+    },
+    {
       "id": "rl-first",
       "operation": "api.invoke",
       "input": {
@@ -148,6 +244,31 @@
       ]
     },
     {
+      "id": "rl-first-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
       "id": "rl-first-answer",
       "operation": "model.respond",
       "input": {
@@ -165,6 +286,29 @@
           "pointer": "/responded",
           "expect": {
             "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl-first-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rl-first",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "rl-first-attempt"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
           }
         }
       ]
@@ -189,62 +333,6 @@
           "pointer": "",
           "expect": {
             "equals": "pi"
-          }
-        }
-      ]
-    },
-    {
-      "id": "rl-opencode-main",
-      "operation": "api.invoke",
-      "input": {
-        "operationId": "productPlugins.enable",
-        "input": {
-          "path": {
-            "pluginId": "opencode"
-          },
-          "body": {
-            "schemaVersion": "outer.product-plugin-lifecycle.v1",
-            "commandId": "rl-opencode-main",
-            "reason": "isolated scripted model scenario",
-            "occurredAt": "2026-10-12T00:00:00.000Z",
-            "space": "scenarios"
-          }
-        },
-        "select": "/data/action"
-      },
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "present": true
-          }
-        }
-      ]
-    },
-    {
-      "id": "rl-opencode-harbour",
-      "operation": "api.invoke",
-      "input": {
-        "operationId": "productPlugins.enable",
-        "input": {
-          "path": {
-            "pluginId": "opencode"
-          },
-          "body": {
-            "schemaVersion": "outer.product-plugin-lifecycle.v1",
-            "commandId": "rl-opencode-harbour",
-            "reason": "isolated scripted model scenario",
-            "occurredAt": "2026-10-12T00:00:00.000Z",
-            "space": "harbour"
-          }
-        },
-        "select": "/data/action"
-      },
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "present": true
           }
         }
       ]
@@ -343,9 +431,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'restricted-llm-ping', harness: 'opencode' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ unrestricted: asked }))"
+              "source": "export default async function main() { return { unrestricted: await tools.llm.ask({ prompt: 'restricted-llm-ping', harness: 'opencode' }) } }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -409,7 +501,8 @@
         "match": {
           "messageIncludes": [
             "Ask what llm may reach, create work in Harbour, wait for it and ask again. [rl-second]",
-            "Script completed"
+            "status: completed",
+            "\"unrestricted\": \"llm-pong-rl\""
           ],
           "toolName": {
             "$binding": "harness",
@@ -431,7 +524,7 @@
         {
           "as": "rl-open-answer-shows",
           "pointer": "/0/conversation/messages/*/parts/*/text",
-          "pattern": "\"unrestricted\":.*llm-pong-rl"
+          "pattern": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult:\\s*\\{\\s*\"unrestricted\":\\s*\"llm-pong-rl\"\\s*\\}$"
         }
       ]
     },
@@ -489,24 +582,31 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "rl-create",
-              "space": {
-                "$binding": "ds-harbour"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "rl-create",
+                "space": {
+                  "$binding": "ds-harbour"
+                },
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "rl-work",
+                    "resultsTo": "creator",
+                    "goal": {
+                      "statement": "Work for the conversation in Harbour. [rl-work]",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
               },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "rl-work",
-                  "resultsTo": "creator",
-                  "goal": {
-                    "statement": "Work for the conversation in Harbour. [rl-work]",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -675,9 +775,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'restricted-llm-ping', harness: 'opencode' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ afterRead: asked }))"
+              "source": "export default async function main() { try { return await tools.llm.ask({ prompt: 'restricted-llm-ping', harness: 'opencode' }) } catch (error) { return { afterRead: error.message } } }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -697,7 +801,18 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["harbour-result-rl", "afterRead"],
+          "messageIncludes": [
+            "harbour-result-rl",
+            {
+              "$concat": [
+                "\"afterRead\": \"llm_read_restricted: This Task read content from ",
+                {
+                  "$binding": "ds-harbour"
+                },
+                ", whose rules do not allow the harness opencode.\""
+              ]
+            }
+          ],
           "toolName": {
             "$binding": "harness",
             "pointer": "/turn/toolName"
@@ -718,7 +833,7 @@
         {
           "as": "rl-woken-answer-shows",
           "pointer": "/0/conversation/messages/*/parts/*/text",
-          "pattern": "\\{\"afterRead\":\"refused: llm_read_restricted: This Task read content from [^\"]*whose rules do not allow the harness opencode\\."
+          "pattern": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult:\\s*\\{\\s*\"afterRead\":\\s*\"llm_read_restricted: This Task read content from [^\"]+, whose rules do not allow the harness opencode\\.\"\\s*\\}$"
         }
       ]
     },
@@ -901,9 +1016,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'restricted-llm-ping', harness: 'opencode' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ freshSession: asked }))"
+              "source": "export default async function main() { try { return await tools.llm.ask({ prompt: 'restricted-llm-ping', harness: 'opencode' }) } catch (error) { return { freshSession: error.message } } }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -925,7 +1044,15 @@
         "match": {
           "messageIncludes": [
             "Ask what llm may reach once more. [rl-third]",
-            "freshSession"
+            {
+              "$concat": [
+                "\"freshSession\": \"llm_read_restricted: This Task read content from ",
+                {
+                  "$binding": "ds-harbour"
+                },
+                ", whose rules do not allow the harness opencode.\""
+              ]
+            }
           ],
           "toolName": {
             "$binding": "harness",
@@ -947,7 +1074,7 @@
         {
           "as": "rl-restricted-answer-shows",
           "pointer": "/0/conversation/messages/*/parts/*/text",
-          "pattern": "\\{\"freshSession\":\"refused: llm_read_restricted: This Task read content from [^\"]*whose rules do not allow the harness opencode\\."
+          "pattern": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult:\\s*\\{\\s*\"freshSession\":\\s*\"llm_read_restricted: This Task read content from [^\"]+, whose rules do not allow the harness opencode\\.\"\\s*\\}$"
         }
       ]
     },

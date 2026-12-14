@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places",
-    "shows": "A Pi Task whose place is the Apple Linux VM makes children in its working copy there, apple-virtualization-linux:parent: an agent child runs in the VM in the Task's folder there, writes a note that the Task's own bash then reads, and a shell program child, a command child, runs its command in the VM in the Task's folder there and wakes the Task with exit 0"
+    "shows": "A Pi Task creates an agent and a Program Task in its VM working copy. The agent writes a note the parent can read. The program runs a command in that same Linux folder, wakes the parent with the output and exit code, and leaves a log the parent reads independently."
   },
   "requires": ["space", "harness", "pv-warm-result"],
   "setup": "places/attach-the-linux-vm",
@@ -87,7 +87,10 @@
         "match": {
           "messageIncludes": ["[vc]"]
         },
-        "timeoutMs": 60000
+        "timeoutMs": 60000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -108,9 +111,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo vc-parent-$(uname -s)-$(pwd)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo vc-parent-$(uname -s)-$(pwd)" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -132,7 +137,10 @@
         "match": {
           "messageIncludes": ["vc-parent-Linux-/"]
         },
-        "timeoutMs": 25000
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -141,6 +149,13 @@
           "expect": {
             "length": 1
           }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vc-working-folder",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "vc-parent-Linux-(/[^\"\\\\\\r\\n]+)\\\\n"
         }
       ]
     },
@@ -153,23 +168,30 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "vc-helper",
-              "nodes": [
-                {
-                  "key": "vc-helper",
-                  "goal": {
-                    "statement": "Write a note in your creator's copy in the VM. [vch]",
-                    "details": null
-                  },
-                  "place": "apple-virtualization-linux:parent",
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "vc-helper",
+                "nodes": [
+                  {
+                    "key": "vc-helper",
+                    "goal": {
+                      "statement": "Write a note in your creator's copy in the VM. [vch]",
+                      "details": null
+                    },
+                    "place": "apple-virtualization-linux:parent",
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -189,9 +211,15 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["Created 1 Task: vc-helper"]
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
-        "timeoutMs": 20000
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -200,6 +228,51 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"created\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"key\": \"vc-helper\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "\"parentTaskId\": \"",
+                {
+                  "$binding": "vc-task"
+                },
+                "\""
+              ]
+            }
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vc-helper-id",
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "pattern": "\"created\":\\s*\\[\\s*\\{\\s*\"key\":\\s*\"vc-helper\",[^{}]*\"taskId\":\\s*\"(task:[^\"]+)\""
         }
       ]
     },
@@ -217,6 +290,14 @@
           "pointer": "/dependencies/taskIds",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/dependencies/taskIds/0",
+          "expect": {
+            "equals": {
+              "$binding": "vc-helper-id"
+            }
           }
         }
       ]
@@ -251,7 +332,11 @@
         "match": {
           "messageIncludes": ["[vch]"]
         },
-        "timeoutMs": 40000
+        "timeoutMs": 40000,
+        "taskId": {
+          "$binding": "vc-helper",
+          "pointer": "/0"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -272,9 +357,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo vc-helper-wrote > vc-helper-note.txt && echo vc-helper-in-$(uname -s)-$(pwd)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo vc-helper-wrote > vc-helper-note.txt && echo vc-helper-in-$(uname -s)-$(pwd)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -304,6 +393,20 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vc-working-folder"
+            }
           }
         }
       ]
@@ -338,7 +441,10 @@
         "match": {
           "messageIncludes": ["I wrote the VM note."]
         },
-        "timeoutMs": 25000
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -359,9 +465,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat vc-helper-note.txt; echo vc-read-done-$(uname -s)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat vc-helper-note.txt; echo vc-read-done-$(uname -s)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -381,9 +491,12 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["vc-helper-wrote\nvc-read-done-Linux"]
+          "messageIncludes": ["vc-helper-wrote\\nvc-read-done-Linux"]
         },
-        "timeoutMs": 25000
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -404,24 +517,31 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "vc-command",
-              "nodes": [
-                {
-                  "key": "vc-command",
-                  "goal": {
-                    "statement": "Run the command in your creator's copy in the VM.",
-                    "details": null
-                  },
-                  "place": "apple-virtualization-linux:parent",
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "echo vc-ran-$(uname -s)-$(pwd); sleep 1; echo vc-ended"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "vc-command",
+                "nodes": [
+                  {
+                    "key": "vc-command",
+                    "goal": {
+                      "statement": "Run the command in your creator's copy in the VM.",
+                      "details": null
+                    },
+                    "place": "apple-virtualization-linux:parent",
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "return await run(\"{ echo vc-ran-$(uname -s)-$(pwd); sleep 1; echo vc-ended; } > temporary/vc-output.log && cat temporary/vc-output.log\")"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -441,9 +561,15 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["Created 1 Task: vc-command"]
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
-        "timeoutMs": 20000
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -452,6 +578,51 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"created\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"key\": \"vc-command\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "\"parentTaskId\": \"",
+                {
+                  "$binding": "vc-task"
+                },
+                "\""
+              ]
+            }
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vc-command-id",
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "pattern": "\"created\":\\s*\\[\\s*\\{\\s*\"key\":\\s*\"vc-command\",[^{}]*\"taskId\":\\s*\"(task:[^\"]+)\""
         }
       ]
     },
@@ -477,6 +648,14 @@
             "equals": {
               "$binding": "vc-helper",
               "pointer": "/0"
+            }
+          }
+        },
+        {
+          "pointer": "/dependencies/taskIds/1",
+          "expect": {
+            "equals": {
+              "$binding": "vc-command-id"
             }
           }
         }
@@ -510,9 +689,12 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["vc-ended", "exit 0 after"]
+          "messageIncludes": ["vc-ended", "\"stderr\":\"\",\"exitCode\":0"]
         },
-        "timeoutMs": 25000
+        "timeoutMs": 25000,
+        "taskId": {
+          "$binding": "vc-task"
+        }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -520,6 +702,20 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "{\"stdout\":\"vc-ran-Linux-",
+                {
+                  "$binding": "vc-working-folder"
+                },
+                "\\nvc-ended\\n\",\"stderr\":\"\",\"exitCode\":0}"
+              ]
+            }
           }
         }
       ]
@@ -537,19 +733,41 @@
             }
           }
         },
-        "select": "/data/task/settlement/terminalOutcome"
+        "select": "/data/task"
       },
       "assert": [
         {
-          "pointer": "/kind",
+          "pointer": "/place/parentWorkspace",
+          "expect": {
+            "equals": {
+              "$binding": "vc-task"
+            }
+          }
+        },
+        {
+          "pointer": "/executor/language",
+          "expect": {
+            "equals": "code_mode"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/kind",
           "expect": {
             "equals": "succeeded"
           }
         },
         {
-          "pointer": "/summary",
+          "pointer": "/settlement/terminalOutcome/summary",
           "expect": {
-            "matches": "^exit 0 after [^\\n]*\\nvc-ran-Linux-/[^\\n]*\\nvc-ended\\nFull output: /"
+            "equals": {
+              "$concat": [
+                "{\"stdout\":\"vc-ran-Linux-",
+                {
+                  "$binding": "vc-working-folder"
+                },
+                "\\nvc-ended\\n\",\"stderr\":\"\",\"exitCode\":0}"
+              ]
+            }
           }
         }
       ]
@@ -574,11 +792,77 @@
       ]
     },
     {
-      "id": "vc-finish",
+      "id": "vc-reads-log",
       "operation": "model.respond",
       "input": {
         "requestId": {
           "$binding": "vc-woken"
+        },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "cat temporary/vc-output.log" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "vc-log-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "vc-task"
+        },
+        "match": {
+          "messageIncludes": ["vc-ended\\n"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "\"stdout\": \"vc-ran-Linux-",
+                { "$binding": "vc-working-folder" },
+                "\\nvc-ended\\n\""
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
+        }
+      ]
+    },
+    {
+      "id": "vc-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "vc-log-read"
         },
         "actions": [
           {

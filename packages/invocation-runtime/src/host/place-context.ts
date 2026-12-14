@@ -35,7 +35,7 @@ export type PlaceContext = {
 export const PLACE_SKILLS_DIRECTORY = `${MESSAGE_FILES_DIRECTORY}/skills`
 const PLACE_OPEN_WAIT_MS = 100
 
-export const PLACE_MESSAGE_FILES_INSTRUCTION = `Files sent or handed to this Task are in ${MESSAGE_FILES_DIRECTORY}/: task_files read reads them, checkout puts them where your tools work, and they never merge into the Space folder.`
+export const PLACE_MESSAGE_FILES_INSTRUCTION = `Read ${MESSAGE_FILES_DIRECTORY}/ with the Task file tool or check it out locally. Message files never merge.`
 
 export type PlacedMessageFile =
   | { readonly kind: "placed"; readonly path: string }
@@ -53,21 +53,16 @@ export function messageFilePathsInPlace(
         inPlace.kind === "placed"
           ? ` at ${inPlace.path}`
           : inPlace.kind === "awaiting"
-            ? ` at ${path} among this Task's own files: task_files read looks at it now, and task_files checkout puts it in ${inPlace.place}`
+            ? ` at ${path} among this Task's own files. The Task file tool can read it now. Checkout puts it in ${inPlace.place}`
             : ` at ${path}, which did not reach ${inPlace.place} with this message (${inPlace.why}), so it may be missing there`,
       ),
     text,
   )
 }
 
-type KnownPlaceFolder = {
-  place: string
-  folder: string | undefined
-}
-
 export function makePlaceContext(input: {
   readonly places: ExecutorPlaces
-  readonly place: () => string
+  readonly place: string
   readonly run: Pick<
     SandboxRunInput,
     "placeFolderExecutionDirectory" | "folderInstructionsMaxBytes"
@@ -78,22 +73,10 @@ export function makePlaceContext(input: {
     folderExecutionDirectory: input.run.placeFolderExecutionDirectory,
     folderInstructionsMaxBytes: input.run.folderInstructionsMaxBytes,
   }
-  const knownFor: KnownPlaceFolder = {
-    place: input.place(),
-    folder: undefined,
-  }
+  let knownFolder: string | undefined
   const folderDirectories = new Map<string, string>()
-  const knownNow = () => {
-    const place = input.place()
-    if (place !== knownFor.place) {
-      knownFor.place = place
-      knownFor.folder = undefined
-      folderDirectories.clear()
-    }
-    return knownFor.folder
-  }
   const call = async (toolName: string, operation: PlaceOperation) => {
-    const place = input.place()
+    const place = input.place
     const answered = await input.places
       .call({
         placeId: place,
@@ -103,9 +86,11 @@ export function makePlaceContext(input: {
         context: true,
       })
       .catch((cause: unknown) => {
-        input.log(
-          `${place} did not answer a call this Task's runner made for what its harness is told: ${cause instanceof Error ? cause.message : String(cause)}`,
-        )
+        const message = cause instanceof Error ? cause.message : String(cause)
+        if (message !== "The turn ended.")
+          input.log(
+            `${place} did not answer a call this Task's runner made for what its harness is told: ${message}`,
+          )
         return undefined
       })
     if (answered !== undefined && !answered.ok && answered.code !== "failed")
@@ -122,7 +107,7 @@ export function makePlaceContext(input: {
   > => {
     const answered = await input.places
       .call({
-        placeId: input.place(),
+        placeId: input.place,
         toolCallId: `outer-context:${crypto.randomUUID()}`,
         toolName: "write",
         operation,
@@ -143,17 +128,14 @@ export function makePlaceContext(input: {
       ),
     ])
   const folderPath = async () => {
-    const known = knownNow()
-    if (known !== undefined) return known
-    const asked = knownFor.place
+    if (knownFolder !== undefined) return knownFolder
     const answer = await call("session", { kind: "session" })
-    if (answer?.kind === "session" && knownNow() === undefined) {
-      if (asked !== knownFor.place) return undefined
-      knownFor.folder = answer.folder
+    if (answer?.kind === "session" && knownFolder === undefined) {
+      knownFolder = answer.folder
       for (const folder of answer.folders ?? [])
         folderDirectories.set(folder.folderId, folder.folder)
     }
-    return knownFor.folder
+    return knownFolder
   }
   const read = async (path: string): Promise<PlaceFileStart | undefined> => {
     const answer = await call("read", {
@@ -176,8 +158,8 @@ export function makePlaceContext(input: {
   ) => {
     const placed = new Map<string, PlacedMessageFile>()
     if (files === undefined || files.length === 0) return placed
-    const place = input.place()
-    const placeFolder = knownNow() ?? (await soon(folderPath()))
+    const place = input.place
+    const placeFolder = knownFolder ?? (await soon(folderPath()))
     if (placeFolder === undefined) {
       void folderPath().then(() =>
         Promise.all(
@@ -283,11 +265,11 @@ export function makePlaceContext(input: {
       warmed = instructionsNow()
     },
     taskFolderText: async () => {
-      const placeFolder = knownNow() ?? (await soon(folderPath()))
+      const placeFolder = knownFolder ?? (await soon(folderPath()))
       return placeTaskFolderTurnText(
         told,
         placeFolder,
-        input.place(),
+        input.place,
         folderDirectories,
       )
     },

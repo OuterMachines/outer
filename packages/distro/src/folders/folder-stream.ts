@@ -463,7 +463,8 @@ const applyFolderDetachment = (
   retractTaskFolderBindings(database, {
     folderId: input.folderId,
     spaceId: input.spaceId,
-    status: "released",
+    status: "revoked",
+    includeReleasedRows: true,
     retireEditCopies: true,
     at: input.at,
   }).pipe(
@@ -1822,17 +1823,15 @@ export function commitFolderHead<E, R>(input: {
             last.kind !== FOLDER_HEAD_ADVANCED
           )
             return
-          const expected =
+          const advanced =
             last.kind === FOLDER_HEAD_ADVANCED
-              ? Option.getOrNull(
-                  Option.map(
-                    Schema.decodeUnknownOption(FolderHeadAdvancedSchema)(
-                      last.value,
-                    ),
-                    (value) => value.expectedVersionId,
+              ? Option.getOrUndefined(
+                  Schema.decodeUnknownOption(FolderHeadAdvancedSchema)(
+                    last.value,
                   ),
                 )
-              : null
+              : undefined
+          const expected = advanced?.expectedVersionId ?? null
           const base = yield* heads.baseFor(input.head, expected).pipe(
             Effect.catchTags({
               FolderHeadMoved: (moved) =>
@@ -1855,26 +1854,18 @@ export function commitFolderHead<E, R>(input: {
               FolderHeadUnreachable: () => Effect.succeed(null),
             }),
           )
-          yield* heads.advanceAfterCommit(
-            input.extraContent === undefined || input.extraContent.length === 0
-              ? {
-                  ...input.head,
-                  entry: last.entryId,
-                  kind: last.kind,
-                  base,
-                  parentVersionId: expected,
-                  content: named,
-                }
-              : {
-                  ...input.head,
-                  entry: last.entryId,
-                  kind: last.kind,
-                  base,
-                  parentVersionId: expected,
-                  content: named,
-                  opaqueContent: input.extraContent,
-                },
-          )
+          yield* heads.advanceAfterCommit({
+            ...input.head,
+            entry: last.entryId,
+            kind: last.kind,
+            base,
+            parentVersionId: expected,
+            content: named,
+            rulesVersion: advanced?.rules
+              ? advanced.version.ref.versionId
+              : undefined,
+            opaqueContent: input.extraContent,
+          })
         }),
     })
   })

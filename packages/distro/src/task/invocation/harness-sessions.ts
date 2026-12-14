@@ -1,3 +1,5 @@
+import { checkWorkflowRuntime } from "#outer/task/invocation/runtime/check-workflow-runtime"
+import { DeclaredJobHost } from "#outer/execution-host/declared-job-peer"
 import os from "node:os"
 import { programLanguageOf } from "@outer/gate/contracts/task-execution"
 import { quietestCallPlaceMs } from "#outer/execution-host/place-call-quiet"
@@ -210,6 +212,7 @@ import { attemptPlaceLabel } from "#outer/execution-host/task-place"
 import { startFailed } from "#outer/execution-host/place-start"
 import {
   AttemptSchedulerService,
+  ExecutionSurfaceSelectionService,
   TaskCallableInvocationService,
 } from "#outer/task/invocation/scheduler-contracts"
 import { preparedSkillsDigest } from "#outer/task/invocation/prepared-skills-folder"
@@ -299,6 +302,7 @@ import {
   commandOutputName,
   runCommand,
 } from "#outer/task/invocation/command-run"
+import { commandAdoptionKey } from "#outer/task/core/command-child"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
 import {
   shellTaskCommand,
@@ -317,7 +321,6 @@ import { TaskCommandService } from "#outer/task/commands/service"
 import { latestOwnAttempt } from "#outer/task/core/progress"
 import { TaskQueryService } from "#outer/task/queries/service"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
-import { PROGRAM_RUN_ADDRESS } from "@outer/gate/contracts/callable-admission"
 import {
   assertTaskRuntimeSpace,
   taskRuntimeTenancy,
@@ -410,10 +413,10 @@ const TOOLS_LISTED_AT_OPEN =
   "Outer listed the tools of a tool server in one of the Task's places as its session opened, so the run starts again with them before any model call."
 
 const ACCOUNT_FILES_WITHHELD =
-  "This Space is shared with other people, so no person's account files are in it: .outer/account/ is not in your Task folder, and its spaces.json and folders.json cannot be read here."
+  "Shared Space: personal account files (.outer/account/, spaces.json, folders.json) are absent."
 
 const thisSpaceLine = (spaceId: string) =>
-  `This Space's id is ${spaceId}: name this Space by it wherever a tool asks for a Space, such as draft_config's target.`
+  `Space id: ${spaceId} (use where tools ask for a Space).`
 
 const decodeOpenedModelStream = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -509,6 +512,7 @@ export type PlaceRanOn = {
 }
 
 export type HarnessSession = {
+  readonly modelId: string | undefined
   readonly inputTypes: ReadonlyArray<string>
   readonly digest: string
   readonly place: PreparedTaskPlace
@@ -669,6 +673,7 @@ function liveAttemptOfCall(input: {
 function answerMcpRpc(
   context: DistributionRunnerRpcHandlerContext,
   request: RunnerHostRpcRequest,
+  hostOperationContext?: EffectContext.Context<DistributionRunnerHostOperationServices>,
 ) {
   return Effect.gen(function* () {
     const calls = context.mcpCalls
@@ -703,6 +708,7 @@ function answerMcpRpc(
                   }),
             },
             Option.isSome(brokered) ? brokered.value.payload : call.invocation,
+            hostOperationContext,
           )
           return { kind: "tool" as const, result }
         }
@@ -796,18 +802,29 @@ function makeSessionHostRpcHandler(input: {
         dispatchRequest.method === "host.mcp.call" ||
         dispatchRequest.method === "host.mcp.settle"
       )
-        return yield* answerMcpRpc(dispatchContext, dispatchRequest).pipe(
-          Effect.mapError(runnerErrorFromUnknown),
-        )
-      if (dispatchRequest.method === "host.llm.admit")
+        return yield* answerMcpRpc(
+          dispatchContext,
+          dispatchRequest,
+          input.hostOperationContext,
+        ).pipe(Effect.mapError(runnerErrorFromUnknown))
+      if (dispatchRequest.method === "host.llm.admit") {
+        if (!input.hostOperationContext)
+          return yield* Effect.fail(
+            hostRpcRefused("The model authority is unavailable."),
+          )
         return yield* handleRunnerLlmRpc(
           dispatchContext,
           dispatchRequest.payload,
-        ).pipe(Effect.mapError((refusal) => hostRpcRefused(refusal.message)))
+        ).pipe(
+          Effect.provide(input.hostOperationContext),
+          Effect.mapError((refusal) => hostRpcRefused(refusal.message)),
+        )
+      }
       if (dispatchRequest.method === "host.callable.invoke")
         return yield* invokeSelectedRunnerCallable(
           dispatchContext,
           dispatchRequest.payload,
+          input.hostOperationContext,
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.failCause(
@@ -1091,10 +1108,14 @@ function openHeldHarnessSession(
     const protocolCapabilities = runtimeContext.processors.find(
       (candidate) => candidate.processorId === processorId,
     )?.protocolCapabilities
-    const codeModeTool = protocolCapabilities?.codeModeTool
-    const codeModeRun =
-      committed?.harnessCodeMode !== true ||
-      protocolCapabilities?.codeModeRun === true
+    if (committed?.harnessCodeMode === true)
+      return yield* Effect.fail(
+        runnerErrorFromUnknown(
+          new Error(
+            "This Attempt used the harness's retired execution mode. Review its completed work before starting another Attempt.",
+          ),
+        ),
+      )
     const nativeTools =
       committed === null
         ? []
@@ -1102,11 +1123,6 @@ function openHeldHarnessSession(
             roster: committed.callableRoster,
             processorId,
             toolMode: requestedToolMode,
-            harnessCodeModeTool:
-              committed.harnessCodeMode === true &&
-              Predicate.isString(codeModeTool)
-                ? codeModeTool
-                : undefined,
           })
     const toolMode = requestedToolMode
     const harnessConfinement = harnessConfinementForAdmittedClass(
@@ -1158,36 +1174,27 @@ function openHeldHarnessSession(
       )
     const boundPlace = place.defaultPlace?.name ?? place.selection.placeId
     const onThisComputer = (place.defaultPlace?.computer ?? null) === null
-    const preparedPlace =
+    const defaultPlaceAt =
       Option.isSome(taskPlaces) && onThisComputer
         ? taskPlaces.value.ownPlace(boundPlace)
         : boundPlace
-    const defaultPlaceAt =
-      (Option.isSome(taskPlaces)
-        ? yield* taskPlaces.value.inUseInstead(task.taskId, preparedPlace)
-        : undefined) ?? preparedPlace
     const defaultPlaceName = Option.isSome(taskPlaces)
       ? yield* taskPlaces.value.giveName(task.taskId, defaultPlaceAt)
       : boundPlace
-    if (Option.isSome(taskPlaces))
-      yield* taskPlaces.value.noteGivenDefault(
-        task.taskId,
-        defaultPlaceAt,
-        defaultPlaceName,
-      )
-    if (
+    const localWarmup =
       thinksOnManagerComputer &&
       place.defaultPlace !== null &&
       place.defaultPlace.computer === null &&
       Option.isSome(taskPlaces)
-    )
-      yield* taskPlaces.value
-        .warm({
-          taskId: task.taskId,
-          placeId: defaultPlaceAt,
-          services: yield* Effect.context<PlaceCopyServices>(),
-        })
-        .pipe(Effect.forkDetach)
+        ? yield* taskPlaces.value
+            .warm({
+              existingMachineOnly: true,
+              taskId: task.taskId,
+              placeId: defaultPlaceAt,
+              services: yield* Effect.context<PlaceCopyServices>(),
+            })
+            .pipe(Effect.forkDetach)
+        : undefined
     const mcpPlace = thinksOnManagerComputer
       ? Option.isNone(taskPlaces)
         ? null
@@ -2407,11 +2414,9 @@ function openHeldHarnessSession(
               ),
             )
           : programOperationsOf(
-              committed.callableRoster.callables
-                .map((callable) => callable.address)
-                .filter(
-                  (address) => codeModeRun || address !== PROGRAM_RUN_ADDRESS,
-                ),
+              committed.callableRoster.callables.map(
+                (callable) => callable.address,
+              ),
             ),
       runId: commit.sessionKey,
       taskId: task.taskId,
@@ -3030,6 +3035,24 @@ function openHeldHarnessSession(
       committedPublishedCallables,
       provisionAuthority: option(
         yield* Effect.serviceOption(AttemptProvisionAuthority),
+      ),
+      jobHost: option(yield* Effect.serviceOption(DeclaredJobHost)),
+      programScopes: { programs: new Map(), calls: new Map() },
+      programModelConnection: () =>
+        Effect.gen(function* () {
+          const held = yield* keptHarnessEgress
+          if (held) return held.connectionId
+          const graph = yield* modelGraphConnectionNow
+          return Option.getOrUndefined(graph)?.connectionId
+        }).pipe(Effect.orElseSucceed(() => undefined)),
+      jobPhysical: receipt,
+      jobSessionKey: commit.sessionKey,
+      resourceReading:
+        sessionRunInput.programOperations?.includes("read") === true,
+      commandPlanning:
+        sessionRunInput.programOperations?.includes("run") === true,
+      selection: option(
+        yield* Effect.serviceOption(ExecutionSurfaceSelectionService),
       ),
       places: option(yield* Effect.serviceOption(TaskPlaces)),
       ...placeCallFields,
@@ -3851,8 +3874,24 @@ function openHeldHarnessSession(
             if (workerPlaceRoute === placeRoute) workerPlaceRoute = undefined
           }).pipe(Effect.andThen(Deferred.succeed(finished, undefined))),
         )
+        if (request.program && localWarmup && rpcContext.commandPlanning)
+          yield* Fiber.join(localWarmup)
+        if (request.program)
+          yield* checkWorkflowRuntime({
+            task: request.task,
+            places: rpcContext.places,
+            services: placeCopyServices,
+            plan: rpcContext.selection?.prepareTask,
+            commandPlanning: rpcContext.commandPlanning === true,
+            place: defaultPlaceName,
+          }).pipe(
+            Effect.provideService(Crypto.Crypto, hostCrypto),
+            Effect.provide(services.hostOperationContext),
+            Effect.mapError(runnerErrorFromUnknown),
+          )
         const opened = yield* attachment.execution.worker
           .session({
+            attemptId,
             configuration,
             digest: source.digest,
             harness: processorId,
@@ -3867,6 +3906,7 @@ function openHeldHarnessSession(
             ended: sessionEnded,
           })
           .pipe(
+            attachment.execution.worker.holdTurn,
             Effect.mapError((cause) => {
               const error = runnerErrorFromUnknown(cause)
               return missedRunnerStartDeadline(error)
@@ -4143,9 +4183,21 @@ function openHeldHarnessSession(
     }
     if (physical.placeStart !== undefined)
       ranOn.placeStart = physical.placeStart
-    const placeComputer = place.defaultPlace?.computer ?? null
-    if (placeComputer !== null) ranOn.placeHost = { computerId: placeComputer }
+    const atIndex = defaultPlaceAt.lastIndexOf("@")
+    const ranPlaceId =
+      atIndex > 0 ? defaultPlaceAt.slice(0, atIndex) : defaultPlaceAt
+    const placeComputer =
+      atIndex > 0
+        ? defaultPlaceAt.slice(atIndex + 1)
+        : (place.defaultPlace?.computer ?? null)
+    const runsLocally =
+      placeComputer === null ||
+      (Option.isSome(taskPlaces) &&
+        taskPlaces.value.ownPlace(ranPlaceId) ===
+          `${ranPlaceId}@${placeComputer}`)
+    if (!runsLocally) ranOn.placeHost = { computerId: placeComputer }
     const session: HarnessSession = {
+      modelId: selection?.modelId,
       inputTypes,
       digest: source.digest,
       place,
@@ -4893,6 +4945,13 @@ export const harnessSessionsLayer = Layer.effect(
           const references = shellTaskReferences(asked.taskInput)
           const store = spaceStore
           const holderTaskId = task.place?.parentWorkspace
+          const adoptionKey = task.origin.metadata?.taskLabel
+          if (commandAdoptionKey(adoptionKey) && !holderTaskId)
+            return yield* Effect.fail(
+              new Error(
+                "A command handover requires its original Task workspace. Outer did not start it again.",
+              ),
+            )
           let intended:
             | { readonly placeId: string; readonly computerId: string }
             | undefined
@@ -4911,14 +4970,15 @@ export const harnessSessionsLayer = Layer.effect(
             judged: asked.source,
             outputName: commandOutputName(task, asked.attemptOrdinal),
             adopt:
-              holderTaskId === undefined ||
-              !(yield* places.awaitsAdoption({
-                holderTaskId,
-                command: asked.source,
-              }))
+              holderTaskId === undefined || !commandAdoptionKey(adoptionKey)
                 ? undefined
                 : places
-                    .adopt({ taskId, holderTaskId, command: asked.source })
+                    .adopt({
+                      taskId,
+                      holderTaskId,
+                      command: asked.source,
+                      key: adoptionKey,
+                    })
                     .pipe(
                       Effect.tap((adopted) =>
                         Option.isNone(adopted) || ranOn === undefined
@@ -4982,8 +5042,10 @@ export const harnessSessionsLayer = Layer.effect(
                     }),
                   ),
                 ),
-              authorize: (judged) =>
-                authorizeOuterPermission({
+              authorize: (judged) => {
+                const authorization: Types.Mutable<
+                  Parameters<typeof authorizeOuterPermission>[0]
+                > = {
                   eventBus,
                   request: {
                     personId: task.identity.personId,
@@ -5006,17 +5068,20 @@ export const harnessSessionsLayer = Layer.effect(
                         : { asks: judged.asks }),
                     },
                   },
-                  ...(judged.review === undefined
-                    ? {}
-                    : { review: judged.review }),
-                }).pipe(
+                }
+                if (judged.review !== undefined)
+                  authorization.review = judged.review
+                if (judged.scratch !== undefined)
+                  authorization.scratch = judged.scratch
+                return authorizeOuterPermission(authorization).pipe(
                   Effect.provide(services.hostOperationContext),
                   Effect.provide(services.hostRpcContext),
                   Effect.orElseSucceed(() => ({
                     allowed: false,
                     message: `${judged.place.name}'s rules could not decide on this command.`,
                   })),
-                ),
+                )
+              },
               finish: () => Effect.void,
             },
           })

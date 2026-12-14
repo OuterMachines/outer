@@ -1,6 +1,6 @@
 import { durableIdentityDigest } from "#outer/crypto/hash"
 import {
-  TASK_ASK_COMMAND,
+  taskAskCommandKind,
   TaskAskCommandSchema,
   TaskAskResultSchema,
   TASK_ASK_SCHEMA_VERSION,
@@ -171,7 +171,7 @@ function relayPersonAsk(ask: AskHeldElsewhere) {
       yield* addressPersonCommand({
         person: ask.person,
         sentBy: "runtime",
-        kind: TASK_ASK_COMMAND,
+        kind: taskAskCommandKind(ask.ask),
         commandId,
         payload: yield* jsonObject(
           JSON.stringify(

@@ -84,10 +84,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -104,10 +101,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "pwh-first" },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/outer/checkout/actions"
-        }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": "all" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -118,7 +121,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": { "$binding": "harness", "pointer": "/turn" }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [{ "pointer": "", "expect": { "length": 1 } }]
@@ -130,10 +133,14 @@
         "requestId": { "$binding": "pwh-write-checked-out" },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/from-parent.txt",
-              "content": "parent-edit"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/from-parent.txt",
+                "content": "parent-edit"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -154,10 +161,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -229,23 +233,27 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "workspace-child",
-              "nodes": [
-                {
-                  "key": "workspace-child",
-                  "goal": {
-                    "statement": "Work in your parent's folder.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed:parent",
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "workspace-child",
+                "nodes": [
+                  {
+                    "key": "workspace-child",
+                    "goal": {
+                      "statement": "Work in your parent's folder.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed:parent",
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -266,10 +274,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -310,10 +315,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -334,9 +336,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat folder/from-parent.txt > folder/seen.txt"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat folder/from-parent.txt > folder/seen.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -357,10 +363,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -381,10 +384,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/made.txt",
-              "content": "made-by-child"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/made.txt",
+                "content": "made-by-child"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -405,10 +412,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -497,10 +501,7 @@
         "kind": "model",
         "taskId": { "$binding": "pwh-parent" },
         "timeoutMs": 15000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "retain": "/0/requestId",
       "assert": [

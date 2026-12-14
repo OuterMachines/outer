@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "device-card-code",
-    "shows": "A Task held on first drafts a Connect a device card (draft_config subject device, kind client). The app on second asks second for the card's code, naming the card: second asks first, the computer holding the card's Task, which makes the code. The answer names first, the pairing is recorded on first and not on second, a phone pairs with that code at first, and second reads that pairing as used through first",
+    "shows": "A Task held on first drafts a Connect a device card (tools.tasks.draftConfig subject device, kind client). The app on second asks second for the card's code, naming the card: second asks first, the computer holding the card's Task, which makes the code. The answer names first, the pairing is recorded on first and not on second, a phone pairs with that code at first, and second reads that pairing as used through first",
     "guards": "Until 2026-12-03 the card's code was made by whichever computer the app showing the card was connected to. On Jack's Mac a card drafted in a conversation held on omarchy got a code made on the Mac, and omarchy refused it with pairing_code_invalid"
   },
   "requires": ["paired-space-id", "paired-first-computer", "harness"],
@@ -91,14 +91,16 @@
         },
         "actions": [
           {
-            "tool": "draft_config",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "subject": "device",
-              "action": "create",
-              "values": {
-                "kind": "client"
+              "source": "export default async function main(input) { return tools.tasks.draftConfig(input) }",
+              "input": {
+                "subject": "device",
+                "action": "create",
+                "values": { "kind": "client" },
+                "note": "Connect your phone to Outer."
               },
-              "note": "Connect your phone to Outer."
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -121,8 +123,12 @@
           "$binding": "dc-task"
         },
         "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":"
+          ]
         },
         "timeoutMs": 20000
       },

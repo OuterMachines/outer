@@ -12,6 +12,10 @@ import { RequestTaskService } from "#outer/task/core/request-task"
 import { AnsweredAsks, AskHeldElsewhere } from "#outer/task/core/task-ask-error"
 import { programLanguageOf } from "@outer/gate/contracts/task-execution"
 import {
+  savedWorkflowNames,
+  withPreparedWorkflowOperations,
+} from "#outer/spaces/workflow-requirements"
+import {
   ADMIT_SUBMISSION_SCHEMA_VERSION,
   type AdmitSubmissionCommand,
   type AdmitSubmissionCreateTaskTarget,
@@ -506,7 +510,7 @@ function createRoots(input: {
     )
       return yield* refused(
         "refused",
-        "checkout_refused: a Task is created with no checkout; it checks out what it needs itself, with task_files checkout. Nothing was created.",
+        "checkout_refused: a Task is created with no checkout; it checks out what it needs itself, with tools.files.task action checkout. Nothing was created.",
       )
     const returnsTo = yield* Effect.forEach(input.call.trees, (tree) =>
       rootResultsTo({
@@ -828,9 +832,10 @@ function taskIdDependencies(trees: ReadonlyArray<TaskCreateNode>) {
   )
 }
 
-function dependencySpace(call: TaskCreate) {
+function admissionSpace(call: TaskCreate, saved: ReadonlySet<string>) {
   return Effect.gen(function* () {
-    if (taskIdDependencies(call.trees).length === 0) return undefined
+    if (!saved.size && taskIdDependencies(call.trees).length === 0)
+      return undefined
     if (call.parent !== undefined) {
       const parent = yield* (yield* TaskQueryService)
         .getTask(call.parent)
@@ -931,7 +936,7 @@ export function createTaskForPerson(input: {
       if (vm !== undefined)
         return yield* refused(
           "invalid",
-          `vm_named: node ${node.key} names the VM ${vm}, and a person's create call names a place, so nothing was created: name ${parsePlaceName(vm).place} and say in its goal to run places use "${vm}".`,
+          `vm_named: node ${node.key} names the VM ${vm}, and a person's create call names a place, so nothing was created: name ${parsePlaceName(vm).place} and name the VM on the operations that need it.`,
         )
     }
     const placed = taskCreateWithPlaces(input.call)
@@ -1004,11 +1009,12 @@ export function createTaskForPerson(input: {
             ),
           )
         : Effect.void
-    const dependencySpaceId = yield* dependencySpace(call)
-    if (dependencySpaceId !== undefined)
+    const saved = savedWorkflowNames(call.trees)
+    const spaceId = yield* admissionSpace(call, saved)
+    if (spaceId !== undefined)
       yield* requireReadableDependencies({
         person: input.person,
-        spaceId: dependencySpaceId,
+        spaceId,
         trees: call.trees,
       })
     const leased = yield* leasesBeforeTheDatabase(call)
@@ -1116,7 +1122,13 @@ export function createTaskForPerson(input: {
           )
       : commit
     return yield* warm.pipe(
-      Effect.andThen(relayed),
+      Effect.andThen(
+        spaceId !== undefined
+          ? relayed.pipe(
+              withPreparedWorkflowOperations(input.personId, spaceId, saved),
+            )
+          : relayed,
+      ),
       Effect.retry({
         times: WARM_RETRIES,
         while: (cause) => Option.isSome(selectionNotWarmIn(cause)),

@@ -632,12 +632,42 @@ export type FolderMirrorsListResult = Schema.Schema.Type<
   typeof FolderMirrorsListResultSchema
 >
 
+export type FolderCopySource = {
+  readonly reviewVersion?: string
+  readonly pendingFrom?: string
+  readonly pendingVersion?: string
+}
+
+export const appendFolderCopy = (
+  query: URLSearchParams,
+  copy: FolderCopySource,
+) => {
+  if (copy.reviewVersion !== undefined)
+    query.set("reviewVersion", copy.reviewVersion)
+  if (copy.pendingFrom !== undefined) query.set("pendingFrom", copy.pendingFrom)
+  if (copy.pendingVersion !== undefined)
+    query.set("pendingVersion", copy.pendingVersion)
+}
+
+export const FOLDER_FILE_MAX_READ_BYTES = 64 * 1024 * 1024
+
+const VolumeRevisionSchema = Schema.String.check(
+  Schema.isPattern(/^sha256:[a-f0-9]{64}$/u),
+)
+const volumeFilePrecondition = {
+  expected: Schema.optional(Schema.NullOr(VolumeRevisionSchema)),
+  commitId: Schema.optional(VolumeRevisionSchema),
+}
+
 export const FolderFileEntrySchema = Schema.Struct({
   path: Schema.String,
   name: Schema.String,
   kind: Schema.Literals(["dir", "file"]),
   sizeBytes: NonNegativeIntegerSchema,
-  modifiedAt: IsoTimestampSchema,
+  modifiedAt: Schema.optional(IsoTimestampSchema).annotate({
+    description: "Absent for Volume files, which do not record a date.",
+  }),
+  revision: Schema.optional(VolumeRevisionSchema),
   mediaType: Schema.optional(Schema.String),
   itemCount: Schema.optional(NonNegativeIntegerSchema),
   producerTaskId: Schema.optional(GatewayNonEmptyStringSchema),
@@ -665,6 +695,7 @@ export const FolderFilesListResultSchema = Schema.Struct({
   folderId: SpaceFolderIdSchema,
   path: Schema.String,
   writable: Schema.Boolean,
+  generation: Schema.optional(PositiveIntegerSchema),
   conflicts: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -688,6 +719,7 @@ export type FolderFilesListResult = Schema.Schema.Type<
 export const FolderFilesUploadItemSchema = Schema.Struct({
   relativePath: GatewayNonEmptyStringSchema,
   dataBase64: Schema.String,
+  ...volumeFilePrecondition,
 }).annotate({ identifier: "FolderFilesUploadItem" })
 export type FolderFilesUploadItem = Schema.Schema.Type<
   typeof FolderFilesUploadItemSchema
@@ -710,10 +742,14 @@ export const FolderFilesMutateInputSchema = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("delete"),
+    generation: Schema.optional(PositiveIntegerSchema),
+    expected: Schema.optional(VolumeRevisionSchema),
+    operationId: Schema.optional(VolumeRevisionSchema),
     path: GatewayNonEmptyStringSchema,
   }),
   Schema.Struct({
     kind: Schema.Literal("upload"),
+    generation: Schema.optional(PositiveIntegerSchema),
     targetDir: Schema.String,
     files: Schema.Array(FolderFilesUploadItemSchema).check(
       Schema.isMinLength(1),
@@ -722,6 +758,8 @@ export const FolderFilesMutateInputSchema = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("copy_from_message_file"),
+    generation: Schema.optional(PositiveIntegerSchema),
+    ...volumeFilePrecondition,
     targetDir: Schema.String,
     taskId: GatewayNonEmptyStringSchema,
     sha256: GatewayNonEmptyStringSchema,

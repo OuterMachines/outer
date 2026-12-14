@@ -44,6 +44,7 @@ import type {
   RunnerServiceOperationPayload,
   RunnerVoiceCallPayload,
   RunnerVoiceCallResult,
+  RunnerPlaceListPayload,
   RunnerPlaceListResult,
   RunnerTurnRequestPayload,
   RunnerTurnRequestResult,
@@ -65,6 +66,11 @@ import {
   RunnerHostMcpCalledSchema,
   RunnerHostMcpRequestResultSchema,
   RunnerHostMcpListedResultSchema,
+  RunnerWithdrawnToolsSchema,
+  RunnerChildOutcomeSchema,
+  type RunnerJobPayload,
+  RunnerJobResultSchema,
+  RunnerChildWaitSchema,
   RunnerPlaceListResultSchema,
   RunnerTurnRequestResultSchema,
   RunnerCommandResultSchema,
@@ -116,10 +122,23 @@ export interface RunnerHostBridgeApi {
       readonly outlivesTurn?: boolean
     },
   ) => Promise<PlaceCallResult>
-  readonly listPlaces: () => Promise<RunnerPlaceListResult>
+  readonly listPlaces: (
+    request?: RunnerPlaceListPayload,
+  ) => Promise<RunnerPlaceListResult>
   readonly requestTurn: (
     payload: RunnerTurnRequestPayload,
   ) => Promise<RunnerTurnRequestResult>
+  readonly job: (
+    payload: RunnerJobPayload,
+    signal: AbortSignal,
+  ) => Promise<typeof RunnerJobResultSchema.Type>
+  readonly withdrawnTools: (
+    signal?: AbortSignal,
+  ) => Promise<typeof RunnerWithdrawnToolsSchema.Type>
+  readonly waitForChild: (
+    ids: typeof RunnerChildWaitSchema.Type,
+    signal: AbortSignal,
+  ) => Promise<typeof RunnerChildOutcomeSchema.Type>
   readonly command: (
     payload: RunnerCommandPayload,
     options: { readonly signal: AbortSignal },
@@ -245,13 +264,25 @@ export class RunnerHostBridgeService extends EffectContext.Service<
               sessionsAsked.delete(shared)
           })
         },
-        listPlaces: async () =>
+        listPlaces: async (request) =>
           Schema.decodeUnknownPromise(RunnerPlaceListResultSchema)(
-            await channel.callHost("host.place.list", {}),
+            await channel.callHost("host.place.list", request ?? {}),
           ),
         requestTurn: async (payload) =>
           Schema.decodeUnknownPromise(RunnerTurnRequestResultSchema)(
             await channel.callHost("host.turn.request", payload),
+          ),
+        job: async (payload, signal) =>
+          Schema.decodeUnknownPromise(RunnerJobResultSchema, {
+            onExcessProperty: "error",
+          })(await channel.callHost("host.job.invoke", payload, { signal })),
+        withdrawnTools: async (signal) =>
+          Schema.decodeUnknownPromise(RunnerWithdrawnToolsSchema)(
+            await channel.callHost("host.program.catalog", null, { signal }),
+          ),
+        waitForChild: async (ids, signal) =>
+          Schema.decodeUnknownPromise(RunnerChildOutcomeSchema)(
+            await channel.callHost("host.task.wait", ids, { signal }),
           ),
         command: async (payload, options) =>
           Schema.decodeUnknownPromise(RunnerCommandResultSchema)(

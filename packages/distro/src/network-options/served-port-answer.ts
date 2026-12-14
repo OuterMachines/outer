@@ -36,6 +36,8 @@ export const answerServedPort = (
       request.person.contextIdentityId !== personId
     )
       return closed(false, "No port of this Task is open for you.")
+    if (task.value.settlement?.lifecycle === "terminal")
+      return closed(false, closedReason(ref))
     const places = yield* Effect.serviceOption(TaskPlaces)
     const state = Option.isNone(places)
       ? null

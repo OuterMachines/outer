@@ -1,3 +1,5 @@
+import { publishJobGpus } from "#outer/execution-host/computer-job-gpus"
+import { latestByComputer } from "#outer/execution-host/latest-by-computer"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   type PlaceDeclaration,
@@ -114,29 +116,6 @@ export type ComputerPlaces = {
   >
 }
 
-export function latestByComputer<
-  Value extends { readonly computer: { readonly computerId: string } },
->(
-  entries: ReadonlyArray<{
-    readonly entryId: string
-    readonly authoredAt: string
-    readonly value: Value
-  }>,
-) {
-  const latest = new Map<string, (typeof entries)[number]>()
-  for (const entry of entries) {
-    const prior = latest.get(entry.value.computer.computerId)
-    if (
-      prior === undefined ||
-      prior.authoredAt < entry.authoredAt ||
-      (prior.authoredAt === entry.authoredAt &&
-        compareCanonicalText(prior.entryId, entry.entryId) < 0)
-    )
-      latest.set(entry.value.computer.computerId, entry)
-  }
-  return latest
-}
-
 const offeredDecoded = new Map<
   string,
   typeof ComputerPlacesOfferedSchema.Type
@@ -209,12 +188,23 @@ export const publishComputerPlaces = Effect.gen(function* () {
   const person = personRef(personId)
   const computer = yield* (yield* LocalComputerIdentity).current()
   const system = computerSystemOf(yield* (yield* GatewayMachineProbe).observe)
-  const places = (yield* offeredPlaceReports(yield* PlaceRegistry))
-    .filter(
-      (report) =>
-        report.computerId === computer.computerId &&
-        report.joined === undefined,
-    )
+  const reports = (yield* offeredPlaceReports(yield* PlaceRegistry)).filter(
+    (report) =>
+      report.computerId === computer.computerId && report.joined === undefined,
+  )
+  yield* publishJobGpus({
+    database,
+    person,
+    computerId: computer.computerId,
+    places: reports
+      .flatMap((report) =>
+        report.jobGpus && report.confinement !== "unconfined"
+          ? [{ placeId: report.declared.placeId, gpus: report.jobGpus }]
+          : [],
+      )
+      .sort((a, b) => compareCanonicalText(a.placeId, b.placeId)),
+  })
+  const places = reports
     .map((report) => ({
       ...Struct.omit(report.declared, KEPT_ON_ITS_COMPUTER),
       confinement: report.confinement,

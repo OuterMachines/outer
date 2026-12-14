@@ -1,3 +1,8 @@
+import type {
+  ComputerOfflineChoice,
+  ComputerOfflineView,
+} from "@outer/gate/contracts/computer-lead"
+import type { ComputerContinuity } from "@outer/gate/contracts/computer-pairing"
 import type { LeadConnectionView } from "@outer/gate/contracts/lead-connection"
 
 export const transferSize = (bytes: number) => {
@@ -88,4 +93,149 @@ export const hostSummary = (connection: LeadConnectionView) => {
   return connection.waitingWrites === undefined
     ? undefined
     : "No changes waiting to sync"
+}
+
+export const syncStamp = (when: number | string) =>
+  new Date(when).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
+const ms = (value: number) => `${Math.round(value)} ms`
+export const connectionParts = (items: ReadonlyArray<string | undefined>) =>
+  items.filter((item) => item !== undefined).join(" · ")
+
+const offerLabel = (offer: string) => {
+  switch (offer) {
+    case "content":
+      return "Files"
+    case "places":
+      return "Places"
+    case "history":
+      return "History"
+    case "services":
+      return "Services"
+    default:
+      return "Connection"
+  }
+}
+
+export function channelSummary(channel: ComputerChannel) {
+  const timing = connectionParts([
+    channel.rttMs === undefined ? undefined : `${ms(channel.rttMs)} round trip`,
+    channel.jitterMs === undefined
+      ? undefined
+      : `${ms(channel.jitterMs)} jitter`,
+    channel.goodputBps === undefined
+      ? undefined
+      : `${transferSize(channel.goodputBps)}/s delivered`,
+    channel.candidate === undefined
+      ? undefined
+      : `Checking route · ${routeLabel(channel.candidate)}`,
+  ])
+  return {
+    timing: timing || "Measuring this connection",
+    title: connectionParts([offerLabel(channel.offer), channel.traffic]),
+    transfer: connectionParts([
+      `${transferSize(channel.sent)} sent`,
+      `${transferSize(channel.received)} received`,
+      channel.acknowledged === undefined
+        ? undefined
+        : `${transferSize(channel.acknowledged)} acknowledged`,
+      channel.retransmitted === undefined
+        ? undefined
+        : `${transferSize(channel.retransmitted)} resent`,
+    ]),
+    recovery: connectionParts([
+      channel.latencyMs === null ? undefined : `${ms(channel.latencyMs)} setup`,
+      channel.queueMs === undefined
+        ? undefined
+        : `${ms(channel.queueMs)} queue delay`,
+      channel.stalls === undefined ? undefined : `${channel.stalls} stalls`,
+      `${channel.resumes} resumes`,
+      channel.generation === undefined
+        ? undefined
+        : `Route generation ${channel.generation}`,
+    ]),
+  }
+}
+export const routeReason = (reason: string) => {
+  if (reason === "Connected through the lead")
+    return "Connected through the host"
+  if (reason === "Direct route unavailable, using the lead")
+    return "Direct route unavailable. Using the host."
+  return reason
+}
+
+export function peerPaths(connection: LeadConnectionView, peerId: string) {
+  const channels = connection.channels?.filter((c) => c.peer === peerId) ?? []
+  const decisions =
+    connection.routeDecisions
+      ?.filter((d) => d.peer === peerId)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 32) ?? []
+  const latest = decisions[0]
+  const detail = channelDetailOf(connection, peerId)
+  return { channels, decisions, latest, detail }
+}
+export const grantState = (grant: ComputerOfflineView) => {
+  switch (grant.state) {
+    case "active":
+      return grant.expiresAt === null
+        ? "Active"
+        : `Until ${syncStamp(grant.expiresAt)}`
+    case "withdrawn":
+      return "Withdrawn"
+    case "expired":
+      return "Expired"
+    default:
+      return "Waiting for host"
+  }
+}
+
+export function offlineAccess(
+  live: ComputerContinuity,
+  choices: readonly ComputerOfflineChoice[],
+  selfId: string,
+  peerId: string,
+  space?: string,
+) {
+  const offered = live.offline.filter(
+    (g) => g.host === selfId && g.peer === peerId,
+  )
+  const granted = live.offline.filter(
+    (g) => g.host === peerId && g.peer === selfId && g.state !== "withdrawn",
+  )
+  const options = choices.filter(
+    (item) => item.folders.length + item.places.length > 0,
+  )
+  const connected =
+    (live.connection.state === "leading" &&
+      live.connection.provisionalUntil === undefined) ||
+    (live.connection.state === "following" && live.connection.caughtUp)
+  const choice = options.find((s) => s.spaceId === space) ?? options[0]
+  const existing = offered.find((g) => g.spaceId === choice?.spaceId)
+  const active = offered.filter((g) => g.state !== "withdrawn")
+  const spaceName = (id: string) =>
+    choices.find((c) => c.spaceId === id)?.name ?? "Previously shared Space"
+
+  return { options, granted, connected, choice, existing, active, spaceName }
+}
+
+export function taskSyncSummary(
+  task: ComputerContinuity["task"],
+  connection: LeadConnectionView | undefined,
+) {
+  const sync =
+    task === undefined || connection === undefined
+      ? undefined
+      : task.waiting > 0
+        ? `${connection.state === "following" && connection.caughtUp && !connection.blocked ? "Syncing" : "Saved on this computer"} · ${changesWaiting(task.waiting)}`
+        : connection.state === "following" && !connection.caughtUp
+          ? "Receiving updates from the host"
+          : connection.state === "leading" || connection.state === "following"
+            ? "No Task changes waiting to sync"
+            : "Host unreachable · Showing the copy saved here"
+  return sync
 }

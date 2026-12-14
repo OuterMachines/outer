@@ -82,6 +82,7 @@ import {
 import {
   type ConversationToolCall,
   type ConversationHarnessHead,
+  ConversationToolCallSchema,
   ConversationToolIntentSchema,
 } from "#outer/conversation/conversation-values"
 import {
@@ -172,6 +173,7 @@ export type ConversationJournalApi = {
   readonly attemptToolCalls: (input: {
     readonly taskId: string
     readonly attemptId: string
+    readonly inFlightOnly?: boolean
   }) => Effect.Effect<ReadonlyArray<AttemptToolCall>, ConversationJournalError>
 }
 
@@ -1070,20 +1072,30 @@ export const conversationJournalLayer = Layer.effect(
           scope: journalSpaceScope(place.spaceId),
           group: "conversation",
           subject: input.taskId,
-          kinds: [conversationToolIntentKind.kind],
+          kinds: input.inFlightOnly
+            ? [conversationToolIntentKind.kind, conversationToolCallKind.kind]
+            : [conversationToolIntentKind.kind],
         })
-        const runs = yield* Effect.forEach(
-          history.flatMap((item) =>
-            item.status === "read" &&
-            item.entry.kind === conversationToolIntentKind.kind
-              ? [item.entry.value]
-              : [],
-          ),
-          (value) =>
-            Schema.decodeUnknownEffect(ConversationToolIntentSchema)(value),
-        )
+        const returned = new Set<string>()
         const calls = new Map<string, AttemptToolCall>()
-        for (const run of runs)
+        for (const item of history) {
+          if (item.status !== "read") continue
+          if (item.entry.kind === conversationToolCallKind.kind) {
+            const result = yield* Schema.decodeUnknownEffect(
+              ConversationToolCallSchema,
+            )(item.entry.value)
+            if (
+              result.attemptId === input.attemptId &&
+              result.status === "completed" &&
+              result.result.recorded
+            )
+              returned.add(result.toolCallId)
+            continue
+          }
+          if (item.entry.kind !== conversationToolIntentKind.kind) continue
+          const run = yield* Schema.decodeUnknownEffect(
+            ConversationToolIntentSchema,
+          )(item.entry.value)
           if (run.attemptId === input.attemptId)
             calls.set(run.toolCallId, {
               toolCallId: run.toolCallId,
@@ -1094,6 +1106,11 @@ export const conversationJournalLayer = Layer.effect(
                 run.phase === "result" ||
                 calls.get(run.toolCallId)?.ran === true,
             })
+        }
+        if (input.inFlightOnly)
+          for (const [id, call] of calls)
+            if (call.ran && returned.has(id.replace(/:bridge:[0-9]+$/u, "")))
+              calls.delete(id)
         return [...calls.values()]
       }).pipe(
         Effect.mapError(

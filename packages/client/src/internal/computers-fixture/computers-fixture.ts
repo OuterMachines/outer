@@ -332,6 +332,27 @@ const pairFixture = (
               away: null,
             },
           }
+    case "lead-take-over": {
+      if (record.lead === undefined) return record
+      const self = record.computers.find((computer) => !computer.removable)?.id
+      if (self === undefined) return record
+      const order =
+        command.mode === "permanent"
+          ? [self, ...record.lead.order.filter((id) => id !== self)]
+          : record.lead.order
+      return {
+        ...record,
+        lead: {
+          ...record.lead,
+          order,
+          acting: self,
+          away:
+            command.mode === "permanent"
+              ? null
+              : (record.lead.order[0] ?? null),
+        },
+      }
+    }
     default:
       return command satisfies never
   }

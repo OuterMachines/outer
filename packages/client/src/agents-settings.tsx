@@ -49,6 +49,7 @@ import {
   type AgentModel,
   type AgentModelCatalog as Catalog,
   agentVoices,
+  agentIdFor,
   approvalModels as agentApprovalModels,
   catalogModels,
   modelKey,
@@ -56,6 +57,10 @@ import {
   offeredModels,
   tupleFor,
   voiceModels as agentVoiceModels,
+  withAccount,
+  withOption,
+  withRole,
+  withOfferedModels,
   withVoiceModel,
 } from "#internal/agent-models"
 import { seededAgent } from "#internal/agent-seed"
@@ -92,19 +97,6 @@ const MODEL_DEFAULT = "__model_default__"
 const STANDARD = "__standard__"
 const NO_DICTATION = "__none__"
 const SERVICE_DEFAULT = "__service_default__"
-
-const agentIdFor = (name: string, taken: ReadonlySet<string>) => {
-  const base =
-    name
-      .toLocaleLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "")
-      .slice(0, 48) || "agent"
-  if (!taken.has(base)) return base
-  let index = 2
-  while (taken.has(`${base}-${index}`)) index += 1
-  return `${base}-${index}`
-}
 
 const capitalized = (value: string) =>
   value.length === 0
@@ -189,27 +181,6 @@ const usedFirst = <C extends { readonly providerId: string }>(
   ...connections.filter((connection) => connection.providerId !== harness.use),
 ]
 
-const withAccount = (
-  harness: AccountAgentHarness,
-  family: string,
-  accountId: string | null | undefined,
-): AccountAgentHarness => {
-  const { [family]: _previous, ...others } = harness.accounts ?? {}
-  const accounts =
-    accountId === undefined ? others : { ...others, [family]: accountId }
-  const { accounts: _accounts, ...rest } = harness
-  return Object.keys(accounts).length === 0 ? rest : { ...rest, accounts }
-}
-
-const withOption = (
-  harness: AccountAgentHarness,
-  option: string,
-  on: boolean,
-): AccountAgentHarness => ({
-  ...harness,
-  options: { ...harness.options, [option]: on },
-})
-
 const harnessTile = (
   entry: ProcessorSetupEntry,
   images: ReadonlyMap<string, string>,
@@ -229,17 +200,6 @@ const harnessTile = (
       : (download.failure ?? `Downloading · ${download.detail}`)
   if (detail !== null) tile.detail = detail
   return tile
-}
-
-const withRole = (
-  agent: AccountAgent,
-  role: "default" | "permission",
-  execution: ExecutionSelectionTuple | undefined,
-): AccountAgent => {
-  const { [role]: _previous, ...rest } = agent
-  const next: Types.Mutable<AccountAgent> = { ...rest }
-  if (execution !== undefined) next[role] = execution
-  return next
 }
 
 const agentSummary = (
@@ -1044,21 +1004,8 @@ function AgentDetail({
     setChosenHarness(undefined)
     update({ ...agent, harnesses: remaining })
   }
-  const setOffered = (keys: ReadonlyArray<string>, on: boolean) => {
-    const current = new Set(offered.map((candidate) => candidate.modelKey))
-    for (const key of keys)
-      if (on) current.add(key)
-      else current.delete(key)
-    const models = allModels
-      .filter((candidate) => current.has(candidate.modelKey))
-      .map((candidate) => candidate.modelRouteRef)
-    const connected = allModels.filter((candidate) => candidate.available)
-    const followsConnected =
-      connected.length === current.size &&
-      connected.every((candidate) => current.has(candidate.modelKey))
-    const { models: _models, ...rest } = agent
-    update(followsConnected ? rest : { ...rest, models })
-  }
+  const setOffered = (keys: ReadonlyArray<string>, on: boolean) =>
+    update(withOfferedModels(agent, allModels, offered, keys, on))
   const selectedHarness =
     agent.harnesses.find((harness) => harness.processorId === chosenHarness) ??
     agent.harnesses[0]

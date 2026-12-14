@@ -134,12 +134,14 @@ export function taskCreateOfNodes(
   return Effect.gen(function* () {
     const { nodes, question: _question, ...call } = input
     if (nodes === undefined)
-      return yield* refused("create_task takes either nodes or a question.")
+      return yield* refused(
+        "tools.tasks.create takes either nodes or a question.",
+      )
     const keys = new Map<string, TaskGraphLabel>()
     for (const node of nodes) {
       if (keys.has(node.key))
         return yield* refused(
-          `Every node of one create_task call has its own key: ${node.key} is used twice.`,
+          `Every node of one tools.tasks.create call has its own key: ${node.key} is used twice.`,
         )
       keys.set(node.key, node.key)
     }
@@ -159,6 +161,7 @@ export function taskCreateOfNodes(
     for (const node of nodes) {
       const {
         parent,
+        placement,
         dependsOn,
         forward: _forward,
         ports: _ports,
@@ -168,6 +171,24 @@ export function taskCreateOfNodes(
         resultsTo: _resultsTo,
         ...fields
       } = node
+      if (
+        placement === "auto" &&
+        (placedElsewhere ||
+          parent !== undefined ||
+          node.place !== undefined ||
+          node.executor?.kind === "program" ||
+          node.standing ||
+          node.triggers !== undefined ||
+          node.continues !== undefined ||
+          node.forkTurns !== undefined ||
+          node.checkout !== undefined ||
+          node.files !== undefined ||
+          node.runsAs !== undefined ||
+          node.ports !== undefined)
+      )
+        return yield* refused(
+          "Automatic placement requires a new independent Agent child with no Place pin or shared state.",
+        )
       const routed = yield* routedNode({
         node,
         fields,
@@ -184,7 +205,7 @@ export function taskCreateOfNodes(
             }
       if (node.checkout !== undefined)
         return yield* refused(
-          `Node ${node.key}, checkout: create_task takes no checkout; a Task checks out what it needs itself, with task_files checkout.`,
+          `Node ${node.key}, checkout: tools.tasks.create takes no checkout; a Task checks out what it needs itself, with tools.files.task action checkout.`,
         )
       const issue = taskCreateNodeIssue(own)
       if (issue !== undefined)
@@ -272,15 +293,15 @@ export function removedCreateTaskFieldRefusal(
   found: Schema.Schema.Type<typeof RemovedCreateTaskFieldsSchema>,
 ): string | undefined {
   if (found.wait !== undefined)
-    return 'wait_removed: create_task no longer takes wait. Set resultsTo on each top node instead: "creator" to be woken by its result, "nobody" for no one. Nothing was created.'
+    return 'wait_removed: tools.tasks.create no longer takes wait. Set resultsTo on each top node instead: "creator" to be woken by its result, "nobody" for no one. Nothing was created.'
   for (const node of found.nodes ?? []) {
     const key = JSON.stringify(node.key ?? "")
     if (node.parentWaits !== undefined)
-      return `parentWaits_removed: node ${key} sets parentWaits, which create_task no longer takes: use resultsTo "nobody" instead of parentWaits false, or "creator" instead of true. Nothing was created.`
+      return `parentWaits_removed: node ${key} sets parentWaits, which tools.tasks.create no longer takes: use resultsTo "nobody" instead of parentWaits false, or "creator" instead of true. Nothing was created.`
     if (node.places !== undefined)
-      return `places_removed: node ${key} sets places, which create_task no longer takes: name place instead, one place or several in order, such as "firecracker@omarchy" or ["local-computer-sandboxed", "local-computer"]. A child of yours that works in your working copy is place "<your place in use>:parent". with and readOnly are gone: to work in a VM another of your Tasks holds, name that VM in place, as "firecracker@omarchy:vm-3k9"; to build on that Task's work, the child checks out with task_files checkout and that Task's taskId; to keep it from changing something, say so in its goal. Nothing was created.`
+      return `places_removed: node ${key} sets places, which tools.tasks.create no longer takes: name place instead, one place or several in order, such as "firecracker@omarchy" or ["local-computer-sandboxed", "local-computer"]. A child of yours that works in your working copy is place "<your working copy’s Place>:parent". with and readOnly are gone: to work in a VM another of your Tasks holds, name that VM in place, as "firecracker@omarchy:vm-3k9"; to build on that Task's work, the child checks out with tools.files.task action checkout and that Task's taskId; to keep it from changing something, say so in its goal. Nothing was created.`
     if (node.executor?.modelHint !== undefined)
-      return `modelHint_removed: node ${key} sets executor.modelHint, which create_task no longer takes: set model, or say in the goal what the Task should run on. Nothing was created.`
+      return `modelHint_removed: node ${key} sets executor.modelHint, which tools.tasks.create no longer takes: set model, or say in the goal what the Task should run on. Nothing was created.`
   }
   return undefined
 }

@@ -104,9 +104,62 @@ export const taskPathReads = sqliteTable(
   ],
 )
 
+export const outerTaskJobFolderCommits = sqliteTable(
+  "outer_task_job_folder_commits",
+  {
+    commitId: text("commit_id").notNull(),
+    side: text("side", { enum: ["worker", "custodian"] }).notNull(),
+    taskId: text("task_id").notNull(),
+    folderId: text("folder_id").notNull(),
+    path: text("path").notNull(),
+    alias: text("alias").notNull(),
+    key: text("output_key").notNull(),
+    requestDigest: text("request_digest").notNull(),
+    sourceJson: text("source_json").notNull(),
+    acceptedJson: text("accepted_json").notNull(),
+    state: text("state", {
+      enum: [
+        "staged",
+        "accepted",
+        "task_change",
+        "published",
+        "conflict",
+        "abandoned",
+        "released",
+      ],
+    }).notNull(),
+    changeId: text("change_id"),
+    baseVersionId: text("base_version_id"),
+    mergedVersionId: text("merged_version_id"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (row) => [
+    primaryKey({ columns: [row.side, row.commitId] }),
+    index("outer_task_job_folder_commits_target_idx").on(
+      row.taskId,
+      row.folderId,
+      row.path,
+    ),
+    check(
+      "outer_task_job_folder_commits_state_check",
+      sql`(${row.side} = 'worker' AND ${row.state} IN ('staged','released','abandoned')) OR (${row.side} = 'custodian' AND ${row.state} IN ('accepted','task_change','published','conflict','abandoned'))`,
+    ),
+    check(
+      "outer_task_job_folder_commits_change_check",
+      sql`(${row.state} = 'task_change' AND ${row.changeId} IS NOT NULL AND ${row.baseVersionId} IS NOT NULL) OR (${row.state} <> 'task_change' AND ${row.changeId} IS NULL AND ${row.baseVersionId} IS NULL AND ${row.mergedVersionId} IS NULL)`,
+    ),
+  ],
+)
+
 export const folderUseCurrentSchemaModule =
   currentSchemaModuleFromDrizzleTables({
     id: "execution.folder-use",
     owner: "@outer/distro/execution",
-    tables: [folderUses, taskFolderAdoptions, taskHeldPaths, taskPathReads],
+    tables: [
+      folderUses,
+      taskFolderAdoptions,
+      taskHeldPaths,
+      taskPathReads,
+      outerTaskJobFolderCommits,
+    ],
   })

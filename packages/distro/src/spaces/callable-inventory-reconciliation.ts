@@ -161,6 +161,7 @@ export function reconcileUserSpaceCallableInventories(input: {
           const admissionRevision = yield* executionSelectionContentDigest(next)
           const proposedDeclaration = yield* Schema.decodeUnknownEffect(
             SpaceRulesSchema,
+            { onExcessProperty: "preserve" },
           )({
             ...view.file,
             policies: {

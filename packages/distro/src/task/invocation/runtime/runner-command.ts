@@ -36,12 +36,13 @@ export function commandChildNode(input: {
   readonly placeId: string
   readonly command: string
   readonly title: string
+  readonly adoptionKey?: string | undefined
 }) {
   return {
     key: `command:${input.toolCallId}`,
     nodes: [
       {
-        key: "command",
+        key: input.adoptionKey ?? "command",
         title: input.title,
         goal: {
           statement: input.title,

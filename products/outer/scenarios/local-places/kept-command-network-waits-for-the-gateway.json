@@ -115,9 +115,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "d=$(mktemp -d); (for i in $(seq 1 12); do r=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' https://site.test/) || r=\"exit$? $r\"; echo \"net-$i $r\"; sleep 0.5; done) > $d/net & (for i in $(seq 1 12); do a=$(outer api invoke spaces.list --select /status 2>&1 | tr '\\n' ' '); echo \"api-$i $a\"; sleep 0.5; done) > $d/api & wait; cat $d/net $d/api; echo \"kn-summary net-ok=$(grep -c '^net-[0-9]* 200' $d/net) api-ok=$(grep -c '^api-[0-9]* 200' $d/api) net-waited=$(awk '$3 > 2' $d/net | wc -l | tr -d ' ')\"; echo kn-done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "d=$(mktemp -d); (for i in $(seq 1 12); do r=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' https://site.test/) || r=\"exit$? $r\"; echo \"net-$i $r\"; sleep 0.5; done) > $d/net & (for i in $(seq 1 12); do a=$(outer api invoke spaces.list --select /status 2>&1 | tr '\\n' ' '); echo \"api-$i $a\"; sleep 0.5; done) > $d/api & wait; cat $d/net $d/api; echo \"kn-summary net-ok=$(grep -c '^net-[0-9]* 200' $d/net) api-ok=$(grep -c '^api-[0-9]* 200' $d/api) net-waited=$(awk '$3 > 2' $d/net | wc -l | tr -d ' ')\"; echo kn-done"
+              },
+              "yield_time_ms": 180000
             }
           }
         ]

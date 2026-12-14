@@ -30,6 +30,7 @@ export function turnRunsHereLine(input: {
   readonly place: string
   readonly computer: string
   readonly target: PlaceTarget | undefined
+  readonly continuing?: boolean
   readonly harnessTarget: PlaceTarget
   readonly firstNamed?: string | undefined
   readonly movedFrom?: string | undefined
@@ -37,27 +38,35 @@ export function turnRunsHereLine(input: {
 }) {
   const system =
     input.target === undefined ? undefined : targetSystem(input.target)
+  if (
+    input.continuing &&
+    !input.gone &&
+    !input.firstNamed &&
+    !input.movedFrom &&
+    (system === undefined || system === targetSystem(input.harnessTarget))
+  )
+    return ""
   return [
-    `The place in use is ${input.place}${system === undefined ? "" : `, which runs ${system}`}, on the computer ${input.computer}: your calls that name no place go there. Change it with places use.`,
+    `Calls default to ${input.place}${system === undefined ? "" : ` (${system})`} on ${input.computer}.`,
     ...(system === undefined || system === targetSystem(input.harnessTarget)
       ? []
       : [
-          `Your commands run there, on ${system}, whatever system your environment section names.`,
+          `Commands there use ${system} even if your environment lists a different OS.`,
         ]),
     ...(input.gone === true
       ? [
-          `${input.place} is gone: its machine left Outer and this place will not come back, so every call there fails and nothing runs there; use another place with places use, or places use default.`,
+          `${input.place} is gone. Its computer left Outer. Name an available Place for new work.`,
         ]
       : []),
     ...(input.firstNamed === undefined
       ? []
       : [
-          `${input.firstNamed}, the first place named for this Task, is not up, so ${input.place} is in use; places lists the places that are up.`,
+          `The first Place you requested, ${input.firstNamed}, is unavailable. Name an available Place for new work.`,
         ]),
     ...(input.movedFrom === undefined
       ? []
       : [
-          `The Space's default moved from ${input.movedFrom} to ${input.place} since your last turn.`,
+          `The last turn used ${input.movedFrom} by default. This turn uses ${input.place}. Working copies and processes stay in their original Places.`,
         ]),
   ].join(" ")
 }
@@ -73,7 +82,7 @@ export function turnPlaceShift(input: {
   readonly placeId: string
   readonly computerId: string | null
   readonly thisComputer: string
-}): { readonly firstNamed?: PlaceSeen; readonly movedFrom?: PlaceSeen } {
+}) {
   const same = (entry: {
     readonly placeId: string
     readonly host?: { readonly computerId: string } | undefined
@@ -89,14 +98,20 @@ export function turnPlaceShift(input: {
     computerId: entry.host?.computerId ?? null,
   })
   const first = input.task.place?.list?.[0]
-  if (first !== undefined) return same(first) ? {} : { firstNamed: seen(first) }
+  if (first !== undefined && !same(first)) return { firstNamed: seen(first) }
   const before = input.task.attempts
     .filter(
       (attempt) =>
         attempt.attemptId !== input.attemptId && attempt.place !== undefined,
     )
-    .at(-1)?.place
-  return before === undefined || same(before) ? {} : { movedFrom: seen(before) }
+    .at(-1)
+  const previous = before?.place && {
+    placeId: before.place.placeId,
+    host: before.placeHost ?? before.place.host,
+  }
+  return previous === undefined || same(previous)
+    ? {}
+    : { movedFrom: seen(previous) }
 }
 
 export function turnMessageIdLines(turn: Pick<TaskTurn, "turnId" | "origin">) {

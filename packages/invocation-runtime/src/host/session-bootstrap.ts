@@ -1,4 +1,4 @@
-import { makePlaceInUse, type PlaceInUse } from "#runner-host/place-in-use"
+import { OUTER_MCP_GENERATED_CALL_PREFIX } from "@outer/processor/executor"
 import {
   commandSandboxWritableRoots,
   harnessApprovalOf,
@@ -6,6 +6,7 @@ import {
   programFolderViews,
   taskTemporaryEnvironment,
 } from "@outer/invocation-runtime/host/native-harness-runtime"
+import { ProgramForeground } from "#runner-host/program-foreground"
 import { executionTaskFolderOf } from "@outer/gate/contracts/space-folders"
 import { attemptApiEnvironmentOf } from "@outer/invocation-runtime/host/harness-runtime-packs"
 import {
@@ -43,6 +44,7 @@ import {
   buildToolExecutionCatalog,
   type ExecutionSurfaceBootstrapInput,
   type LlmHost,
+  type ProgramPlaceHost,
   type ToolDispatchInvocation,
   type ToolDispatchSource,
 } from "@outer/services/execution-surface/runtime"
@@ -94,6 +96,7 @@ import {
 } from "../tools/permission.js"
 import { createHostServiceToolPackageTools } from "../tools/service-tools.js"
 import type { SandboxRunInput, SandboxStreamEvent } from "../types/index.js"
+import { accountCall, ProgramAccountDenied } from "#runner-host/program-account"
 import { createToolDispatchHost } from "./execution-surface-tool-dispatch-host.js"
 import { turnResourceController } from "./invocation-resource-controller.js"
 import {
@@ -181,6 +184,7 @@ function processorToolMountedPaths(
 
 export interface RunnerHostSessionBootstrapApi {
   readonly bootstrap: (input: {
+    workspaceTools?: HostSessionState["rawToolInventory"]
     sandboxInput: SandboxRunInput
     sessionId: string
     modelRequired: boolean
@@ -345,6 +349,7 @@ function chooseModel(
 }
 
 function dispatchHostFor(input: {
+  readonly placeHost: ProgramPlaceHost
   readonly inventory: HostSessionState["rawToolInventory"]
   readonly adapt: Parameters<typeof adaptEnabledToolsForSession>[1]
   readonly execution: SandboxRunInput["executionSurfaceExecution"]
@@ -356,29 +361,63 @@ function dispatchHostFor(input: {
     catalog: buildToolExecutionCatalog(
       normalizeExecutionSurfaceToolInventory(input.inventory),
     ).map((entry) => {
-      const adapted = adaptEnabledToolsForSession(
-        [
-          {
-            tool: entry.tool,
-            descriptor: entry.descriptor,
-            policyEnabled: true,
-          },
-        ],
-        input.adapt,
-      )[0]
+      const adapt = (toolCallHook: typeof input.adapt.toolCallHook) =>
+        adaptEnabledToolsForSession(
+          [
+            {
+              tool: entry.tool,
+              descriptor: entry.descriptor,
+              policyEnabled: true,
+            },
+          ],
+          { ...input.adapt, toolCallHook },
+        )[0]
+      const ordinary = adapt(input.adapt.toolCallHook)
       return {
         path: entry.path,
         descriptor: entry.descriptor,
-        invoke: async ({ args, toolCallId, signal }) => {
+        workspaceRead:
+          entry.program?.workspace === true && entry.program.method === "read",
+        invoke: async ({ args, toolCallId, signal, source }) => {
+          if (entry.program?.workspace) {
+            if (
+              source?.kind !== "tool_program" ||
+              source.metadata?.accountAlias !== undefined ||
+              !source.controllerToolCallId ||
+              !signal
+            )
+              throw new Error("Workspace tools require an active program.")
+            return entry.tool.execute(args, {
+              toolCallId,
+              parentToolCallId: source.controllerToolCallId,
+              abort: signal,
+            })
+          }
+          const selection =
+            source?.metadata?.accountAlias !== undefined
+              ? accountCall({
+                  entry,
+                  args,
+                  callId: toolCallId,
+                  source,
+                  placeHost: input.placeHost,
+                  signal,
+                  hook: input.adapt.toolCallHook,
+                })
+              : undefined
+          const adapted = selection ? adapt(selection.hook) : ordinary
           if (!adapted?.execute)
             throw new Error(`Tool ${entry.path} is not executable.`)
-          return await adapted.execute(
+          const answer = await adapted.execute(
             toolCallId,
             args,
             signal,
             undefined,
             undefined as never,
           )
+          if (selection && !selection.confirmed())
+            throw new ProgramAccountDenied()
+          return answer
         },
       }
     }),
@@ -518,9 +557,12 @@ function programPlaceHost(
   sandboxInput: SandboxRunInput,
   workspaceDirectory: string,
   shells: ProgramShells,
-  placeInUse: PlaceInUse,
+  defaultPlace: () => string | undefined,
+  foreground: ProgramForeground | undefined,
+  toolFiles: ToolFileStore,
 ) {
   return makeProgramPlaceHost({
+    foreground,
     operations: sandboxInput.programOperations ?? [],
     workspaceDirectory,
     openShell: shells.open,
@@ -531,8 +573,14 @@ function programPlaceHost(
     recordToolIntent: deps.hostBridge.recordToolIntent,
     toolCallHook: deps.hostBridge.toolCallHook,
     callPlace: deps.hostBridge.callPlace,
-    defaultPlace: placeInUse.current,
+    listPlaces: deps.hostBridge.listPlaces,
+    withdrawnTools: deps.hostBridge.withdrawnTools,
+    waitForChild: deps.hostBridge.waitForChild,
+    job: deps.hostBridge.job,
+    command: deps.hostBridge.command,
+    defaultPlace,
     folders: harnessFolderViews(sandboxInput),
+    toolFiles,
   })
 }
 
@@ -694,6 +742,7 @@ function createHostPermissionContext(
 async function bootstrapExecutorSession(
   deps: HostSessionBootstrapDependencies,
   input: {
+    workspaceTools?: HostSessionState["rawToolInventory"]
     sandboxInput: SandboxRunInput
     sessionId: string
     modelRequired: boolean
@@ -752,13 +801,13 @@ async function bootstrapExecutorSession(
     taskFolder: runnerFolder?.taskFolder,
     ownFiles: runnerFolder?.ownFiles,
   })
-  const placeInUse = makePlaceInUse(opening.programPlace)
+  const defaultPlace = () => current().programPlace
   const mcpProxyTools = deps
     .createMcpProxyTools({
       sandboxInput: opening,
       hostBridge: deps.hostBridge,
       files: toolFiles,
-      placeInUse: placeInUse.current,
+      placeInUse: defaultPlace,
     })
     .map((entry) => ({
       ...entry,
@@ -787,6 +836,8 @@ async function bootstrapExecutorSession(
     toolTools: toolPackageTools,
     mcpTools: mcpProxyTools,
   })
+  if (executionSurfaceExecution?.capabilities?.toolDispatch)
+    rawToolInventory.push(...(input.workspaceTools ?? []))
   if (normalizedThreadPrompt?.tools)
     rawToolInventory = applyToolConfiguration(rawToolInventory, {
       tools: normalizedThreadPrompt.tools,
@@ -820,7 +871,27 @@ async function bootstrapExecutorSession(
     toolCallHook: deps.hostBridge.toolCallHook,
     createAttemptContext,
   }
+  const programShells = programShellsOf(
+    opening,
+    directories,
+    await programFolderViews(
+      opening,
+      opening.runnerDirectories?.workspaceSkillsDir ??
+        `${directories.workspaceProcessorDir}/skills`,
+    ),
+  )
+  const foreground = input.modelRequired ? new ProgramForeground() : undefined
+  const placeHost = programPlaceHost(
+    deps,
+    opening,
+    directories.workspacePrimaryDir,
+    programShells,
+    defaultPlace,
+    foreground,
+    toolFiles,
+  )
   const toolDispatchHost = dispatchHostFor({
+    placeHost,
     inventory: rawToolInventory,
     adapt: toolAdaptation,
     execution: executionSurfaceExecution,
@@ -830,7 +901,12 @@ async function bootstrapExecutorSession(
           const parentTarget = parentToolCallId
             ? toolCallStream.getToolCallTarget(parentToolCallId)
             : undefined
-          if (parentToolCallId && !parentTarget) return undefined
+          if (
+            parentToolCallId &&
+            !parentTarget &&
+            !parentToolCallId.startsWith(OUTER_MCP_GENERATED_CALL_PREFIX)
+          )
+            return undefined
           return {
             turnID: String(parentTarget?.turnID ?? current().runId),
             target: parentTarget
@@ -846,7 +922,10 @@ async function bootstrapExecutorSession(
             existingMessages: [],
             toolDescriptors: buildToolExecutionCatalog(
               normalizeExecutionSurfaceToolInventory(rawToolInventory),
-            ).map((entry) => entry.descriptor),
+            ).map((entry) => ({
+              ...entry.descriptor,
+              name: entry.descriptor.toolName?.trim() || entry.descriptor.name,
+            })),
             emitStreamEvent: (event) =>
               toolCallStream.emitStreamEvent(event as SandboxStreamEvent),
             flushStreamEvents: () => toolCallStream.drainStreamEvents(),
@@ -854,22 +933,6 @@ async function bootstrapExecutorSession(
         }
       : undefined,
   })
-  const programShells = programShellsOf(
-    opening,
-    directories,
-    await programFolderViews(
-      opening,
-      opening.runnerDirectories?.workspaceSkillsDir ??
-        `${directories.workspaceProcessorDir}/skills`,
-    ),
-  )
-  const placeHost = programPlaceHost(
-    deps,
-    opening,
-    directories.workspacePrimaryDir,
-    programShells,
-    placeInUse,
-  )
   const liveLlmHost: LlmHost = {
     invoke: (request, context) =>
       (state?.llmHost ?? llmHostUnavailable).invoke(request, context),
@@ -925,8 +988,8 @@ async function bootstrapExecutorSession(
     executionSurfaceRuntimeDispose: surface.dispose,
     programShellsDispose: programShells.dispose,
     programReadOnlyCommand: placeHost.readOnlyCommand,
+    steerForeground: () => foreground?.steer(),
     programPlaceHost: placeHost,
-    placeInUse,
     executionSurfaceHostControl: makeExecutionSurfaceHostControl(
       surface.runtimeState,
     ),

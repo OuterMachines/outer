@@ -62,6 +62,7 @@ import * as Base64 from "effect/encoding/Base64"
 
 const EXEC_SERVER_LOG = "exec-server.log"
 const EXEC_SERVER_DISK_FULL = "exec-server:disk_full"
+const EXEC_SERVER_INSPECT_TIMEOUT_MS = 5_000
 const SHORT_SOCKET_PARENT = "/tmp"
 const PROCESS_TOOLS = ["ps", "pgrep", "pkill", "killall"] as const
 const PROCESS_TOOLS_FOLDER = "process-tools"
@@ -255,6 +256,13 @@ export const hostExecServersLayer = (
             path: `local:${instance.instanceId}`,
             dial: instance.openStream,
           }
+          const inspectTarget = {
+            ...target,
+            answerWithin: {
+              ms: EXEC_SERVER_INSPECT_TIMEOUT_MS,
+              name: "The exec server",
+            },
+          }
           const fence = instance.fence
           const processId = instance.processId
           const birthIdentity = instance.birthIdentity
@@ -276,9 +284,12 @@ export const hostExecServersLayer = (
                     message: `The exec server takes a request of at most ${String(EXEC_SERVER_FRAME_BYTES)} bytes and this one is ${String(bytes)}, so it was not sent.`,
                   })
             })
-          const request = (frame: ExecProcessRequest) =>
+          const requestWith = (
+            socketTarget: typeof target | typeof inspectTarget,
+            frame: ExecProcessRequest,
+          ) =>
             fitsFrame(frame).pipe(
-              Effect.andThen(exchangeExecServer(target, frame)),
+              Effect.andThen(exchangeExecServer(socketTarget, frame)),
               Effect.flatMap((response) =>
                 requireExecProcessResponse(frame, response),
               ),
@@ -288,6 +299,10 @@ export const hostExecServersLayer = (
                 ),
               ),
             )
+          const request = (frame: ExecProcessRequest) =>
+            requestWith(target, frame)
+          const boundedRequest = (frame: ExecProcessRequest) =>
+            requestWith(inspectTarget, frame)
           const holdWhileQuiet = {
             forMs: EXEC_SERVER_QUIET_HOLD_MS,
             quiet: hub
@@ -303,15 +318,21 @@ export const hostExecServersLayer = (
           }) =>
             Effect.gen(function* () {
               const { id } = input
-              const settled = (
-                state: "jobs" | "exited" | "ended",
-                detail: { readonly exit?: unknown; readonly reason?: string },
-              ) =>
+              const settledExit = (exit: {
+                readonly exitCode: number | null
+                readonly exitSignal?: string
+                readonly jobs?: boolean
+              }) =>
                 hub.processSettled({
                   instanceId: instance.instanceId,
                   processRef: id,
-                  state,
-                  ...detail,
+                  state: exit.jobs === true ? "jobs" : "exited",
+                  exit: {
+                    exitCode: exit.exitCode,
+                    ...(exit.exitSignal === undefined
+                      ? {}
+                      : { exitSignal: exit.exitSignal }),
+                  },
                 })
               const stop = request({
                 ...identity(id),
@@ -319,8 +340,18 @@ export const hostExecServersLayer = (
                 stdoutOffset: 0,
                 stderrOffset: 0,
               }).pipe(
-                Effect.andThen(
-                  settled("ended", { reason: "Outer stopped it" }),
+                Effect.flatMap((reply) =>
+                  reply.state === "exited" &&
+                  reply.pid === input.pid &&
+                  reply.jobs !== true
+                    ? settledExit(reply)
+                    : hub.processSettled({
+                        instanceId: instance.instanceId,
+                        processRef: id,
+                        state: "ended",
+                        reason:
+                          "Outer could not confirm the original command stopped.",
+                      }),
                 ),
               )
               yield* Effect.addFinalizer(() =>
@@ -392,16 +423,7 @@ export const hostExecServersLayer = (
                 Effect.tap((next) =>
                   next.kind === "exit"
                     ? Deferred.await(written).pipe(
-                        Effect.andThen(
-                          settled(next.jobs === true ? "jobs" : "exited", {
-                            exit: {
-                              exitCode: next.exitCode,
-                              ...(next.exitSignal === undefined
-                                ? {}
-                                : { exitSignal: next.exitSignal }),
-                            },
-                          }),
-                        ),
+                        Effect.andThen(settledExit(next)),
                       )
                     : Effect.void,
                 ),
@@ -419,11 +441,14 @@ export const hostExecServersLayer = (
                     processRef: id,
                     owner,
                   }),
-                jobsRunning: request({
+                jobsRunning: boundedRequest({
                   ...identity(id),
                   action: "inspect",
                 }).pipe(Effect.map((inspected) => inspected.jobs === true)),
-                sample: request({ ...identity(id), action: "sample" }).pipe(
+                sample: boundedRequest({
+                  ...identity(id),
+                  action: "sample",
+                }).pipe(
                   Effect.flatMap((sampled) =>
                     sampled.rssBytes === undefined ||
                     sampled.cpuTimeMs === undefined
@@ -446,7 +471,7 @@ export const hostExecServersLayer = (
                 key,
               })
               if (Option.isNone(taken)) return Option.none<HostExecProcess>()
-              const inspected = yield* request({
+              const inspected = yield* boundedRequest({
                 ...identity(taken.value),
                 action: "inspect",
               }).pipe(Effect.option)
@@ -517,10 +542,6 @@ export const hostExecServersLayer = (
                       arguments: [executable, ...spawnFrame.arguments],
                     },
               )
-              if (started.state !== "running" || started.pid === null)
-                return yield* failure(
-                  "The exec server did not start a process.",
-                )
               const role =
                 placed.within !== undefined
                   ? launch.toolServer === undefined
@@ -534,6 +555,16 @@ export const hostExecServersLayer = (
                         : launch.owner === undefined
                           ? "other"
                           : "command"))
+              const readyToDrain =
+                started.state === "exited" &&
+                (role === "command" || role === "other")
+              if (
+                started.pid === null ||
+                (started.state !== "running" && !readyToDrain)
+              )
+                return yield* failure(
+                  "The exec server did not start a process.",
+                )
               yield* hub
                 .recordProcess({
                   instanceId: instance.instanceId,

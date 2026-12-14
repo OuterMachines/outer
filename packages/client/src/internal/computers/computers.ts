@@ -70,6 +70,7 @@ export interface OuterClientComputersService {
     >
   }) => Effect.Effect<void, OuterClientComputersUnavailable, Scope.Scope>
   readonly observe: (input: {
+    readonly overviewOnly: boolean
     readonly publish: ResourceObserverPublisher<ComputersRecordEncoded>
   }) => Effect.Effect<void, OuterClientComputersUnavailable, Scope.Scope>
   readonly updateComputer: (input: {
@@ -116,9 +117,10 @@ export class OuterClientComputers extends Context.Service<
 
 const OuterComputersFolderInputSchema = Schema.Struct({
   version: Schema.Literal(1),
+  overviewOnly: Schema.optionalKey(Schema.Boolean),
 })
 
-const COMPUTERS_KEY = "computers" as const
+const ComputerKeySchema = Schema.Literals(["computers", "computers-overview"])
 
 const APP_ORDER = {
   "pinned-certificate": 0,
@@ -223,12 +225,18 @@ export const OuterComputersResource = Resource.define({
   value: ComputersRecordSchema,
   failure: OuterClientComputersUnavailable,
   requires: [OuterClientComputers] as const,
-  key: { codec: Schema.Literal(COMPUTERS_KEY), select: () => COMPUTERS_KEY },
+  key: {
+    codec: ComputerKeySchema,
+    select: (
+      input: typeof OuterComputersFolderInputSchema.Type,
+    ): typeof ComputerKeySchema.Type =>
+      input.overviewOnly ? "computers-overview" : "computers",
+  },
   mode: "observer",
   refreshOn: "none",
   acquire: (input: {
     readonly input: typeof OuterComputersFolderInputSchema.Type
-    readonly key: typeof COMPUTERS_KEY
+    readonly key: typeof ComputerKeySchema.Type
     readonly publish: ResourceObserverPublisher<ComputersRecordEncoded>
   }): Effect.Effect<
     void,
@@ -237,7 +245,10 @@ export const OuterComputersResource = Resource.define({
   > =>
     Effect.gen(function* () {
       const computers = yield* OuterClientComputers
-      yield* computers.observe({ publish: input.publish })
+      yield* computers.observe({
+        overviewOnly: input.input.overviewOnly === true,
+        publish: input.publish,
+      })
     }),
 })
 

@@ -72,7 +72,7 @@
         },
         "match": {
           "messageIncludes": ["[po]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -95,18 +95,20 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -129,7 +131,14 @@
           "$binding": "po-task"
         },
         "match": {
-          "messageIncludes": ["is not on the disk your working copy is kept on"]
+          "messageIncludes": [
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "\"path\": \"",
+            "\"made\": true",
+            "/gateways/second/"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -152,18 +161,20 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-first-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -187,7 +198,12 @@
         },
         "match": {
           "messageIncludes": [
-            "a working copy of your own branch of the Space's folder as it is now"
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "\"path\": \"",
+            "/space-folders/workspaces/",
+            "\"made\": false"
           ]
         },
         "timeoutMs": 15000
@@ -211,17 +227,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "head -c 8388608 /dev/urandom > folder/opening.bin && echo po-made-$(wc -c < folder/opening.bin | tr -d ' ')",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-first-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "head -c 8388608 /dev/urandom > folder/opening.bin && echo po-made-$(wc -c < folder/opening.bin | tr -d ' ')",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -371,17 +389,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo po-opening-ran",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo po-opening-ran",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -530,17 +550,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo po-answered-$((40+2))",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo po-answered-$((40+2))",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

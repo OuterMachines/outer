@@ -280,7 +280,7 @@ function readJsonError(body: GatewayJsonValue): JsonErrorSummary {
   }
 }
 
-function unwrapDataEnvelope(body: GatewayJsonValue): GatewayJsonValue {
+export function unwrapDataEnvelope(body: GatewayJsonValue): GatewayJsonValue {
   const envelope = Schema.decodeUnknownOption(DataEnvelopeSchema)(body)
   if (Option.isSome(envelope) && envelope.value.data !== undefined) {
     return envelope.value.data
@@ -288,7 +288,29 @@ function unwrapDataEnvelope(body: GatewayJsonValue): GatewayJsonValue {
   return body
 }
 
+async function responseText(response: Response, maximum: number | undefined) {
+  if (maximum === undefined) return response.text()
+  if (!response.body) return ""
+  const reader = response.body.getReader()
+  const decode = new TextDecoder("utf-8", { fatal: true })
+  let length = 0
+  let text = ""
+  try {
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) return text + decode.decode()
+      length += part.value.byteLength
+      if (length > maximum)
+        throw new Error("The shared Space response is too large.")
+      text += decode.decode(part.value, { stream: true })
+    }
+  } finally {
+    await reader.cancel()
+  }
+}
+
 async function fetchJsonWithTimeout(input: {
+  readonly maxResponseBytes?: number | undefined
   readonly url: string
   readonly tls: PeerTls | undefined
   readonly method: string
@@ -322,7 +344,7 @@ async function fetchJsonWithTimeout(input: {
     if (input.tls !== undefined) init.tls = input.tls
     if (input.body !== undefined) init.body = JSON.stringify(input.body)
     const response = await fetch(input.url, init)
-    const text = await response.text()
+    const text = await responseText(response, input.maxResponseBytes)
     let parsed: GatewayJsonValue = null
     if (text.length > 0) {
       const decoded = Schema.decodeUnknownOption(JsonBodySchema)(text)
@@ -876,6 +898,7 @@ export function exchangeRemoteRoomSession(input: {
 }
 
 export function callRemoteRoom(input: {
+  readonly maxResponseBytes?: number | undefined
   readonly personId: string
   readonly spaceRef: string
   readonly method: string
@@ -937,6 +960,7 @@ export function callRemoteRoom(input: {
             },
             body: input.body,
             timeoutMs: input.timeoutMs ?? 20_000,
+            maxResponseBytes: input.maxResponseBytes,
           }),
         )
         if (result.kind === "network_error") {
@@ -1017,7 +1041,7 @@ export function leaveJoinedSharedSpace(input: {
   })
 }
 
-function fetchRemoteSpaceSummary(input: {
+export function fetchRemoteSpaceSummary(input: {
   readonly row: JoinedRemoteSpaceRow
   readonly timeoutMs?: number | undefined
 }) {
@@ -1028,15 +1052,17 @@ function fetchRemoteSpaceSummary(input: {
       method: "GET",
       path: "/summary",
       timeoutMs: input.timeoutMs ?? 2_500,
-    }).pipe(Effect.result)
-    if (called._tag === "Failure" || called.success.status !== 200) {
-      return null
-    }
+    })
+    if (called.status === 403 || called.status === 401 || called.status === 404)
+      return yield* new GuestRoomProxyError({
+        code: "forbidden",
+        status: 403,
+        message: "You no longer have access to this shared Space.",
+      })
+    if (called.status !== 200) return null
     const decoded = yield* Schema.decodeUnknownEffect(
       SharedSpaceRoomSummarySchema,
-    )(unwrapDataEnvelope(called.success.body)).pipe(
-      Effect.orElseSucceed(() => null),
-    )
+    )(unwrapDataEnvelope(called.body)).pipe(Effect.orElseSucceed(() => null))
     if (decoded !== null) {
       const database = yield* SqliteGatewayDatabase
       const nowIso = new Date(yield* Clock.currentTimeMillis).toISOString()
@@ -1081,7 +1107,11 @@ export function joinedRemoteSpaceSummariesForPerson(personId: string) {
       (row) =>
         Effect.gen(function* () {
           const live: SharedSpaceRoomSummary | null =
-            yield* fetchRemoteSpaceSummary({ row, timeoutMs: 2_000 })
+            yield* fetchRemoteSpaceSummary({ row, timeoutMs: 2_000 }).pipe(
+              Effect.catchTag("GuestRoomProxyError", () =>
+                Effect.succeed(null),
+              ),
+            )
           const refreshedRow =
             (yield* findJoinedRemoteSpaceRow(personId, row.spaceId)) ?? row
           const status: SharedSpaceConnectionStatus =

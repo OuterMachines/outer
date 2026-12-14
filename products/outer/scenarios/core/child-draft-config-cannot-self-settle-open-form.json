@@ -1,0 +1,886 @@
+{
+  "id": "child-draft-config-cannot-self-settle-open-form",
+  "lane": "L2",
+  "budgetMs": 290000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A child Task that drafts a config form cannot self-settle while the form is unanswered (refused with open_questions even with discard true), and calling settle before draftConfig in the same turn clears own turn-end settle so the form stays pending until answered or settled externally by its parent; ordinary settlement without open questions still succeeds",
+    "redOnBase": "On 4a40cf5a9d, tools.tasks.update({action:'settle'}) succeeds while a drafted form is pending (and in reverse order), causing child turn end to settle terminally and expire the open form card with no_longer_needed"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "soq-root",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "soq-root",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "soq-root",
+                "goal": {
+                  "statement": "Delegate config-draft children, forward their forms, and finish. [soq-root]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "soq-root-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": ["[soq-root]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-create-child1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-first" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "child-after",
+                    "goal": {
+                      "statement": "Draft a Space creation form then try to settle. [soq-after]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-root-after-create1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": ["[soq-root]", "status: completed"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child1-id",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "soq-root" } },
+      "assert": [
+        { "pointer": "/dependencies/taskIds", "expect": { "length": 1 } }
+      ]
+    },
+    {
+      "id": "soq-root-waits1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-after-create1" },
+        "actions": [{ "say": "Waiting for child-after." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["[soq-after]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child1-draft",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child1-first" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.draftConfig(input) }",
+              "input": {
+                "subject": "space",
+                "action": "create",
+                "values": { "name": "Drafted After Space" },
+                "note": "Create Drafted After Space?"
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-after-draft",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":",
+            "\"nextStep\":",
+            "End your turn without calling"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child1-try-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child1-after-draft" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { try { return { ok: true, value: await tools.tasks.update({ action: \"settle\", discard: true }) } } catch (error) { return { ok: false, error: String(error) } } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-settle-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["\"ok\": false", "open_questions"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child1-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        { "pointer": "/attempt/attemptId", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "soq-child1-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child1-settle-refused" },
+        "actions": [{ "say": "Drafted the form and left it open." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-attempt1-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "attemptId": {
+          "$binding": "soq-child1-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "soq-root-sees-draft1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": ["Create Drafted After Space?"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-draft1-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": { "path": { "taskId": { "$binding": "soq-root" } } },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": { "equals": 1 },
+        "timeoutMs": 15000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_question" }
+        }
+      ]
+    },
+    {
+      "id": "soq-root-passon1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-sees-draft1" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Forwarding the Space form.",
+                "question": { "passOn": { "$binding": "soq-draft1-asked" } }
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-root-after-passon1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":",
+            "\"replayed\": false"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-root-ends-passon1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-after-passon1" },
+        "actions": [{ "say": "Forwarded the Space form." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-draft1-still-pending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": { "path": { "taskId": { "$binding": "soq-root" } } },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/pendingCount", "expect": { "equals": 1 } },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": { "equals": { "$binding": "soq-draft1-asked" } }
+        }
+      ]
+    },
+    {
+      "id": "soq-person-submits1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.submitConfigDraft",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": { "$binding": "soq-root" }
+              }
+            },
+            "interactionRequestId": { "$binding": "soq-draft1-asked" },
+            "values": { "name": "Drafted After Space" }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-wakes",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["Drafted After Space"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child1-settles-now",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child1-wakes" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { return tools.tasks.update({ action: \"settle\" }) }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["status: completed", "\"settle\": true"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child1-final",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child1-after-settle" },
+        "actions": [{ "say": "Space created and settled." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child1-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "soq-child1-id",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    },
+    {
+      "id": "soq-root-after-child1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": ["Space created and settled."],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-create-child2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-after-child1" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "child-before",
+                    "goal": {
+                      "statement": "Call settle first then draft a Space creation form. [soq-before]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-root-after-create2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": ["child-before", "status: completed"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child2-id",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "soq-root" } },
+      "assert": [
+        { "pointer": "/dependencies/taskIds", "expect": { "length": 2 } }
+      ]
+    },
+    {
+      "id": "soq-root-waits2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-after-create2" },
+        "actions": [{ "say": "Waiting for child-before." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child2-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        },
+        "match": {
+          "messageIncludes": ["[soq-before]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child2-settle-first",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child2-first" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { return tools.tasks.update({ action: \"settle\" }) }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child2-after-settle-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        },
+        "match": {
+          "messageIncludes": ["status: completed", "\"settle\": true"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child2-draft-second",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child2-after-settle-first" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.draftConfig(input) }",
+              "input": {
+                "subject": "space",
+                "action": "create",
+                "values": { "name": "Drafted Before Space" },
+                "note": "Create Drafted Before Space?"
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child2-after-draft-second",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        },
+        "match": {
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":",
+            "\"nextStep\":"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-child2-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        }
+      },
+      "assert": [
+        { "pointer": "/attempt/attemptId", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "soq-child2-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-child2-after-draft-second" },
+        "actions": [{ "say": "Drafted form after settle." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child2-attempt1-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        },
+        "attemptId": {
+          "$binding": "soq-child2-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/attempt/endedAt", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "soq-root-sees-draft2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": ["Create Drafted Before Space?"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-draft2-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": { "path": { "taskId": { "$binding": "soq-root" } } },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": { "equals": 1 },
+        "timeoutMs": 15000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": { "equals": "pending_question" }
+        }
+      ]
+    },
+    {
+      "id": "soq-child2-still-waiting",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        }
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "open" } },
+        { "pointer": "/attempt/outcome", "expect": { "equals": "waiting" } }
+      ]
+    },
+    {
+      "id": "soq-root-passon2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-sees-draft2" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Forwarding child-before's Space form.",
+                "question": { "passOn": { "$binding": "soq-draft2-asked" } }
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-root-after-passon2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "soq-root" },
+        "match": {
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":",
+            "\"replayed\": false"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "soq-root-ends-passon2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "soq-root-after-passon2" },
+        "actions": [{ "say": "Forwarded child-before's form." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-draft2-still-pending",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.authorizations",
+        "input": { "path": { "taskId": { "$binding": "soq-root" } } },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/pendingCount", "expect": { "equals": 1 } },
+        {
+          "pointer": "/items/0/requestId",
+          "expect": { "equals": { "$binding": "soq-draft2-asked" } }
+        }
+      ]
+    },
+    {
+      "id": "soq-person-settles-child2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.settle",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "soq-child2-id",
+              "pointer": "/dependencies/taskIds/1"
+            }
+          },
+          "body": {
+            "reason": "Person explicitly settles waiting child.",
+            "key": "soq-person-settle-child2"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-child2-externally-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "soq-child2-id",
+          "pointer": "/dependencies/taskIds/1"
+        },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+      ]
+    },
+    {
+      "id": "soq-draft2-closed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": { "path": { "taskId": { "$binding": "soq-root" } } },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": { "equals": 0 },
+        "timeoutMs": 15000
+      },
+      "assert": [{ "pointer": "/pendingCount", "expect": { "equals": 0 } }]
+    },
+    {
+      "id": "soq-cancel",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": { "taskId": { "$binding": "soq-root" } },
+          "body": { "reason": "The unit is over.", "key": "soq-cancel" }
+        },
+        "select": "/ok"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": true } }]
+    },
+    {
+      "id": "soq-root-canceled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "soq-root" },
+        "settled": true,
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "canceled" } }
+      ]
+    }
+  ]
+}

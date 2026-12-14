@@ -1,3 +1,7 @@
+import {
+  ProgramActivitySchema,
+  type ProgramActivity,
+} from "@outer/gate/contracts/program-activity"
 import type { Attempt } from "@outer/gate/contracts/invocation"
 import { ModelJsonObjectSchema } from "@outer/gate/contracts/model"
 import {
@@ -91,6 +95,52 @@ const HarnessCompletedToolPartSchema = Schema.Struct({
     ]),
   }),
 })
+const decodeProgramActivity = Schema.decodeUnknownOption(ProgramActivitySchema)
+const decodeProgramEnvelope = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({
+        content: Schema.Tuple([
+          Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+        ]),
+      }),
+      Schema.Struct({
+        status: Schema.Literal("success"),
+        value: Schema.Struct({
+          content: Schema.Tuple([
+            Schema.Struct({ text: Schema.Struct({ text: Schema.String }) }),
+          ]),
+        }),
+      }),
+    ]),
+  ),
+)
+
+function programResultText(output: string) {
+  if (!output.startsWith("{")) return output
+  const envelope = Option.getOrUndefined(decodeProgramEnvelope(output))
+  if (!envelope) return undefined
+  return "content" in envelope
+    ? envelope.content[0].text
+    : envelope.value.content[0].text.text
+}
+
+function activityForCall(
+  input: AttemptConversationHarnessToolCallInput,
+  name: string,
+  output: string,
+) {
+  if (name !== "program_run" && name !== "program_resume") return undefined
+  const text = programResultText(output)
+  if (!text) return undefined
+  const header = /^status: ([a-z_]+)\nexecution_id: ([^\r\n ]+)(?:\n|$)/u.exec(
+    text,
+  )
+  const activity = header?.[2]
+    ? input.programActivity.get(header[2] + "/" + header[1])
+    : undefined
+  return activity && activity.status === header?.[1] ? activity : undefined
+}
 const isHarnessToolPart = Schema.is(HarnessToolPartSchema)
 const decodeHarnessCompletedToolPart = Schema.decodeUnknownOption(
   HarnessCompletedToolPartSchema,
@@ -105,6 +155,7 @@ export type AttemptConversationTaskThreadInput = {
 }
 
 export type AttemptConversationHarnessToolCallInput = {
+  readonly programActivity: ReadonlyMap<string, ProgramActivity>
   readonly attempt: Pick<Attempt, "taskId" | "attemptId">
   readonly turnIndex: number
   readonly streamEvent: unknown
@@ -112,6 +163,9 @@ export type AttemptConversationHarnessToolCallInput = {
 }
 
 export type HarnessToolCallSeen = {
+  readonly name: string
+  readonly start: number
+  readonly end: number
   readonly toolCallId: string
   readonly failed: boolean
   readonly hostCrossing: ConversationToolCall["hostCrossing"]
@@ -273,6 +327,9 @@ const makeAttemptConversationEvidenceProgram: Effect.Effect<
       }
       const part = decoded.value.final
       const failed = part.state.status === "error"
+      const now = yield* Clock.currentTimeMillis
+      const time = part.state.time ?? { start: now, end: now }
+      const tool = { name: part.tool, toolCallId: part.callID, ...time }
       const committed = yield* conversations.toolCall({
         taskId: input.attempt.taskId,
         attemptId: input.attempt.attemptId,
@@ -280,7 +337,7 @@ const makeAttemptConversationEvidenceProgram: Effect.Effect<
       })
       if (committed !== undefined)
         return seenCall({
-          toolCallId: part.callID,
+          ...tool,
           failed: committed.value.status === "error",
           hostCrossing: committed.value.hostCrossing,
           evidenceRef: Option.none(),
@@ -293,39 +350,43 @@ const makeAttemptConversationEvidenceProgram: Effect.Effect<
       })
       if (brokered !== undefined)
         return seenCall({
-          toolCallId: part.callID,
+          ...tool,
           failed,
           hostCrossing: "batched_runtime",
           evidenceRef: Option.none(),
         })
-      const now = yield* Clock.currentTimeMillis
-      const time = part.state.time ?? { start: now, end: now }
+      const output =
+        part.state.status === "error" ? part.state.error : part.state.output
       const redacted = yield* redactBoundaryRecord({
         value: {
           input: Option.getOrElse(
             decodeHarnessToolInput(part.state.input),
             () => ({}),
           ),
-          output:
-            part.state.status === "error"
-              ? part.state.error
-              : part.state.output,
+          output,
+          program: activityForCall(input, part.tool, output),
         },
       })
       const recorded = yield* Schema.decodeUnknownEffect(
         Schema.Struct({
           input: ModelJsonObjectSchema,
           output: Schema.String,
+          program: Schema.optional(Schema.Unknown),
         }),
       )(redacted.value)
       const startedAt = new Date(time.start).toISOString()
       const kept = withoutInlineBase64(recorded.output)
+      const outputs = {
+        summary: toolFrameResultSummary(recorded.output),
+        result: kept,
+      }
+      const program = Option.getOrUndefined(
+        decodeProgramActivity(recorded.program),
+      )
+      if (program) Object.assign(outputs, { program })
       const entry = yield* conversation.commitToolCall({
         inputs: recorded.input,
-        outputs: {
-          summary: toolFrameResultSummary(recorded.output),
-          result: kept,
-        },
+        outputs,
         value: {
           taskId: input.attempt.taskId,
           attemptId: input.attempt.attemptId,
@@ -354,7 +415,7 @@ const makeAttemptConversationEvidenceProgram: Effect.Effect<
         },
       })
       return seenCall({
-        toolCallId: part.callID,
+        ...tool,
         failed,
         hostCrossing: "batched_runtime",
         evidenceRef: Option.some(

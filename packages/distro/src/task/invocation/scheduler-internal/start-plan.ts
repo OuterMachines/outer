@@ -38,6 +38,7 @@ import {
   sameCanonicalJson,
 } from "@outer/utils/canonical-json"
 import { Clock, Effect, Option, Predicate, Schema } from "effect"
+import type { PlacePromptCandidate } from "#outer/instruction/plugin-sections"
 import { nativeToolsNotHeld } from "#outer/task/invocation/runtime/native-tools-held"
 import {
   planAttempt,
@@ -51,10 +52,7 @@ import {
   executionDefaultsLimitedTo,
   followsSpaceDefault,
 } from "#outer/spaces/execution-selection-policy"
-import {
-  commitExecutionSelectionCallableRoster,
-  taskToolsAllow,
-} from "#outer/spaces/callable-admission"
+import { commitExecutionSelectionCallableRoster } from "#outer/spaces/callable-admission"
 import {
   buildProgramTaskInput,
   prepareProgramTaskStart,
@@ -99,6 +97,7 @@ export type PreparedAttemptStart = {
   readonly runtimeContext: SpaceRuntimeContext
   readonly ownerPrincipal: OwnerPrincipalRef
   readonly system: CompiledInstructions
+  readonly placeSections: ReadonlyArray<PlacePromptCandidate>
   readonly agentHarnesses: ReadonlyArray<SpaceAgentHarness>
   readonly rules: SpaceRules | null
   readonly attemptId: string
@@ -220,8 +219,12 @@ function boundFolders(bindings: TaskView["folderBindings"]) {
   return {
     primaryFolderId: bindings.primaryFolderId,
     bindings: bindings.bindings.map(
-      ({ grantReceiptId: _grantReceiptId, createdAt: _createdAt, ...bound }) =>
-        bound,
+      ({
+        grantReceiptId: _grantReceiptId,
+        createdAt: _createdAt,
+        rootScopeRevisionId: _rootScopeRevisionId,
+        ...bound
+      }) => bound,
     ),
   }
 }
@@ -249,9 +252,13 @@ export function planDefinitionOf(task: TaskView) {
 const JsonRecordSchema = Schema.Record(Schema.String, Schema.Json)
 
 const PlanKeyPartsSchema = Schema.fromJsonString(
-  Schema.StructWithRest(Schema.Struct({ task: Schema.String }), [
-    JsonRecordSchema,
-  ]),
+  Schema.StructWithRest(
+    Schema.Struct({
+      task: Schema.String,
+      space: Schema.Tuple([Schema.Json, Schema.Json, Schema.Json, Schema.Json]),
+    }),
+    [JsonRecordSchema],
+  ),
 )
 
 const PlanDefinitionPartsSchema = Schema.fromJsonString(
@@ -306,6 +313,7 @@ function planKeyBesideFolderBases(key: string) {
     const bases = bindings.map((binding) => decodeFolderBase(binding))
     const beside = canonicalJson({
       ...parts,
+      space: [null, parts.space[1], parts.space[2], parts.space[3]],
       task: {
         ...task,
         definition: {
@@ -614,14 +622,12 @@ function processorExecutionOf(input: {
       )
     const codeModeExposure = yield* captureProcessorModelToolExposure({
       runtimeContext: input.space.runtimeContext,
-      toolsDisabled:
-        toolMode === "none" ||
-        !taskToolsAllow(input.task.tools, CODE_MODE_PROGRAM_TOOL),
+      toolsDisabled: toolMode === "none" || input.task.tools?.length === 0,
     })
-    const harnessCodeMode =
-      codeModeExposure !== undefined &&
-      processor.protocolCapabilities?.ownCodeMode === true
-    const modelToolExposure = harnessCodeMode ? undefined : codeModeExposure
+    const programSurface =
+      codeModeExposure?.tools.some(
+        (tool) => tool.name === CODE_MODE_PROGRAM_TOOL,
+      ) === true
     const committed = {
       schemaVersion: PROCESSOR_EXECUTION_COMMIT_SCHEMA_VERSION,
       modelRouteCapability: yield* modelRouteCapabilityOf({
@@ -635,7 +641,7 @@ function processorExecutionOf(input: {
         nativeManifestDigest: native.manifest.digest,
         codeMode: codeModeExposure !== undefined,
         defersTools: processor.protocolCapabilities?.defersTools === true,
-        ownCodeMode: processor.protocolCapabilities?.ownCodeMode === true,
+        programSurface,
         ...(input.task.tools === undefined
           ? {}
           : { taskTools: input.task.tools }),
@@ -645,11 +651,9 @@ function processorExecutionOf(input: {
     const processorExecution = yield* Schema.decodeUnknownEffect(
       ProcessorExecutionCommitSchema,
     )(
-      modelToolExposure
-        ? { ...committed, modelToolExposure }
-        : harnessCodeMode
-          ? { ...committed, harnessCodeMode: true }
-          : committed,
+      codeModeExposure
+        ? { ...committed, modelToolExposure: codeModeExposure }
+        : committed,
     )
     if (keptKey !== null) {
       const { decision: _decision, ...execution } = processorExecution
@@ -997,6 +1001,7 @@ export function planStart(input: {
     const start: AttemptStartInput = { ...listed, authorityRefs }
     const keeps = input.key !== null
     const planWith = (
+      promptRef: string,
       executor: PlannedExecutor,
       tools: ReadonlyArray<string>,
     ) =>
@@ -1005,7 +1010,7 @@ export function planStart(input: {
         executor,
         goalRevision: task.goalRef.revisionId,
         account: space.account,
-        promptRef: space.promptRef,
+        promptRef,
         tools: [...attemptGrant.capabilityCeiling, ...tools],
         folders: withBorrowed(
           grantFoldersOf(task),
@@ -1078,6 +1083,7 @@ export function planStart(input: {
         const unplaced: UnplacedStart = {
           task,
           plan: planWith(
+            (yield* space.prompt("native")).promptRef,
             {
               executorId: named.processorId,
               modelId: named.modelRouteRef.routeId,
@@ -1139,28 +1145,20 @@ export function planStart(input: {
       )
       resolved = yield* materializeProcessorStart({
         start:
-          processorExecution.harnessCodeMode === true
-            ? {
+          processorExecution.modelToolExposure === undefined
+            ? start
+            : {
                 ...start,
                 input: {
                   ...start.input,
+                  programTaskInput: yield* buildProgramTaskInput({
+                    task,
+                    dependencyResults: start.input.dependencyResults,
+                    triggerEvent: start.input.triggerEvent,
+                  }),
                   llmExecution: yield* llmExecution(llmCatalog),
                 },
-              }
-            : processorExecution.modelToolExposure === undefined
-              ? start
-              : {
-                  ...start,
-                  input: {
-                    ...start.input,
-                    programTaskInput: yield* buildProgramTaskInput({
-                      task,
-                      dependencyResults: start.input.dependencyResults,
-                      triggerEvent: start.input.triggerEvent,
-                    }),
-                    llmExecution: yield* llmExecution(llmCatalog),
-                  },
-                },
+              },
         selection: processorExecution.decision.selection,
         attemptId,
       }).pipe(
@@ -1235,7 +1233,15 @@ export function planStart(input: {
     if (skillsKey !== null && keptSkills === undefined)
       space.kept.skills.set(skillsKey, effectiveSkillManifest)
     const selection = processorExecution?.decision.selection
+    const prompt = yield* space.prompt(
+      processorExecution?.modelToolExposure?.tools.some(
+        (tool) => tool.name === CODE_MODE_PROGRAM_TOOL,
+      )
+        ? "program"
+        : "native",
+    )
     const plan = planWith(
+      prompt.promptRef,
       {
         executorId: resolved.provider.providerId,
         modelId: selection?.modelId ?? null,
@@ -1267,7 +1273,8 @@ export function planStart(input: {
         attemptGrant,
         runtimeContext: space.runtimeContext,
         ownerPrincipal: input.ownerPrincipal,
-        system: space.system,
+        system: prompt.system,
+        placeSections: space.placeSections,
         agentHarnesses: space.agentHarnesses,
         rules: space.rules,
         attemptId,

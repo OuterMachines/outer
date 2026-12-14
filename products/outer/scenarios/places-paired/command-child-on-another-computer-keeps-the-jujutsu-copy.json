@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places-paired",
-    "shows": "A Pi Task on first whose Space works in a Jujutsu folder checks the folder out in second's sandbox and runs a command there; its turn ends, which seals its copy on first, and in its next turn it makes a shell program child, a command child, in its working copy on second. What both commands wrote reaches the Task's copy on first, nothing the place never held is taken out of it and its .jj stays whole, so the Task's merge lands, the child's file reads back from the copy and the Task ends done (on 2026-12-02 the child's first sync came back as a whole listing, which was read against the child's own fresh capture of the Task's copy: the copy lost .jj/repo, which .jj/.gitignore leaves out of a listing, and the commit its first turn's seal had written, which the place never held, so the merge failed and the Task failed at its end with \"The copy's .jj is not laid out as Outer made it\")"
+    "shows": "A Pi Task on first whose Space works in a Jujutsu folder checks the folder out in second's sandbox and runs a command there; its turn ends, which seals its copy on first, and in its next turn it makes a JavaScript program child using run() in its working copy on second. What both commands wrote reaches the Task's copy on first, nothing the place never held is taken out of it and its .jj stays whole, so the Task's merge lands, the child's file reads back from the copy and the Task ends done (on 2026-12-02 the child's first sync came back as a whole listing, which was read against the child's own fresh capture of the Task's copy: the copy lost .jj/repo, which .jj/.gitignore leaves out of a listing, and the commit its first turn's seal had written, which the place never held, so the merge failed and the Task failed at its end with \"The copy's .jj is not laid out as Outer made it\")"
   },
   "requires": [
     "paired-space-id",
@@ -153,9 +153,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/jk-repo && cd temporary/jk-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/jk-repo && cd temporary/jk-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -356,10 +360,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["jk-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": ["jk-repo"] },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -383,8 +388,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Checked out jk-repo/ in ",
-            "is not on the disk your working copy is kept on"
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"jk-repo/\"",
+            "\"path\": \"",
+            "\"made\": true",
+            "/gateways/second/"
           ]
         },
         "timeoutMs": 20000
@@ -408,9 +417,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo parent > jk-repo/parent.txt && echo jk-parent-$((40+2))"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo parent > jk-repo/parent.txt && echo jk-parent-$((40+2))"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -549,32 +562,34 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "jk-command",
-              "nodes": [
-                {
-                  "key": "jk-command",
-                  "goal": {
-                    "statement": "Run the command in your creator's copy.",
-                    "details": null
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      {
-                        "$binding": "paired-second-computer"
-                      },
-                      ":parent"
-                    ]
-                  },
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "echo child > jk-repo/child.txt; echo jk-child-$((40+3))"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "jk-command",
+                "nodes": [
+                  {
+                    "key": "jk-command",
+                    "goal": {
+                      "statement": "Run the command in your creator's copy.",
+                      "details": null
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        { "$binding": "paired-second-computer" },
+                        ":parent"
+                      ]
+                    },
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "return await run(\"echo child > jk-repo/child.txt; echo jk-child-$((40+3))\")"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -597,7 +612,19 @@
           "$binding": "jk-task"
         },
         "match": {
-          "messageIncludes": ["Created 1 Task: jk-command"]
+          "messageIncludes": [
+            "status: completed",
+            "\"created\": [",
+            "\"key\": \"jk-command\"",
+            "\"taskId\": \"task:",
+            {
+              "$concat": [
+                "\"parentTaskId\": \"",
+                { "$binding": "jk-task" },
+                "\""
+              ]
+            }
+          ]
         },
         "timeoutMs": 20000
       },
@@ -642,7 +669,9 @@
           "$binding": "jk-task"
         },
         "match": {
-          "messageIncludes": ["jk-child-43", "exit 0 after"]
+          "messageIncludes": [
+            "{\"stdout\":\"jk-child-43\\n\",\"stderr\":\"\",\"exitCode\":0}"
+          ]
         },
         "timeoutMs": 25000
       },
@@ -652,6 +681,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "{\"stdout\":\"jk-child-43\\n\",\"stderr\":\"\",\"exitCode\":0}"
           }
         }
       ]
@@ -665,9 +700,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -690,7 +727,12 @@
           "$binding": "jk-task"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into jk-repo as "]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"jk-repo\"",
+            "\"revision\": \""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -713,10 +755,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "jk-repo/child.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "read", "path": "jk-repo/child.txt" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -739,7 +782,12 @@
           "$binding": "jk-task"
         },
         "match": {
-          "messageIncludes": ["jk-repo/child.txt", "1\tchild"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"jk-repo/child.txt\"",
+            "\"firstLine\": 1",
+            "\"text\": \"child"
+          ]
         },
         "timeoutMs": 20000
       },

@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[b7c]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'srv' })); store('srv', id(out[0])); await call('serve', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('srv'), text: \"printf 'import sys, time\\\\nprint(\\\"b7c-serving\\\", flush=True)\\\\nfor line in sys.stdin: print(\\\"b7c-got-\\\" + line.strip(), flush=True)\\\\n' > temporary/b7c.py; python3 temporary/b7c.py\", keys: ['Enter'] })); await call('ready', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('srv'), for: 'text', text: 'b7c-serving', seconds: 20 })); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('srv'), text: \"hello\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'srv' })); store('srv', id(out[0])); await call('serve', () => tools.terminals.terminal_send({ terminal: load('srv'), text: \"printf 'import sys, time\\\\nprint(\\\"b7c-serving\\\", flush=True)\\\\nfor line in sys.stdin: print(\\\"b7c-got-\\\" + line.strip(), flush=True)\\\\n' > temporary/b7c.py; python3 temporary/b7c.py\", keys: ['Enter'] })); await call('ready', () => tools.terminals.terminal_wait({ terminal: load('srv'), for: 'text', text: 'b7c-serving', seconds: 20 })); await call('typed', () => tools.terminals.terminal_send({ terminal: load('srv'), text: \"hello\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -261,9 +262,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('stopped', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('srv'), keys: ['C-c'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('stopped', () => tools.terminals.terminal_send({ terminal: load('srv'), keys: ['C-c'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -64,7 +64,10 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "sm-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -90,24 +93,31 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "sm-create",
-              "space": {
-                "$binding": "ds-dock"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "sm-create",
+                "space": {
+                  "$binding": "ds-dock"
+                },
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "sm-work",
+                    "resultsTo": "creator",
+                    "goal": {
+                      "statement": "Work for the conversation in Dock.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
               },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "sm-work",
-                  "resultsTo": "creator",
-                  "goal": {
-                    "statement": "Work for the conversation in Dock.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -126,7 +136,10 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "sm-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -194,7 +207,10 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "sm-created", "pointer": "/0/taskId" },
+        "taskId": {
+          "$binding": "sm-created",
+          "pointer": "/0/taskId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -299,7 +315,10 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "sm-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -391,7 +410,10 @@
       "id": "sm-quiet",
       "operation": "model.pending",
       "input": {
-        "taskId": { "$binding": "sm-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "sm-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"

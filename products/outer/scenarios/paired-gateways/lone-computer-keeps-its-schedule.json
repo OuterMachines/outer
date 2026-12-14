@@ -101,44 +101,51 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "nodes": [
-                {
-                  "key": "lone-listener",
-                  "goal": {
-                    "statement": "Answer each tick of the schedule. [lone-listener]",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "lone-listener",
+                    "goal": {
+                      "statement": "Answer each tick of the schedule. [lone-listener]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        {
+                          "$binding": "paired-second-computer"
+                        }
+                      ]
+                    },
+                    "standing": true,
+                    "triggers": [
                       {
-                        "$binding": "paired-second-computer"
+                        "key": "lone-tick",
+                        "source": {
+                          "kind": "schedule",
+                          "schedule": {
+                            "kind": "interval",
+                            "anchorAt": "2026-01-01T00:00:00.000Z",
+                            "everyMs": 10000
+                          },
+                          "timezone": "UTC"
+                        }
                       }
                     ]
-                  },
-                  "standing": true,
-                  "triggers": [
-                    {
-                      "key": "lone-tick",
-                      "source": {
-                        "kind": "schedule",
-                        "schedule": {
-                          "kind": "interval",
-                          "anchorAt": "2026-01-01T00:00:00.000Z",
-                          "everyMs": 10000
-                        },
-                        "timezone": "UTC"
-                      }
-                    }
-                  ]
-                }
-              ]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

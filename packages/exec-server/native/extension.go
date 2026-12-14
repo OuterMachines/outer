@@ -39,6 +39,7 @@ func outerExtension(place *outerServer) *visor.Extension {
 		Spawn: place,
 		Subcommands: map[string]func(arguments []string) int{
 			"command":      runCommand,
+			"job":          runGuestJob,
 			"mcp-server":   runMcpServer,
 			"command-host": runCommandHost,
 			"hold":         runHold,
@@ -50,9 +51,7 @@ func outerExtension(place *outerServer) *visor.Extension {
 		Tool:  runProcessTool,
 		Names: outerNames,
 		Guest: func(server *visor.Server) visor.LinkHooks {
-			build := newExecServerBuild()
-			go build.digestSelf()
-			server.SetAgentDigest(build.ownDigest)
+			reportExecServerBuild(server)
 			return (&outerLink{server: server}).hooks()
 		},
 	}

@@ -184,7 +184,7 @@ function insideSkipped(at: Located, action: string) {
   return folderPath === undefined
     ? Effect.void
     : refused(
-        `${at.shown} is inside ${folderPath}, which task_files does not ${action}; use the folder's own tool with bash in a checkout.`,
+        `${at.shown} is inside ${folderPath}, which tools.files.task does not ${action}; use the folder's own tool with bash in a checkout.`,
       )
 }
 const LIST_ENTRIES_MAX = 1000
@@ -396,7 +396,7 @@ function filesView(
         )
         if (away !== undefined)
           return yield* refused(
-            `Task ${task.taskId}'s ${away === copy ? "copy of" : "changes to"} ${binding.folderName} ${away === copy ? "is" : "are"} on ${yield* reader.computerName(away.computerId)}, not on this computer, so task_files cannot read ${away === copy ? "it" : "them"} from here. Read the Space's folder with origin true, or create a Task there to look at ${away === copy ? "it" : "them"}.`,
+            `Task ${task.taskId}'s ${away === copy ? "copy of" : "changes to"} ${binding.folderName} ${away === copy ? "is" : "are"} on ${yield* reader.computerName(away.computerId)}, not on this computer, so tools.files.task cannot read ${away === copy ? "it" : "them"} from here. Read the Space's folder with origin true, or create a Task there to look at ${away === copy ? "it" : "them"}.`,
           )
         return yield* folderRoot({
           folderName: binding.folderName,
@@ -778,11 +778,11 @@ function located(view: FilesView, requested: string | undefined) {
       const shown = shownJoin(MESSAGE_FILES_DIRECTORY, ownInside)
       if (view.own === undefined)
         return yield* refused(
-          `${shown} is among this Task's own files, its skills and the files sent to it, which task_files read, list and search look at and write, edit and remove never change.`,
+          `${shown} is among this Task's own files, its skills and the files sent to it, which tools.files.task action read, list and search look at and write, edit and remove never change.`,
         )
       if (view.own === null)
         return yield* refused(
-          `${ownFilesWhose(view)} own files, its skills and the files sent to it, are not kept on this computer, so task_files cannot look at ${shown} from here.`,
+          `${ownFilesWhose(view)} own files, its skills and the files sent to it, are not kept on this computer, so tools.files.task cannot look at ${shown} from here.`,
         )
       const held = yield* ownLocated(view.own, ownInside)
       return {
@@ -874,14 +874,14 @@ function contained(view: FilesView, absolute: string, shown: string) {
     )
     if (root === undefined)
       return yield* refused(
-        `${shown} leads outside this Task's files through a symbolic link, so task_files does not follow it.`,
+        `${shown} leads outside this Task's files through a symbolic link, so tools.files.task does not follow it.`,
       )
     const into = skippedFolderIn(
       real.value === root.real ? "" : real.value.slice(root.real.length + 1),
     )
     if (into !== undefined)
       return yield* refused(
-        `${shown} leads into ${into} through a symbolic link, which task_files does not follow.`,
+        `${shown} leads into ${into} through a symbolic link, which tools.files.task does not follow.`,
       )
     return Option.some(real.value)
   })
@@ -1181,9 +1181,9 @@ function globScope(glob: string | undefined) {
 function missing(view: FilesView, at: Located) {
   return new Error(
     at.root.source === "own"
-      ? `${at.shown} is not among ${ownFilesWhose(view)} own files; task_files list ${MESSAGE_FILES_DIRECTORY} names them.`
+      ? `${at.shown} is not among ${ownFilesWhose(view)} own files; tools.files.task action list ${MESSAGE_FILES_DIRECTORY} names them.`
       : at.root.source === "account"
-        ? `${at.shown} is not among your person's account files; task_files list ${ACCOUNT_COPY_DIRECTORY} names them.`
+        ? `${at.shown} is not among your person's account files; tools.files.task action list ${ACCOUNT_COPY_DIRECTORY} names them.`
         : at.state === "gone"
           ? `${at.shown} is removed in Task ${view.holder}'s own changes, made without a checkout; the Space's folder may still have it, which origin true shows.`
           : `${at.shown} does not exist in ${at.root.source === "copy" ? `Task ${view.holder}'s copy` : "the Space's folder"}.`,
@@ -1231,7 +1231,9 @@ function readFile(
 ) {
   return Effect.gen(function* () {
     if (args.path === undefined)
-      return yield* refused("task_files read takes path, the file to read.")
+      return yield* refused(
+        "tools.files.task action read takes path, the file to read.",
+      )
     const fileSystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const at = yield* located(view, args.path)
@@ -1244,12 +1246,12 @@ function readFile(
       ownDirectoryAt(view.own, at.own)
     )
       return yield* refused(
-        `${at.shown} is a folder; list it with task_files list.`,
+        `${at.shown} is a folder; list it with tools.files.task action list.`,
       )
     if (at.state === "gone") return yield* Effect.fail(missing(view, at))
     if (at.state === "folder")
       return yield* refused(
-        `${at.shown} is a folder; list it with task_files list.`,
+        `${at.shown} is a folder; list it with tools.files.task action list.`,
       )
     const absolute = path.join(at.root.root, at.relative)
     const real = yield* contained(view, absolute, at.shown)
@@ -1259,7 +1261,7 @@ function readFile(
       .pipe(Effect.mapError(() => missing(view, at)))
     if (info.type === "Directory")
       return yield* refused(
-        `${at.shown} is a folder; list it with task_files list.`,
+        `${at.shown} is a folder; list it with tools.files.task action list.`,
       )
     const READ_FILE_BYTES_MAX = 32 * 1024 * 1024
     if (Number(info.size) > READ_FILE_BYTES_MAX)
@@ -1272,7 +1274,7 @@ function readFile(
     const after = yield* contained(view, absolute, at.shown)
     if (Option.isNone(after) || after.value !== real.value)
       return yield* refused(
-        `${at.shown} changed while it was read, so task_files does not show it; read it again.`,
+        `${at.shown} changed while it was read, so tools.files.task does not show it; read it again.`,
       )
     yield* recordedRead(reader, view, at, bytes)
     const image = imageMimeType(bytes)
@@ -1293,7 +1295,7 @@ function readFile(
       }
     if (image !== undefined)
       return {
-        summary: `${at.shown} is a ${image.slice("image/".length).toUpperCase()} image of ${bytes.byteLength} bytes, more than the ${IMAGE_SHOWN_BYTES_MAX / 1_048_576} MiB task_files shows. ${UNSHOWN_SENTENCE} ${sourceLine(view, at.root)}`,
+        summary: `${at.shown} is a ${image.slice("image/".length).toUpperCase()} image of ${bytes.byteLength} bytes, more than the ${IMAGE_SHOWN_BYTES_MAX / 1_048_576} MiB tools.files.task shows. ${UNSHOWN_SENTENCE} ${sourceLine(view, at.root)}`,
         output: {
           taskId: view.task.taskId,
           path: at.shown,
@@ -1327,6 +1329,7 @@ function readFile(
           ...shownFrom(at.root),
           firstLine: first,
           lastLine: first - 1,
+          text: "",
           lines: lines.length,
         },
       }
@@ -1334,24 +1337,28 @@ function readFile(
       args.limit ?? TASK_FILES_READ_LINES_MAX,
       TASK_FILES_READ_LINES_MAX,
     )
-    const shown: Array<string> = []
+    let countShown = 0
     let used = 0
     for (
       let index = first - 1;
-      index < lines.length && shown.length < count;
+      index < lines.length && countShown < count;
       index++
     ) {
       const line = `${index + 1}\t${lines[index] ?? ""}`
-      if (used + line.length > READ_BYTES_MAX) break
-      shown.push(line)
-      used += line.length + 1
+      const cost = Buffer.byteLength(line) + 1
+      if (used + cost > READ_BYTES_MAX) break
+      countShown++
+      used += cost
     }
-    const last = first - 1 + shown.length
+    if (countShown === 0)
+      return yield* refused(
+        "This line is too long to display. Use a bounded range read or a permitted command in the Place.",
+      )
+    const last = first - 1 + countShown
     return {
       summary: [
         `${at.shown}, lines ${first} to ${last} of ${lines.length}. ${sourceLine(view, at.root)}`,
         ...(last < lines.length ? [`Read on with offset ${last + 1}.`] : []),
-        shown.join("\n"),
       ].join("\n"),
       output: {
         taskId: view.task.taskId,
@@ -1360,6 +1367,9 @@ function readFile(
         ...shownFrom(at.root),
         firstLine: first,
         lastLine: last,
+        text:
+          lines.slice(first - 1, last).join("\n") +
+          (last < lines.length ? "\n" : ""),
         lines: lines.length,
       },
     }
@@ -1527,7 +1537,7 @@ function searchFolder(view: FilesView, args: TaskFilesInput) {
   return Effect.gen(function* () {
     if (args.pattern === undefined)
       return yield* refused(
-        "task_files search takes pattern, a regular expression to find.",
+        "tools.files.task action search takes pattern, a regular expression to find.",
       )
     const pattern = args.pattern
     yield* Effect.try({
@@ -2084,7 +2094,7 @@ export function checkoutAsked(
     const { folders } = args
     if (folders === undefined)
       return yield* refused(
-        `task_files checkout takes folders, what to check out: ["${bound[0] ?? "folder"}"] names Folders and folders inside them, "${TASK_FILES_CHECKOUT_ALL}" takes every Folder, and [] brings only ${MESSAGE_FILES_DIRECTORY}. ${folderNamesOf(bound).replace(/^t/u, "T")}. ${NOTHING_CHECKED_OUT}`,
+        `tools.files.task action checkout takes folders, what to check out: ["${bound[0] ?? "folder"}"] names Folders and folders inside them, "${TASK_FILES_CHECKOUT_ALL}" takes every Folder, and [] brings only ${MESSAGE_FILES_DIRECTORY}. ${folderNamesOf(bound).replace(/^t/u, "T")}. ${NOTHING_CHECKED_OUT}`,
       )
     const none: CheckoutAsked = { folders: new Map(), leaveOut: new Map() }
     if (
@@ -2213,7 +2223,7 @@ export function checkoutTaskFiles(
     const attemptId = invocation.caller.attemptId
     if (attemptId === undefined)
       return yield* refused(
-        "task_files checkout runs only from a Task's own turn, and this call came from none.",
+        "tools.files.task action checkout runs only from a Task's own turn, and this call came from none.",
       )
     let checked: ReadonlyArray<TaskCheckedOut> = []
     const placed = yield* checkoutIn({
@@ -2332,7 +2342,7 @@ export function checkoutTaskFiles(
           leftOutOf(folderPath).length === 0
             ? []
             : [
-                `Left out of ${shown(folderPath)}: ${leftOutOf(folderPath).join(", ")}; they are not there, and the Space's folder keeps them as they are. task_files read, list and search with origin true look at them, and a checkout that names them brings them in.`,
+                `Left out of ${shown(folderPath)}: ${leftOutOf(folderPath).join(", ")}; they are not there, and the Space's folder keeps them as they are. tools.files.task action read, list and search with origin true look at them, and a checkout that names them brings them in.`,
               ],
         ),
         ...checked.flatMap((folderPath) => {
@@ -2378,7 +2388,7 @@ export function checkoutTaskFiles(
         ),
         made.length + held.length === 0
           ? ""
-          : `Your shell and file tools in ${placed.placeId} work in it from now on; what you change there stays ${whoseAlone} until task_files merge lands it.`,
+          : `Your shell and file tools in ${placed.placeId} work in it from now on; what you change there stays ${whoseAlone} until tools.files.task action merge lands it.`,
       ]
         .filter((line) => line.length > 0)
         .join(" "),
@@ -2599,7 +2609,7 @@ function pulledFromFolderLines(
     both: "both in the working copy and in the folder",
     side: "in the folder",
     again:
-      'read the folder\'s with task_files read and origin true, then pull again with resolve naming every one, taking "task" to keep yours or "folder" for the folder\'s',
+      'read the folder\'s with tools.files.task action read and origin true, then pull again with resolve naming every one, taking "task" to keep yours or "folder" for the folder\'s',
   })
   if (unsettled.length > 0)
     return [
@@ -2628,7 +2638,7 @@ function pulledFromFolderLines(
       : `It keeps its own version of ${pulledPaths(folderPath.kept.map((kept) => `${folderPath.folderName}/${kept}`))}, as resolve asked.`,
     folderPath.clashes.length === 0
       ? ""
-      : `These changed both in the working copy and ${there}, so the working copy keeps its own version and nothing from there was written over it: ${clashNames(folderPath, there)}. ${folderPath.source === undefined ? "Read the folder's with task_files read and origin true, then pull again" : "Pull again"} with resolve, taking "task" or "folder" for each.`,
+      : `These changed both in the working copy and ${there}, so the working copy keeps its own version and nothing from there was written over it: ${clashNames(folderPath, there)}. ${folderPath.source === undefined ? "Read the folder's with tools.files.task action read and origin true, then pull again" : "Pull again"} with resolve, taking "task" or "folder" for each.`,
     folderPath.blocked.length === 0
       ? ""
       : `These were not written because a link or a file in the working copy stands where their folder would be: ${pulledPaths(folderPath.blocked)}.`,
@@ -2726,7 +2736,7 @@ export function pullTaskFiles(
     if (pulled.folders.length === 0)
       return {
         summary: [
-          `${holder === invocation.task.taskId ? "You have" : `Task ${holder}, whose files you work in, has`} no working copy to pull into: task_files read, list and search already show the Space's folder as it is now with your changes, and checkout makes a working copy of your branch.`,
+          `${holder === invocation.task.taskId ? "You have" : `Task ${holder}, whose files you work in, has`} no working copy to pull into: tools.files.task action read, list and search already show the Space's folder as it is now with your changes, and checkout makes a working copy of your branch.`,
           ...readOnlyLine,
         ].join(" "),
         evidenceRefs: [],
@@ -2817,13 +2827,13 @@ function editTarget(view: FilesView, at: Located, action: EditAction) {
     const path = yield* Path.Path
     if (at.relative === "")
       return yield* refused(
-        `${at.shown} is the whole folder; task_files ${action} changes one file${action === "remove" ? " or folder in it" : ""}.`,
+        `${at.shown} is the whole folder; tools.files.task ${action} changes one file${action === "remove" ? " or folder in it" : ""}.`,
       )
     const parts = at.relative.split("/")
     yield* insideSkipped(at, "change")
     if (parts.some(isStagingFileName))
       return yield* refused(
-        `${at.shown} has the name Outer gives a file while it is being written, so task_files does not ${action} it; choose another name.`,
+        `${at.shown} has the name Outer gives a file while it is being written, so tools.files.task does not ${action} it; choose another name.`,
       )
     let folderPath = at.root.root
     for (const [index, part] of parts.entries()) {
@@ -2875,7 +2885,7 @@ function editTarget(view: FilesView, at: Located, action: EditAction) {
     const link = yield* fileSystem.readLink(absolute).pipe(Effect.option)
     if (Option.isSome(link) && action !== "remove")
       return yield* refused(
-        `${at.shown} is a symbolic link, so task_files does not ${action} through it; nothing was changed.`,
+        `${at.shown} is a symbolic link, so tools.files.task does not ${action} through it; nothing was changed.`,
       )
     const info = Option.isSome(link)
       ? Option.none<FileSystem.File.Info>()
@@ -2888,11 +2898,11 @@ function replacedText(shown: string, bytes: Uint8Array, args: TaskFilesInput) {
   return Effect.gen(function* () {
     if (args.old === undefined || args.new === undefined)
       return yield* refused(
-        "task_files edit takes old, the exact text to replace, and new, the text to put in its place.",
+        "tools.files.task action edit takes old, the exact text to replace, and new, the text to put in its place.",
       )
     if (bytes.subarray(0, 8192).includes(0))
       return yield* refused(
-        `${shown} is a binary file; task_files edit changes text, so nothing was changed.`,
+        `${shown} is a binary file; tools.files.task action edit changes text, so nothing was changed.`,
       )
     const text = yield* Effect.try({
       try: () =>
@@ -2901,14 +2911,14 @@ function replacedText(shown: string, bytes: Uint8Array, args: TaskFilesInput) {
         ),
       catch: () =>
         new Error(
-          `${shown} is not UTF-8 text, so task_files edit would damage it and nothing was changed; check out and change it with a tool that keeps its encoding.`,
+          `${shown} is not UTF-8 text, so tools.files.task action edit would damage it and nothing was changed; check out and change it with a tool that keeps its encoding.`,
         ),
     })
     const pieces = text.split(args.old)
     const matches = pieces.length - 1
     if (matches === 0)
       return yield* refused(
-        `old does not appear in ${shown}, so nothing was changed; read it with task_files read and give its exact text, whitespace included.`,
+        `old does not appear in ${shown}, so nothing was changed; read it with tools.files.task action read and give its exact text, whitespace included.`,
       )
     if (matches > 1 && args.all !== true)
       return yield* refused(
@@ -2932,13 +2942,13 @@ function editedText(input: {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem
     const shown = input.at.shown
-    const absent = `${shown} does not exist in ${input.at.root.source === "copy" ? "your working copy" : "your files"}; make it with task_files write.`
+    const absent = `${shown} does not exist in ${input.at.root.source === "copy" ? "your working copy" : "your files"}; make it with tools.files.task action write.`
     if (Option.isNone(input.info)) return yield* refused(absent)
     if (input.info.value.type === "Directory")
       return yield* refused(`${shown} is a folder; edit changes a file.`)
     if (Number(input.info.value.size) > TASK_FILES_WRITE_BYTES_MAX)
       return yield* refused(
-        `${shown} is ${input.info.value.size} bytes, more than the ${megabytes(TASK_FILES_WRITE_BYTES_MAX)} task_files edit changes; check out and change it in a place.`,
+        `${shown} is ${input.info.value.size} bytes, more than the ${megabytes(TASK_FILES_WRITE_BYTES_MAX)} tools.files.task action edit changes; check out and change it in a place.`,
       )
     const real = yield* contained(input.view, input.absolute, shown)
     if (Option.isNone(real)) return yield* refused(absent)
@@ -2964,7 +2974,7 @@ function newContentOf(input: {
   )
   return content.byteLength > TASK_FILES_WRITE_BYTES_MAX
     ? refused(
-        `The new ${input.at.shown} would be ${content.byteLength} bytes, more than the ${megabytes(TASK_FILES_WRITE_BYTES_MAX)} task_files ${input.args.action} writes; check out and make it in a place.`,
+        `The new ${input.at.shown} would be ${content.byteLength} bytes, more than the ${megabytes(TASK_FILES_WRITE_BYTES_MAX)} tools.files.task ${input.args.action} writes; check out and make it in a place.`,
       )
     : Effect.succeed(content)
 }
@@ -2981,7 +2991,7 @@ function heldTarget(
     const { relative, shown } = at
     if (relative === "")
       return yield* refused(
-        `${shown} is the whole folder; task_files ${action} changes one file${action === "remove" ? " or folder in it" : ""}.`,
+        `${shown} is the whole folder; tools.files.task ${action} changes one file${action === "remove" ? " or folder in it" : ""}.`,
       )
     yield* insideSkipped(at, "change")
     const never = commitPathRefusal(relative, "anywhere")
@@ -2990,7 +3000,7 @@ function heldTarget(
     const parts = relative.split("/")
     if (parts.some(isStagingFileName))
       return yield* refused(
-        `${shown} has the name Outer gives a file while it is being written, so task_files does not ${action} it; choose another name.`,
+        `${shown} has the name Outer gives a file while it is being written, so tools.files.task does not ${action} it; choose another name.`,
       )
     const base = folder.rest ?? folder
     const layer = layerOf(folder)
@@ -3048,7 +3058,7 @@ function heldTarget(
           .pipe(Effect.orElseSucceed(() => false)))
       )
         return yield* refused(
-          `${shown} is inside ${shownTo(depth + 1)}, a repository of its own, so task_files does not ${action} it; nothing was changed.`,
+          `${shown} is inside ${shownTo(depth + 1)}, a repository of its own, so tools.files.task does not ${action} it; nothing was changed.`,
         )
     }
     const modules = yield* fileSystem
@@ -3060,7 +3070,7 @@ function heldTarget(
       .find((folderPath) => insideFolder(folderPath, relative))
     if (module !== undefined)
       return yield* refused(
-        `${shown} is inside ${shownJoin(folder.folderName, module)}, a repository of its own, so task_files does not ${action} it; nothing was changed.`,
+        `${shown} is inside ${shownJoin(folder.folderName, module)}, a repository of its own, so tools.files.task does not ${action} it; nothing was changed.`,
       )
     const state = layerStateAt(layer?.changed ?? null, relative)
     const absolute = path.join(at.root.root, relative)
@@ -3069,7 +3079,7 @@ function heldTarget(
       Option.isSome(yield* fileSystem.readLink(absolute).pipe(Effect.option))
     if (link && action !== "remove")
       return yield* refused(
-        `${shown} is a symbolic link, so task_files does not ${action} through it; nothing was changed.`,
+        `${shown} is a symbolic link, so tools.files.task does not ${action} through it; nothing was changed.`,
       )
     const info =
       link || state.kind === "gone" || state.kind === "folder"
@@ -3131,7 +3141,7 @@ function heldChanges(input: {
       })
       if (walked.stopped)
         return yield* refused(
-          `${at.shown} holds more than ${LIST_WALK_MAX} entries, so task_files remove does not take it away without a checkout; check it out and remove it there. Nothing was changed.`,
+          `${at.shown} holds more than ${LIST_WALK_MAX} entries, so tools.files.task action remove does not take it away without a checkout; check it out and remove it there. Nothing was changed.`,
         )
       return {
         replaced: null,
@@ -3146,7 +3156,7 @@ function heldChanges(input: {
     }
     if (args.action === "write" && args.text === undefined)
       return yield* refused(
-        "task_files write takes text, the file's whole new text.",
+        "tools.files.task action write takes text, the file's whole new text.",
       )
     if (target.kind === "folder")
       return yield* refused(
@@ -3195,15 +3205,15 @@ export function editTaskFiles(
     const attemptId = invocation.caller.attemptId
     if (attemptId === undefined)
       return yield* refused(
-        `task_files ${action} runs only from a Task's own turn, and this call came from none.`,
+        `tools.files.task ${action} runs only from a Task's own turn, and this call came from none.`,
       )
     if (args.path === undefined)
       return yield* refused(
-        `task_files ${action} takes path, the file${action === "remove" ? " or folder" : ""} to ${action === "write" ? "write" : action === "edit" ? "change" : "remove"}.`,
+        `tools.files.task ${action} takes path, the file${action === "remove" ? " or folder" : ""} to ${action === "write" ? "write" : action === "edit" ? "change" : "remove"}.`,
       )
     if (invocation.task.place?.readOnly === true)
       return yield* refused(
-        `This Task runs read-only, so task_files ${action} changes nothing.`,
+        `This Task runs read-only, so tools.files.task ${action} changes nothing.`,
       )
     const targetPath = args.path
     const view = yield* filesView(reader, invocation, { path: targetPath })
@@ -3264,8 +3274,8 @@ export function editTaskFiles(
             : action === "edit"
               ? `Replaced ${held.replaced ?? 0} ${held.replaced === 1 ? "match" : "matches"} of old in ${at.shown} on ${branch}.`
               : `Removed ${at.shown}${held.folder ? " and everything in it" : ""} from ${branch}.`,
-          `No file was copied: task_files and send_message see the change, commands only once ${binding.folderName}/ is checked out.`,
-          "It stays yours until task_files merge lands it.",
+          `No file was copied: tools.files.task and tools.tasks.sendMessage see the change, commands only once ${binding.folderName}/ is checked out.`,
+          "It stays yours until tools.files.task action merge lands it.",
         ].join(" "),
         evidenceRefs: [],
         output: {
@@ -3287,13 +3297,13 @@ export function editTaskFiles(
       })) === null
     )
       return yield* refused(
-        `Your working copy of ${at.root.folderName} is not where Outer made it, at ${at.root.root}: it or a folder on the way to it was replaced by a symbolic link, so task_files ${action} changed nothing. Put the folder back where it was; Outer does not write through such a link.`,
+        `Your working copy of ${at.root.folderName} is not where Outer made it, at ${at.root.root}: it or a folder on the way to it was replaced by a symbolic link, so tools.files.task ${action} changed nothing. Put the folder back where it was; Outer does not write through such a link.`,
       )
     const target = yield* editTarget(view, at, action)
     const exists = target.link || Option.isSome(target.info)
     if (action === "write" && args.text === undefined)
       return yield* refused(
-        "task_files write takes text, the file's whole new text.",
+        "tools.files.task action write takes text, the file's whole new text.",
       )
     if (
       action === "write" &&
@@ -3350,7 +3360,7 @@ export function editTaskFiles(
         places.length === 0
           ? ""
           : `${places.join(" and ")} ${places.length === 1 ? "holds" : "hold"} a checkout of your files and ${places.length === 1 ? "gets" : "get"} this change before ${places.length === 1 ? "its" : "their"} next call; a change ${places.length === 1 ? "it" : "one"} made there to the same file since ${places.length === 1 ? "its" : "their"} last sync stays there and is named then.`,
-        "It stays yours until task_files merge lands it.",
+        "It stays yours until tools.files.task action merge lands it.",
       ]
         .filter((line) => line.length > 0)
         .join(" "),

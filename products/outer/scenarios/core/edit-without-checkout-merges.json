@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "task_files write, edit and remove change a Task's own branch with no checkout and copy nothing: task_files read shows each change, the Task's folder holds none of it, an edit whose old text is absent and a write into .git are refused, and the merge lands the file in the Space's folder while the removed folder never reaches it",
+    "shows": "tools.files.task write, edit and remove change a Task's own branch with no checkout and copy nothing: tools.files.task read shows each change, the Task's folder holds none of it, an edit whose old text is absent and a write into .git are refused, and the merge lands the file in the Space's folder while the removed folder never reaches it",
     "finding": "A change made without a checkout is kept by the Gateway outside the Task's folder, and the merge commits it with no working copy"
   },
   "requires": ["space", "harness"],
@@ -101,11 +101,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/ewc-note.txt",
-              "text": "ewc first line\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/ewc-note.txt",
+                "text": "ewc first line\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -129,8 +133,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/ewc-note.txt on your own branch of folder/: 15 bytes",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"folder/ewc-note.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 15"
           ]
         },
         "timeoutMs": 20000
@@ -154,12 +162,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "folder/ewc-note.txt",
-              "old": "first",
-              "new": "second"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "edit",
+                "path": "folder/ewc-note.txt",
+                "old": "first",
+                "new": "second"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -182,7 +194,14 @@
           "$binding": "ewc-task"
         },
         "match": {
-          "messageIncludes": ["Replaced 1 match of old in folder/ewc-note.txt"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/ewc-note.txt\"",
+            "\"action\": \"edit\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"replaced\": 1"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -205,11 +224,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/scenario-b.txt",
-              "text": "scenario-b-draft"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/scenario-b.txt",
+                "text": "scenario-b-draft"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -233,7 +256,12 @@
         },
         "match": {
           "messageIncludes": [
-            "folder/scenario-b.txt on your own branch of folder/: 16 bytes"
+            "status: completed",
+            "\"path\": \"folder/scenario-b.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 16"
           ]
         },
         "timeoutMs": 20000
@@ -257,12 +285,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "folder/scenario-b.txt",
-              "old": "-draft",
-              "new": "-ok"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "edit",
+                "path": "folder/scenario-b.txt",
+                "old": "-draft",
+                "new": "-ok"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -286,7 +318,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Replaced 1 match of old in folder/scenario-b.txt"
+            "status: completed",
+            "\"path\": \"folder/scenario-b.txt\"",
+            "\"action\": \"edit\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"replaced\": 1"
           ]
         },
         "timeoutMs": 20000
@@ -310,10 +347,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/scenario-b.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "read", "path": "folder/scenario-b.txt" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -337,8 +375,11 @@
         },
         "match": {
           "messageIncludes": [
-            "scenario-b-ok",
-            "own change to it, made without a checkout"
+            "status: completed",
+            "\"path\": \"folder/scenario-b.txt\"",
+            "\"source\": \"held\"",
+            "\"shows\": \"folder_with_changes\"",
+            "\"text\": \"scenario-b-ok\""
           ]
         },
         "timeoutMs": 20000
@@ -362,12 +403,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "folder/ewc-note.txt",
-              "old": "not in the file",
-              "new": "x"
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "edit",
+                "path": "folder/ewc-note.txt",
+                "old": "not in the file",
+                "new": "x"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -391,6 +436,8 @@
         },
         "match": {
           "messageIncludes": [
+            "status: completed",
+            "\"error\":",
             "old does not appear in folder/ewc-note.txt, so nothing was changed"
           ]
         },
@@ -415,11 +462,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/ewc-scratch/note.txt",
-              "text": "scratch\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/ewc-scratch/note.txt",
+                "text": "scratch\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -443,7 +494,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/ewc-scratch/note.txt on your own branch"
+            "status: completed",
+            "\"path\": \"folder/ewc-scratch/note.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 8"
           ]
         },
         "timeoutMs": 20000
@@ -467,10 +523,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "remove",
-              "path": "folder/ewc-scratch"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "remove", "path": "folder/ewc-scratch" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -494,7 +551,11 @@
         },
         "match": {
           "messageIncludes": [
-            "Removed folder/ewc-scratch and everything in it from your own branch"
+            "status: completed",
+            "\"path\": \"folder/ewc-scratch\"",
+            "\"action\": \"remove\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false"
           ]
         },
         "timeoutMs": 20000
@@ -518,11 +579,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/.git/config",
-              "text": "x"
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "write",
+                "path": "folder/.git/config",
+                "text": "x"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -546,7 +611,9 @@
         },
         "match": {
           "messageIncludes": [
-            "is inside .git, which task_files does not change"
+            "status: completed",
+            "\"error\":",
+            "folder/.git/config is inside .git, which tools.files.task does not change"
           ]
         },
         "timeoutMs": 20000
@@ -591,7 +658,11 @@
           "$binding": "ewc-task"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -718,11 +789,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/ewc-note.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/ewc-note.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -746,8 +821,11 @@
         },
         "match": {
           "messageIncludes": [
-            "ewc second line",
-            "From the Space's folder as it is now"
+            "status: completed",
+            "\"path\": \"folder/ewc-note.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"ewc second line"
           ]
         },
         "timeoutMs": 20000
@@ -771,11 +849,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "list",
-              "path": "folder/ewc-scratch",
-              "origin": true
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "list",
+                "path": "folder/ewc-scratch",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -799,6 +881,8 @@
         },
         "match": {
           "messageIncludes": [
+            "status: completed",
+            "\"error\":",
             "folder/ewc-scratch does not exist in this Task's files"
           ]
         },

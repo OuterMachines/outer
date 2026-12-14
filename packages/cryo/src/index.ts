@@ -35,6 +35,7 @@ export {
   CryoWasmVm,
   inspectSnapshot,
   loadCryoWasm,
+  supportsCryoSnapshot,
   type ConsoleEntry,
   type CryoStatusCode,
   type CryoWasmVmOptions,
@@ -51,3 +52,17 @@ export {
   type CryoStore,
 } from "#cryo/json"
 export { CryoAbortedError, CryoTimeoutError } from "#cryo/worker-client"
+
+export {
+  CryoModuleSyntaxError,
+  type CryoModuleGraph,
+  type CryoHostModule,
+  type CryoHostModules,
+  type CryoVirtualModules,
+  prepareCryoModules,
+} from "#cryo/modules"
+export {
+  type CryoModuleIdentity,
+  type CryoModulePlan,
+  CryoModulePlanSchema,
+} from "#cryo/module-plan"

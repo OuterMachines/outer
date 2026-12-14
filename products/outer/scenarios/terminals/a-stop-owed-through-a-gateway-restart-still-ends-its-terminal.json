@@ -121,7 +121,7 @@
         },
         "match": {
           "messageIncludes": ["[r9o]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -144,9 +144,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r9o1', command: \"(trap \\\"printf r9o-ended > r9o-ended.txt; exit\\\" HUP TERM; sleep 600 & wait) & wait\" })); store('r9o1', id(out[0])); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'r9o1', command: \"(trap \\\"printf r9o-ended > r9o-ended.txt; exit\\\" HUP TERM; sleep 600 & wait) & wait\" })); store('r9o1', id(out[0])); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -192,9 +193,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('freezer', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r9o-freezer', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); h=$(cut -d' ' -f1 \\\"$f/pid\\\"); nohup /bin/sh -c 'sleep 2; kill -STOP \\\"$1\\\"; until [ -f temporary/r9o-thaw ]; do sleep 1; done; kill -CONT \\\"$1\\\"' r9o \\\"$h\\\" >/dev/null 2>&1 & echo \\\"r9o-frozen-$((6*7))\\\"\" })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('freezer', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'r9o-freezer', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); h=$(cut -d' ' -f1 \\\"$f/pid\\\"); nohup /bin/sh -c 'sleep 2; kill -STOP \\\"$1\\\"; until [ -f temporary/r9o-thaw ]; do sleep 1; done; kill -CONT \\\"$1\\\"' r9o \\\"$h\\\" >/dev/null 2>&1 & echo \\\"r9o-frozen-$((6*7))\\\"\" })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -240,10 +242,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "sleep 4; echo r9o-paused-$((5*5))",
-              "timeout": 60
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "sleep 4; echo r9o-paused-$((5*5))" },
+              "yield_time_ms": 60000
             }
           }
         ]
@@ -398,10 +401,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "touch temporary/r9o-thaw && echo \"r9o-thawed-$((7*7))\"",
-              "timeout": 60
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "touch temporary/r9o-thaw && echo \"r9o-thawed-$((7*7))\""
+              },
+              "yield_time_ms": 60000
             }
           }
         ]
@@ -468,9 +474,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('old', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r9o1') })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('old', () => tools.terminals.terminal_read({ terminal: load('r9o1') })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -494,7 +501,7 @@
         },
         "match": {
           "messageIncludes": [
-            "old ",
+            "old threw ",
             "ended: the Task's run was stopped (its Attempt was stopped), which closed it"
           ]
         },
@@ -519,10 +526,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat r9o-ended.txt; echo; echo r9o-looked-$((8*8))",
-              "timeout": 60
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat r9o-ended.txt; echo; echo r9o-looked-$((8*8))"
+              },
+              "yield_time_ms": 60000
             }
           }
         ]

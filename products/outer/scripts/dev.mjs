@@ -1,5 +1,8 @@
 import { prepareDevelopmentRuntimeRelease } from "#outer-product-dev-runtime-release"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayTraceSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { spawn } from "@outer/process-environment/native"
 import { Effect } from "effect"
 import path from "node:path"
@@ -36,6 +39,7 @@ const child = spawn(
         purpose: "client_acceptance",
         managedPlatform: process.env,
         launchDeclaration: {
+          ...gatewayTraceSettings(process.env),
           ...Object.fromEntries(
             [
               "OUTER_RUNTIME_ROOT",

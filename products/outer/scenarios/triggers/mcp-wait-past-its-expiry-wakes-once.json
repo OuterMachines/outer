@@ -82,27 +82,27 @@
         },
         "actions": [
           {
-            "tool": "update_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "add_trigger",
-              "trigger": {
-                "key": "mx-note",
-                "expiresAt": {
-                  "$secondsFromNow": 25
-                },
-                "source": {
-                  "kind": "source",
-                  "bundle": "outer",
-                  "event": "mcp.event",
-                  "mcp": {
-                    "server": "events",
-                    "event": "note.posted",
-                    "arguments": {
-                      "channel": "mx"
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": {
+                "action": "add_trigger",
+                "trigger": {
+                  "key": "mx-note",
+                  "expiresAt": { "$secondsFromNow": 25 },
+                  "source": {
+                    "kind": "source",
+                    "bundle": "outer",
+                    "event": "mcp.event",
+                    "mcp": {
+                      "server": "events",
+                      "event": "note.posted",
+                      "arguments": { "channel": "mx" }
                     }
                   }
                 }
-              }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -122,7 +122,7 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["[mx]", "Added trigger mx-note"]
+          "messageIncludes": ["[mx]", "\"added\": \"mx-note\""]
         },
         "timeoutMs": 20000,
         "taskId": {

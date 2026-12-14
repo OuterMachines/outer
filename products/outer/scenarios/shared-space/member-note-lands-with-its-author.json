@@ -61,7 +61,10 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["[mn-member]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 40000
       },
@@ -102,9 +105,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let out; try { const kept = await tools.mcp__outer__mcp_memory_remember({ id: 'mn-member-note', kind: 'preference', text: 'mn-member-fact: tea, not coffee' }); out = kept && (kept.ok === false || kept.isError === true) ? 'mn-remember-refused ' + JSON.stringify(kept) : 'mn-remember-landed ' + JSON.stringify(kept) } catch (error) { out = 'mn-remember-refused ' + String(error && error.message) } console.log(out)"
+              "source": "export default async function main() { let out; try { const kept = await tools.memory.remember({ id: 'mn-member-note', kind: 'preference', text: 'mn-member-fact: tea, not coffee' }); out = kept && (kept.ok === false || kept.isError === true) ? 'mn-remember-refused ' + JSON.stringify(kept) : 'mn-remember-landed ' + JSON.stringify(kept) } catch (error) { out = 'mn-remember-refused ' + String(error && error.message) } return out }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -343,7 +350,10 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["[mn-owner-check]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 20000
       },
@@ -366,9 +376,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "{ let found; try { found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'tea coffee' })) } catch (error) { found = 'refused ' + String(error && error.message) } console.log('mn-check-member-' + (found.includes('mn-member-fact') ? 'present' : 'absent')) }"
+              "source": "export default async function main() { { let found; try { found = JSON.stringify(await tools.memory.search_memory({ query: 'tea coffee' })) } catch (error) { found = 'refused ' + String(error && error.message) } return ('mn-check-member-' + (found.includes('mn-member-fact') ? 'present' : 'absent')) } }",
+              "yield_time_ms": 15000
             }
           }
         ]

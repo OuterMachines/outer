@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "latency-paths",
-    "shows": "A standing Task answers a first message by writing a file with its harness's own tool, so its place session opens and the write runs there, then ends its turn and goes quiet. A minute later its place session is still open: the Gateway has not closed it as idle",
+    "shows": "A standing Task checks out its Folder, writes one file through the harness workspace tool and ends its turn. The file contains the requested bytes and the Gateway keeps the Place session open for the first minute of quiet.",
     "reports": [],
     "cannotAssert": "Only that the place session is not closed as idle within a minute of quiet; when it does close is place-session-idles-out's to see"
   },
@@ -106,11 +106,35 @@
       ]
     },
     {
+      "id": "ic-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "ic-request-one" },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "ic-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "ic-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
       "id": "ic-command",
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "ic-request-one"
+          "$binding": "ic-checked-out"
         },
         "actions": {
           "$binding": "harness",
@@ -152,6 +176,23 @@
           }
         }
       ]
+    },
+    {
+      "id": "ic-first-file",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "ic-task" },
+        "path": {
+          "$concat": [
+            "folder",
+            "/",
+            { "$binding": "harness", "pointer": "/native/writeA/path" }
+          ]
+        },
+        "equals": { "$binding": "harness", "pointer": "/native/writeA/content" }
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
     },
     {
       "id": "ic-answer-one",

@@ -51,17 +51,22 @@ export function pluginBuildTarget(input: {
 }): string | null {
   const { listed, install, row } = input
   const wanted = install?.wantedChecksum ?? null
-  if (listed === undefined) return wanted ?? row?.checksum ?? null
+  const askedSinceItMoved =
+    install !== undefined &&
+    row !== undefined &&
+    install.decidedAt > row.movedAt
+  if (listed === undefined)
+    return row === undefined
+      ? wanted
+      : wanted !== null && askedSinceItMoved
+        ? wanted
+        : row.checksum
   const newest = listedChecksum(listed)
   if (input.appMoved) return newest
   if (listed.marketplace === undefined)
     return wanted !== null && wanted === row?.checksum ? wanted : newest
   if (wanted === null) return row?.checksum ?? newest
   if (wanted === newest || wanted === row?.checksum) return wanted
-  const askedSinceItMoved =
-    install !== undefined &&
-    row !== undefined &&
-    install.decidedAt > row.movedAt
   return wanted === row?.previousChecksum && askedSinceItMoved
     ? wanted
     : (row?.checksum ?? newest)

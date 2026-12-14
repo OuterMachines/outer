@@ -8,7 +8,7 @@ import (
 
 const defaultName = "visor-agent"
 
-const defaultUsage = "usage: visor-agent --state-path <absolute-path> --max-frame-bytes <bytes> [--attached-root <absolute-path>] (in a VM whose host names its dial port)\n       visor-agent read-only -- <absolute-executable> [arguments]..."
+const defaultUsage = "usage: visor-agent --state-path <absolute-path> --max-frame-bytes <bytes> [--attached-root <absolute-path>] (in a VM whose host names its dial port)\n       visor-agent --listen-unix <absolute-directory> --runtime-root <absolute-path>\n       visor-agent --listen-tcp <host:port> --runtime-root <absolute-path>\n       visor-agent read-only -- <absolute-executable> [arguments]..."
 
 func Main(arguments []string, extension *Extension) int {
 	usage := defaultUsage

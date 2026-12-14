@@ -3,6 +3,7 @@ import { CardPagerHeading } from "#components/card-pager/card-pager"
 import { useRef, useState, type ReactNode } from "react"
 import { styles } from "#components/config-draft-card/config-draft-card.stylex"
 import { styles as question } from "#components/question-card/question-card.stylex"
+import { useInDockedCard } from "#internal/presentation/docked-card"
 import { Icon } from "#components/icon/icon"
 import { SecretInput } from "#components/secret-input/secret-input"
 import { RunningIcon } from "#icons/running/running"
@@ -142,6 +143,7 @@ export function ConfigDraftCard({
   tone = "default",
   state,
   error,
+  docked,
   lead,
   children,
   onChange,
@@ -162,6 +164,8 @@ export function ConfigDraftCard({
   readonly tone?: "default" | "danger"
   readonly state: ConfigDraftCardState
   readonly error?: string | undefined
+  /** Renders flush inside a Unified Card message footer without outer chrome. */
+  readonly docked?: boolean
   readonly lead?: ReactNode
   readonly children?: ReactNode
   readonly onChange: (id: string, value: string | ReadonlyArray<string>) => void
@@ -174,15 +178,18 @@ export function ConfigDraftCard({
   readonly onSubmit: () => void
   readonly onDiscard: () => void
 }) {
+  const inDockedCard = useInDockedCard()
+  const isDocked = docked ?? inDockedCard
   const prompt = note ?? title
   if (state.kind === "applied" || state.kind === "discarded") {
     const progress = state.kind === "applied" ? state.progress : undefined
     const done = state.kind === "applied" && progress === undefined
     return (
       <section
-        {...stylex.props(question.card)}
+        {...stylex.props(question.card, isDocked && question.dockedCard)}
         aria-label={title}
         data-outer-card="receipt"
+        data-outer-card-docked={isDocked ? "" : undefined}
       >
         <CardPagerHeading>
           <p {...stylex.props(question.question)}>{prompt}</p>
@@ -237,10 +244,11 @@ export function ConfigDraftCard({
         : undefined
   return (
     <section
-      {...stylex.props(question.card)}
+      {...stylex.props(question.card, isDocked && question.dockedCard)}
       aria-label={title}
       aria-busy={locked || undefined}
       data-outer-card="form"
+      data-outer-card-docked={isDocked ? "" : undefined}
     >
       <CardPagerHeading>
         <p {...stylex.props(question.question)}>{prompt}</p>
@@ -271,55 +279,55 @@ export function ConfigDraftCard({
           />
         ))}
         <div {...stylex.props(styles.footer)}>
-          <span
-            {...stylex.props(
-              styles.status,
-              (error !== undefined ||
-                state.kind === "loading" ||
-                (state.kind === "editing" && missing) ||
-                children !== undefined) &&
-                styles.statusShown,
-            )}
-          >
-            {error === undefined ? (
-              state.kind === "loading" ? (
-                <span role="status">Loading…</span>
-              ) : state.kind === "editing" && missing ? (
-                <span>Still needed: {listOf(needed)}</span>
-              ) : null
-            ) : (
-              <span role="alert" {...stylex.props(styles.error)}>
-                {error}
-              </span>
-            )}
-            {children}
-          </span>
-          <button
-            type="button"
-            disabled={locked && state.kind !== "waiting"}
-            aria-busy={sending === "discard" || undefined}
-            onClick={onDiscard}
-            {...stylex.props(
-              styles.discard,
-              sending === "discard" && styles.sending,
-            )}
-          >
-            <SendingLabel sending={sending === "discard"}>Cancel</SendingLabel>
-          </button>
-          <button
-            type="submit"
-            disabled={locked || missing}
-            aria-busy={sending === "submit" || undefined}
-            {...stylex.props(
-              styles.submit,
-              tone === "danger" && styles.dangerSubmit,
-              sending === "submit" && styles.sending,
-            )}
-          >
-            <SendingLabel sending={sending === "submit"}>
-              {submitLabel}
-            </SendingLabel>
-          </button>
+          {error !== undefined ||
+          state.kind === "loading" ||
+          (state.kind === "editing" && missing) ||
+          children !== undefined ? (
+            <span {...stylex.props(styles.status, styles.statusShown)}>
+              {error === undefined ? (
+                state.kind === "loading" ? (
+                  <span role="status">Loading…</span>
+                ) : state.kind === "editing" && missing ? (
+                  <span>Still needed: {listOf(needed)}</span>
+                ) : null
+              ) : (
+                <span role="alert" {...stylex.props(styles.error)}>
+                  {error}
+                </span>
+              )}
+              {children}
+            </span>
+          ) : null}
+          <div {...stylex.props(styles.actions)}>
+            <button
+              type="button"
+              disabled={locked && state.kind !== "waiting"}
+              aria-busy={sending === "discard" || undefined}
+              onClick={onDiscard}
+              {...stylex.props(
+                styles.discard,
+                sending === "discard" && styles.sending,
+              )}
+            >
+              <SendingLabel sending={sending === "discard"}>
+                Cancel
+              </SendingLabel>
+            </button>
+            <button
+              type="submit"
+              disabled={locked || missing}
+              aria-busy={sending === "submit" || undefined}
+              {...stylex.props(
+                styles.submit,
+                tone === "danger" && styles.dangerSubmit,
+                sending === "submit" && styles.sending,
+              )}
+            >
+              <SendingLabel sending={sending === "submit"}>
+                {submitLabel}
+              </SendingLabel>
+            </button>
+          </div>
         </div>
       </form>
     </section>

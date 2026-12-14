@@ -244,22 +244,15 @@
       "gateway": "second",
       "operation": "api.invoke",
       "input": {
-        "operationId": "users.me.spaces.executionSettings.configure",
+        "operationId": "computers.lead.order.set",
         "input": {
-          "path": {
-            "spaceSlug": "scenarios"
-          },
           "body": {
-            "kind": "set_manager_computers",
-            "managerComputers": [
+            "order": [
               {
-                "kind": "computer",
-                "computer": {
-                  "$binding": "paired-second-computer"
-                }
+                "$binding": "paired-second-computer"
               },
               {
-                "kind": "lead"
+                "$binding": "paired-first-computer"
               }
             ]
           }
@@ -271,6 +264,62 @@
           "pointer": "",
           "expect": {
             "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ft-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ft-first-follows",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
           }
         }
       ]
@@ -1012,10 +1061,17 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "ft reply once",
-              "channel": "linq"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "ft reply once",
+                "channel": "linq"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1246,10 +1302,17 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "ft reply once",
-              "channel": "linq"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "ft reply once",
+                "channel": "linq"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1273,7 +1336,11 @@
           "pointer": "/taskId"
         },
         "match": {
-          "messageIncludes": ["ft-cut-off", "\"replayed\":true"]
+          "messageIncludes": [
+            "ft-cut-off",
+            "status: completed",
+            "\"replayed\": true"
+          ]
         },
         "timeoutMs": 20000
       },

@@ -18,6 +18,7 @@ export type OfferedAppSetUp = {
 
 type OfferedApps = (
   personId: string,
+  space?: string,
 ) => Effect.Effect<ReadonlyArray<OfferedApp>, Error>
 
 const offered = new WeakMap<object, OfferedApps>()

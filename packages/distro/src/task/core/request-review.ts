@@ -597,7 +597,6 @@ export function actionReviewPrompt(input: {
     const details = [
       ...(input.goalDetails === null ? [] : [input.goalDetails]),
       JSON.stringify({
-        request: { kind: input.kind, payload },
         askingTask: {
           goal: credentialTextMasked(asking.goalContent),
           status: asking.status,
@@ -613,6 +612,7 @@ export function actionReviewPrompt(input: {
             reviewableValue(result.resultBody ?? null),
           ),
         })),
+        request: { kind: input.kind, payload },
       }),
     ].join("\n\n")
     return {

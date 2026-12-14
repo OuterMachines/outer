@@ -88,7 +88,10 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "um-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "um-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -139,23 +142,30 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "um-create",
-              "space": {
-                "$binding": "ds-dock"
+              "source": "export default async function main(input) { try { return await tools.tasks.create(input) } catch (error) { return error.message } }",
+              "input": {
+                "key": "um-create",
+                "space": {
+                  "$binding": "ds-dock"
+                },
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "um-never",
+                    "goal": {
+                      "statement": "Never created.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
               },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "um-never",
-                  "goal": {
-                    "statement": "Never created.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -174,7 +184,10 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "um-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "um-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -198,15 +211,23 @@
         {
           "pointer": "/0/conversation/messages/8/parts/0/text",
           "expect": {
-            "equals": {
+            "contains": {
               "$concat": [
+                "result: \"",
                 "outside_subtree: Space ",
                 {
                   "$binding": "ds-dock"
                 },
-                " is not this Space or a descendant within the author's visibility."
+                " is not this Space or a descendant within the author's visibility.",
+                "\""
               ]
             }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "matches": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult: \"[^\"]+\"$"
           }
         }
       ]
@@ -261,7 +282,10 @@
       "id": "um-quiet",
       "operation": "model.pending",
       "input": {
-        "taskId": { "$binding": "um-message", "pointer": "/rootId" },
+        "taskId": {
+          "$binding": "um-message",
+          "pointer": "/rootId"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"

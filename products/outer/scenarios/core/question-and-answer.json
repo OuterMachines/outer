@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "The model asks the person a question through send_message; it shows as a pending question on the Task, the asking Attempt ends with the Task still open, the person's answer clears it and a new Attempt reaches the model with that answer and its answer leaves the Task done"
+    "shows": "The model asks the person a question through tools.tasks.sendMessage; it shows as a pending question on the Task, the asking Attempt ends with the Task still open, the person's answer clears it and a new Attempt reaches the model with that answer and its answer leaves the Task done"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -74,23 +74,27 @@
         "requestId": { "$binding": "ask-request" },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "question": {
-                "prompt": "Choose the proof color.",
-                "fields": [
-                  {
-                    "kind": "choice",
-                    "id": "color",
-                    "label": "Color",
-                    "options": [
-                      { "id": "blue", "label": "Baby blue" },
-                      { "id": "green", "label": "Green" }
-                    ]
-                  }
-                ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "question": {
+                  "prompt": "Choose the proof color.",
+                  "fields": [
+                    {
+                      "kind": "choice",
+                      "id": "color",
+                      "label": "Color",
+                      "options": [
+                        { "id": "blue", "label": "Baby blue" },
+                        { "id": "green", "label": "Green" }
+                      ]
+                    }
+                  ]
+                },
+                "text": "Please choose the proof color."
               },
-              "text": "Please choose the proof color."
+              "yield_time_ms": 15000
             }
           }
         ]

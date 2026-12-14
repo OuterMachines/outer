@@ -1,14 +1,14 @@
 {
   "id": "turn-llm-call-on-own-harness",
   "lane": "L2",
-  "budgetMs": 220000,
+  "budgetMs": 250000,
   "prerequisites": [
     "The harness's configure unit has completed in this environment"
   ],
   "artifacts": {
     "suite": "delegation",
     "step": "execution-core 4A",
-    "shows": "A harness turn calls llm() without naming a harness, so the call goes to the Attempt's own harness and model. First in a Space with a second harness enabled beside the Attempt's own, then, with that second harness turned off, in a Space whose only harness is the Attempt's own. Each time the scripted model receives the call's own request, the script gets back what the model said, and the Task's usage holds the call's debit priced like the turn's own model calls, with none unpriced"
+    "shows": "With two harnesses enabled, tools.llm.ask without a harness uses the Attempt's own model and harness. It does so again when that harness is the only one left. Each time the scripted model receives the request, its answer reaches the program, and usage records a priced debit at the model's usual rate."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -36,6 +36,46 @@
           "pointer": "",
           "expect": {
             "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ol-opencode-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/processors",
+          "filter": {
+            "pointer": "/processorId",
+            "equals": "opencode"
+          }
+        },
+        "pointer": "/0/signIn",
+        "expect": {
+          "equals": "signed_in"
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/processorId",
+      "assert": [
+        {
+          "pointer": "/0/models/*/routeId",
+          "expect": {
+            "contains": "anthropic-api-key/claude-haiku-4-5"
+          }
+        },
+        {
+          "pointer": "/0/models/*/available",
+          "expect": {
+            "contains": true
           }
         }
       ]
@@ -113,9 +153,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'own-llm-ping' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ own: asked }))"
+              "source": "export default async function main() { return { own: await tools.llm.ask({ prompt: 'own-llm-ping' }) } }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -187,7 +231,8 @@
         "match": {
           "messageIncludes": [
             "Ask the model one thing through llm and report it. [own-llm]",
-            "Script completed"
+            "status: completed",
+            "\"own\": \"own-llm-pong\""
           ],
           "toolName": {
             "$binding": "harness",
@@ -201,7 +246,7 @@
         {
           "as": "ol-answer-shows",
           "pointer": "/0/conversation/messages/*/parts/*/text",
-          "pattern": "\"own\":.*own-llm-pong"
+          "pattern": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult:\\s*\\{\\s*\"own\":\\s*\"own-llm-pong\"\\s*\\}$"
         }
       ],
       "assert": [
@@ -431,9 +476,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let asked; try { const called = await tools.mcp__outer__llm({ prompt: 'own-llm-one-ping' }); asked = called && called.isError ? 'refused: ' + called.content.map((part) => part.text).join('') : called } catch (error) { asked = 'refused: ' + String(error && error.message) } console.log(JSON.stringify({ own: asked }))"
+              "source": "export default async function main() { return { own: await tools.llm.ask({ prompt: 'own-llm-one-ping' }) } }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -505,7 +554,8 @@
         "match": {
           "messageIncludes": [
             "Ask the model one thing through llm and report it. [own-llm-one-harness]",
-            "Script completed"
+            "status: completed",
+            "\"own\": \"own-llm-one-pong\""
           ],
           "toolName": {
             "$binding": "harness",
@@ -519,7 +569,7 @@
         {
           "as": "ol-one-answer-shows",
           "pointer": "/0/conversation/messages/*/parts/*/text",
-          "pattern": "\"own\":.*own-llm-one-pong"
+          "pattern": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult:\\s*\\{\\s*\"own\":\\s*\"own-llm-one-pong\"\\s*\\}$"
         }
       ],
       "assert": [

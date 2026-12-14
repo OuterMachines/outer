@@ -372,7 +372,7 @@ export const RecordedTaskPlaceChoiceSchema = Schema.Struct({
     }),
   )
 
-export const TaskPlacePinSchema = Schema.Struct({
+export const TaskPlacePreferenceSchema = Schema.Struct({
   list: Schema.optional(
     Schema.Array(TaskEnvironmentEntrySchema).check(Schema.isMinLength(1)),
   ),
@@ -394,6 +394,14 @@ export const TaskPlacePinSchema = Schema.Struct({
     NonEmptyString.annotate({
       description: "When the list was chosen for this Task.",
     }),
+  ),
+}).annotate(DROPS_RETIRED_KEYS)
+export const TaskPlacePinSchema = Schema.Struct({
+  ...TaskPlacePreferenceSchema.fields,
+  vm: Schema.optional(
+    NonEmptyString.check(
+      Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u),
+    ),
   ),
 }).annotate(DROPS_RETIRED_KEYS)
 export type TaskPlacePin = Schema.Schema.Type<typeof TaskPlacePinSchema>

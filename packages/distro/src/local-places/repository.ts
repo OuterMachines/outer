@@ -26,11 +26,21 @@ export const placeInstanceById = (
     .where(eq(outerPlaceInstances.instanceId, instanceId))
     .get()
 
-export const livePlaceInstances = (database: SqliteGatewayDatabaseService) =>
+export const livePlaceInstances = (
+  database: SqliteGatewayDatabaseService,
+  instanceKey?: string,
+) =>
   database.db
     .select()
     .from(outerPlaceInstances)
-    .where(ne(outerPlaceInstances.state, "gone"))
+    .where(
+      and(
+        ne(outerPlaceInstances.state, "gone"),
+        instanceKey === undefined
+          ? undefined
+          : eq(outerPlaceInstances.instanceKey, instanceKey),
+      ),
+    )
     .all()
 
 export const setPlaceInstanceProcess = (
@@ -247,9 +257,34 @@ export const runningKeptCommandsOf = (
     )
     .all()
 
+export const commandsOfPlacedAttempt = (
+  database: SqliteGatewayDatabaseService,
+  input: {
+    readonly taskId: string
+    readonly placeId: string
+    readonly attemptId: string
+  },
+) =>
+  database.db
+    .select()
+    .from(outerPlaceProcesses)
+    .where(
+      and(
+        eq(outerPlaceProcesses.taskId, input.taskId),
+        eq(outerPlaceProcesses.attemptId, input.attemptId),
+        eq(outerPlaceProcesses.placeId, input.placeId),
+        eq(outerPlaceProcesses.role, "command"),
+      ),
+    )
+    .all()
+
 export const keptCommandOf = (
   database: SqliteGatewayDatabaseService,
-  input: { readonly taskId: string; readonly toolCallId: string },
+  input: {
+    readonly taskId: string
+    readonly toolCallId: string
+    readonly exact?: PlaceProcessRecord
+  },
 ) =>
   database.db
     .select()
@@ -259,6 +294,10 @@ export const keptCommandOf = (
         eq(outerPlaceProcesses.taskId, input.taskId),
         eq(outerPlaceProcesses.toolCallId, input.toolCallId),
         eq(outerPlaceProcesses.role, "command"),
+        input.exact &&
+          eq(outerPlaceProcesses.instanceId, input.exact.instanceId),
+        input.exact &&
+          eq(outerPlaceProcesses.processRef, input.exact.processRef),
       ),
     )
     .get()

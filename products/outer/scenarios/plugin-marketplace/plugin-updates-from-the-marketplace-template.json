@@ -203,10 +203,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "mu-skill-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "mu-skill-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

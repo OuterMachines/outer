@@ -108,6 +108,17 @@
                       }
                     ]
                   },
+                  "jobGpu": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^gpu:[0-9a-f]{64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "vmSize": {
                     "anyOf": [
                       {
@@ -297,16 +308,6 @@
             "attached"
           ],
           "additionalProperties": true
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "managerComputers": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ManagerComputers"
         },
         {
           "type": "null"
@@ -2269,53 +2270,6 @@
       ],
       "description": "How a place reaches Folders: on_disk reads each where it already is and edits a copy made at the first edit; copied_in works only on copies inside the place."
     },
-    "ManagerComputerEntry": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "lead"
-              ]
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": true,
-          "description": "The computer that leads the Space owner's computers at the time, wherever that is."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "computer"
-              ]
-            },
-            "computer": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "computer"
-          ],
-          "additionalProperties": true,
-          "description": "One of the Space owner's computers, by its id."
-        }
-      ]
-    },
-    "ManagerComputers": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ManagerComputerEntry"
-      },
-      "minItems": 1
-    },
     "SecretRef": {
       "type": "object",
       "properties": {
@@ -2544,7 +2498,7 @@
     "SavedProgramName": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
-      "description": "A saved workflow program's name: the file .outer/workflows/<name>.js in the Space folder, or in a plugin's Folder."
+      "description": "The name of a saved Code Mode program. Define exactly one .outer/workflows/<name>.ts or .outer/workflows/<name>.js entry in the Space Folder or plugin."
     },
     "TaskSavedProgram": {
       "type": "object",
@@ -2574,7 +2528,7 @@
         "saved"
       ],
       "additionalProperties": true,
-      "description": "A saved workflow: the Code Mode program in .outer/workflows/<saved>.js, read from the head of the Space folder when the Task is created, or from the version of the named plugin the Space pins. The Task runs the program it read."
+      "description": "A saved workflow runs the Code Mode program in .outer/workflows/<saved>.ts or .outer/workflows/<saved>.js. Task creation captures the entry and its relative helpers from the Space Folder head or the selected plugin version. Keep one entry per name."
     },
     "TaskInstructions": {
       "type": "string",

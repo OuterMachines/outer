@@ -111,6 +111,7 @@ import { runLeadRecordIntake } from "#outer/lead/lead-record-intake"
 import {
   announceLeadLinked,
   intakeBehind,
+  setIntakeLookedThrough,
 } from "#outer/lead/lead-intake-signals"
 import { catchUpUsage } from "#outer/lead/usage-catch-up"
 import {
@@ -120,6 +121,7 @@ import {
 } from "#outer/lead/lead-record-sender"
 import { LeadClients } from "#outer/lead/lead-client"
 import { LeadReplica } from "#outer/lead/lead-replica"
+import type { ComputerServiceName } from "@outer/gate/contracts/lead-computer-services"
 import { LEAD_ADMISSION_KIND } from "@outer/gate/contracts/lead-clear"
 import { Lead } from "#outer/lead/lead-service"
 import { LeadContent } from "#outer/lead/lead-content"
@@ -195,6 +197,10 @@ type Standing = {
   message: string | undefined
   heardAt: number
   personWaits: boolean
+  manualTakeOver: boolean
+  autoTakeOverAt: number | null
+  incompatible: boolean
+  removedHere: boolean
   movingTo: string | null
   movingSince: number
   movingAt: number | null
@@ -222,6 +228,11 @@ type Standing = {
 
 type LeadReached = "reached" | "no_lead" | "not_yet"
 
+type LeadTakeOverOutcome =
+  | { readonly outcome: "leading" }
+  | { readonly outcome: "following"; readonly lead: string | null }
+  | { readonly outcome: "refused"; readonly message: string }
+
 export type LeadLinkLost = {
   readonly owner: LeadOwner
   readonly lead: string
@@ -235,6 +246,7 @@ type LeadStandingChange = {
 }
 
 type Serving = {
+  readonly confirmed: Set<ComputerServiceName>
   readonly owner: LeadOwner
   readonly computer: string
   readonly since: number
@@ -244,6 +256,12 @@ type Serving = {
 type Sleeping = { since: number | null }
 
 type LeadConnectionsApi = LeadRoleApi<Standing> & {
+  readonly confirmPeerService: <E, R>(
+    owner: LeadOwner,
+    computer: string,
+    service: ComputerServiceName,
+    probe: Effect.Effect<void, E, R>,
+  ) => Effect.Effect<void, E, R>
   readonly leads: (owner: LeadOwner) => Effect.Effect<boolean>
   readonly linkOf: (owner: LeadOwner) => Effect.Effect<Option.Option<LeadLink>>
   readonly followed: (owner: LeadOwner) => Effect.Effect<string | null>
@@ -258,6 +276,7 @@ type LeadConnectionsApi = LeadRoleApi<Standing> & {
   readonly wake: Effect.Effect<void>
   readonly woken: Effect.Effect<void>
   readonly leadNow: (owner: LeadOwner) => Effect.Effect<void>
+  readonly takeOver: (owner: LeadOwner) => Effect.Effect<LeadTakeOverOutcome>
   readonly sleep: Effect.Effect<void>
   readonly wakeUp: Effect.Effect<void>
   readonly pausedFor: (gapMs: number) => Effect.Effect<void>
@@ -516,6 +535,10 @@ export const leadConnectionsLayer = Layer.effectContext(
           message: undefined,
           heardAt: startedAt,
           personWaits: false,
+          manualTakeOver: false,
+          autoTakeOverAt: null,
+          incompatible: false,
+          removedHere: false,
           movingTo: null,
           movingSince: 0,
           movingAt: null,
@@ -571,6 +594,13 @@ export const leadConnectionsLayer = Layer.effectContext(
         const moved =
           (change.state !== undefined && change.state !== standing.state) ||
           (change.lead !== undefined && change.lead !== standing.lead)
+        const takeOverViewChanged =
+          (change.autoTakeOverAt !== undefined &&
+            change.autoTakeOverAt !== standing.autoTakeOverAt) ||
+          (change.incompatible !== undefined &&
+            change.incompatible !== standing.incompatible) ||
+          (change.removedHere !== undefined &&
+            change.removedHere !== standing.removedHere)
         const returnedToLeading =
           standing.state === "leading" &&
           standing.movingTo !== null &&
@@ -583,6 +613,12 @@ export const leadConnectionsLayer = Layer.effectContext(
         const wasLeading = standing.state === "leading"
         if (change.state !== undefined && change.noLead === undefined)
           standing.noLead = false
+        if (change.state === "leading" || change.state === "following") {
+          standing.autoTakeOverAt = null
+          standing.incompatible = false
+          standing.removedHere = false
+          standing.manualTakeOver = false
+        }
         if (
           change.state === "following" ||
           (change.surveyAnswered !== undefined &&
@@ -630,7 +666,7 @@ export const leadConnectionsLayer = Layer.effectContext(
           Option.isSome(channels)
         )
           yield* channels.value.startedLeading
-        if (moved || returnedToLeading)
+        if (moved || returnedToLeading || takeOverViewChanged)
           yield* PubSub.publish(standingChanges, {
             owner,
             state: standing.state,
@@ -643,7 +679,14 @@ export const leadConnectionsLayer = Layer.effectContext(
             standing.provisionalUntil !== wasProvisionalUntil)
         )
           yield* logAccepting(owner, standing, accepting)
-        if (change.state !== undefined || change.link !== undefined)
+        if (
+          change.state !== undefined ||
+          change.link !== undefined ||
+          change.manualTakeOver === false ||
+          change.storeStuck !== undefined ||
+          change.incompatible !== undefined ||
+          change.removedHere !== undefined
+        )
           yield* PubSub.publish(connectionChanges, leadOwnerId(owner))
         if (standing.state === "following" && standing.caughtUp)
           yield* PubSub.publish(levels, leadOwnerId(owner))
@@ -958,7 +1001,14 @@ export const leadConnectionsLayer = Layer.effectContext(
           const provisional =
             standing.state === "leading" &&
             (standing.provisionalAlone || now < standing.provisionalUntil)
-          const shown = provisional
+          const canTakeOver =
+            standing.state === "away" &&
+            cursor.term !== null &&
+            !standing.removedHere &&
+            !standing.storeStuck &&
+            !standing.incompatible &&
+            sleeping.since === null
+          let shown: LeadConnectionView = provisional
             ? {
                 ...view,
                 provisionalUntil: new Date(
@@ -969,6 +1019,19 @@ export const leadConnectionsLayer = Layer.effectContext(
                 ).toISOString(),
               }
             : view
+          if (canTakeOver) {
+            shown = {
+              ...shown,
+              canTakeOver: true,
+              ...(standing.autoTakeOverAt === null
+                ? {}
+                : {
+                    autoTakeOverAt: new Date(
+                      standing.autoTakeOverAt,
+                    ).toISOString(),
+                  }),
+            }
+          }
           return standing.message === undefined
             ? shown
             : { ...shown, message: standing.message }
@@ -979,7 +1042,13 @@ export const leadConnectionsLayer = Layer.effectContext(
             const id = leadOwnerId(owner)
             const token = Symbol(computer)
             const now = yield* Clock.currentTimeMillis
-            const serving: Serving = { owner, computer, since: now, close }
+            const serving: Serving = {
+              owner,
+              computer,
+              since: now,
+              close,
+              confirmed: new Set(),
+            }
             const standing = yield* standingOf(owner)
             standing.heardAnyPeer = true
             standing.startedAlone = false
@@ -1003,6 +1072,16 @@ export const leadConnectionsLayer = Layer.effectContext(
               }
             }),
         ).pipe(Effect.asVoid),
+      confirmPeerService: (owner, computer, service, probe) =>
+        Effect.gen(function* () {
+          const live = [
+            ...(servingNow.get(leadOwnerId(owner))?.values() ?? []),
+          ].filter((link) => link.computer === computer)
+          const link = live.length === 1 ? live[0] : undefined
+          if (link?.confirmed.has(service)) return
+          yield* probe
+          link?.confirmed.add(service)
+        }),
       present: (owner) => Effect.sync(() => presentOf(leadOwnerId(owner))),
       toldRemoved: (owner, computer) =>
         Effect.gen(function* () {
@@ -1124,6 +1203,63 @@ export const leadConnectionsLayer = Layer.effectContext(
           if (isSettled(standing) && standing.state !== "away") return
           if (!standing.personWaits) yield* stand(owner, { personWaits: true })
           yield* Queue.offer(yield* ownerWake(owner), undefined)
+        }),
+      takeOver: (owner) =>
+        Effect.gen(function* () {
+          const cursor = yield* replica
+            .held(owner)
+            .pipe(Effect.orElseSucceed(() => zero))
+          if (cursor.term === null)
+            return {
+              outcome: "refused" as const,
+              message:
+                "This computer has not synced your data from the lead yet, so it cannot take over as lead.",
+            }
+          const self = yield* selfId
+          if (
+            self !== null &&
+            self !== undefined &&
+            owner.kind === "context_identity" &&
+            (yield* computerRemovedHere(database, {
+              personId: owner.contextIdentityId,
+              self,
+            }).pipe(Effect.orElseSucceed(() => false)))
+          )
+            return {
+              outcome: "refused" as const,
+              message: REMOVED_HERE_MESSAGE,
+            }
+          sleeping.since = null
+          hold.until = 0
+          const before = yield* standingOf(owner)
+          if (before.state === "leading" && before.movingTo === null)
+            return { outcome: "leading" as const }
+          yield* stand(owner, {
+            personWaits: true,
+            manualTakeOver: true,
+          })
+          yield* Queue.offer(yield* ownerWake(owner), undefined)
+          yield* waitUntil(
+            owner,
+            (standing) =>
+              isReached(standing) ||
+              (!standing.manualTakeOver &&
+                (standing.storeStuck ||
+                  standing.incompatible ||
+                  standing.removedHere)),
+            Duration.seconds(12),
+          )
+          const after = yield* standingOf(owner)
+          if (after.state === "leading" && after.movingTo === null)
+            return { outcome: "leading" as const }
+          if (after.state === "following" && after.link !== null)
+            return { outcome: "following" as const, lead: after.lead }
+          return {
+            outcome: "refused" as const,
+            message:
+              after.message ??
+              "This computer could not take over as lead right now.",
+          }
         }),
       holdForSleep: Effect.gen(function* () {
         hold.until = (yield* Clock.currentTimeMillis) + SLEEP_HOLD_MILLIS
@@ -2338,7 +2474,7 @@ const becomeLead = (
       yield* replica.repend(owner, (yield* replica.held(owner)).revision)
     if (was.state !== "leading") yield* (yield* Lead).newTerm(owner)
     const self = (yield* (yield* LocalComputerIdentity).current()).computerId
-    const heldTerm = (yield* replica.held(owner)).term
+    const { term: heldTerm, revision } = yield* replica.held(owner)
     const previous =
       was.lead ??
       (heldTerm !== null && heldTerm.lead !== self ? heldTerm.lead : null)
@@ -2352,6 +2488,10 @@ const becomeLead = (
       caughtUp: true,
       message: undefined,
       personWaits: false,
+      manualTakeOver: false,
+      autoTakeOverAt: null,
+      incompatible: false,
+      removedHere: false,
       movingTo: null,
       yieldingTo: null,
       expect: null,
@@ -2368,7 +2508,7 @@ const becomeLead = (
             startedAlone: provisionalTerm && !was.heardAnyPeer,
           }),
     })
-    if (was.state === "leading") return
+    if (was.state === "leading") return revision
     yield* Effect.logInfo("This computer leads its owner's feed.", {
       owner: leadOwnerId(owner),
       why,
@@ -2421,6 +2561,7 @@ const becomeLead = (
         ),
       ),
     )
+    return revision
   })
 
 type StoreLook = {
@@ -2532,6 +2673,8 @@ const storeHoldsLeading = (owner: LeadOwner, look: StoreLook) =>
       link: null,
       caughtUp: false,
       storeStuck: true,
+      manualTakeOver: false,
+      autoTakeOverAt: null,
       message: `This computer would lead, but its store has not taken a write for ${Math.round(look.waitedMs / 1000)} s; it leads once its store writes again.`,
     })
     return {
@@ -2548,6 +2691,8 @@ const storeHoldsFollowing = (owner: LeadOwner, look: StoreLook) =>
       link: null,
       caughtUp: false,
       storeStuck: true,
+      manualTakeOver: false,
+      autoTakeOverAt: null,
       message: `This computer's store has not taken a write for ${Math.round(look.waitedMs / 1000)} s, so it neither leads nor follows a lead until its store writes again.`,
     })
     return {
@@ -2615,8 +2760,12 @@ const roundOf = (input: {
     const standing = { ...(yield* connections.standingOf(owner)) }
     if ((yield* connections.asleep) && standing.state !== "leading")
       return { kind: "waiting", until: null } satisfies Round
-    if (standing.personWaits)
-      yield* connections.stand(owner, { personWaits: false })
+    const manualTakeOver = standing.manualTakeOver
+    if (standing.personWaits || manualTakeOver)
+      yield* connections.stand(owner, {
+        personWaits: false,
+        manualTakeOver: false,
+      })
     if (standing.movingTo !== null)
       return yield* handingOn({
         owner,
@@ -2648,8 +2797,8 @@ const roundOf = (input: {
       roundStartedAt - standing.expectSince < EXPECT_WITHIN
     if (
       !leading &&
-      standing.personWaits &&
-      !waitForLead &&
+      (standing.personWaits || manualTakeOver) &&
+      (!waitForLead || manualTakeOver) &&
       !expecting &&
       !standing.surveyFoundLead &&
       roundStartedAt - standing.surveyedAt < PERSON_SURVEY_FRESH_MILLIS &&
@@ -2659,7 +2808,9 @@ const roundOf = (input: {
       if (!look.written) return yield* storeHoldsLeading(owner, look)
       yield* becomeLead(
         owner,
-        "A person is waiting on this computer and its last look reached no lead.",
+        manualTakeOver
+          ? "The person took over as lead on this computer."
+          : "A person is waiting on this computer and its last look reached no lead.",
         "person",
       )
       return { kind: "leading" } satisfies Round
@@ -2841,6 +2992,14 @@ const roundOf = (input: {
         ),
       })
     const now = yield* Clock.currentTimeMillis
+    const latestStanding = yield* connections.standingOf(owner)
+    const personWaitsNow = standing.personWaits || latestStanding.personWaits
+    const manualTakeOverNow = manualTakeOver || latestStanding.manualTakeOver
+    if (latestStanding.personWaits || latestStanding.manualTakeOver)
+      yield* connections.stand(owner, {
+        personWaits: false,
+        manualTakeOver: false,
+      })
     const handedOn = yield* handOffAtTop(owner, heard.revision)
     const handedTo =
       handedOn === self && !(yield* takenThrough(owner, self, heard.revision))
@@ -2859,7 +3018,8 @@ const roundOf = (input: {
       handedTo,
       heardAt: standing.heardAt,
       now,
-      personWaits: standing.personWaits,
+      personWaits: personWaitsNow,
+      manualTakeOver: manualTakeOverNow,
       expect: expecting ? standing.expect : null,
       passedOver: passedOver.map((one) => one.computer),
       passedOverBeaten,
@@ -2966,6 +3126,8 @@ const roundOf = (input: {
         state: "away",
         link: null,
         caughtUp: false,
+        incompatible,
+        autoTakeOverAt: null,
         message: incompatible
           ? choice.why
           : `No lead is in reach: ${choice.why}`,
@@ -2977,6 +3139,7 @@ const roundOf = (input: {
     }
     if (
       waitForLead &&
+      !manualTakeOverNow &&
       choice.how !== "planned" &&
       prior.lead === heard.term?.lead &&
       !surveyed.some(
@@ -2991,6 +3154,8 @@ const roundOf = (input: {
         link: null,
         caughtUp: false,
         noLead: true,
+        incompatible: false,
+        autoTakeOverAt: null,
         message:
           "The lead is unreachable. This computer can keep working locally and use any unexpired offline permissions.",
       })
@@ -3009,6 +3174,8 @@ const roundOf = (input: {
       link: null,
       caughtUp: false,
       noLead: true,
+      incompatible: false,
+      autoTakeOverAt: choice.at,
       message: `No lead is in reach (${reasons.join("; ") || "no other computer answered"}). ${choice.why}`,
     })
     return { kind: "waiting", until: choice.at } satisfies Round
@@ -3100,6 +3267,9 @@ const runOwner = (owner: LeadOwner, self: string) =>
           lead: null,
           link: null,
           caughtUp: false,
+          removedHere: true,
+          autoTakeOverAt: null,
+          manualTakeOver: false,
           message: REMOVED_HERE_MESSAGE,
         })
         yield* Effect.sleep(DECIDE_EVERY)
@@ -3115,7 +3285,16 @@ const runOwner = (owner: LeadOwner, self: string) =>
         (yield* onlyComputerOfOrder(owner, self, restored.replaced))
       ) {
         failures = 0
-        yield* becomeLead(owner, "This computer is the owner's only computer.")
+        const revision = yield* becomeLead(
+          owner,
+          "This computer is the owner's only computer.",
+        )
+        if (!records)
+          yield* setIntakeLookedThrough(
+            yield* SqliteGatewayDatabase,
+            leadOwnerId(owner),
+            revision,
+          )
         yield* connections.stand(owner, {
           tickedAt: yield* Clock.currentTimeMillis,
         })

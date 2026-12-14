@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "triggers",
-    "shows": "A standing Task's trigger delivery starts one Attempt for each helper that settles itself with update_task settle, and the first one carries the Task's own goal with the event: one that arrives while the listener runs waits for that Attempt to end and then starts one more, and the deliveries the Gateway repeats after a restart start nothing"
+    "shows": "Each helper settles through tools.tasks.update and starts one Attempt of the listener. The first Attempt sees the listener's goal and the event. A second event waits for the first Attempt to end. Repeated deliveries after a Gateway restart start no further Attempts."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -211,7 +211,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "td-alpha-request" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -221,7 +230,7 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "td-alpha" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -320,7 +329,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "td-beta-request" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -330,7 +348,7 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "td-beta" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",

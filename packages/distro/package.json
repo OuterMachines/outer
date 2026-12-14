@@ -165,6 +165,7 @@
     "@outer/utils": "workspace:*",
     "@outermachines/holo": "workspace:*",
     "@outermachines/visor": "workspace:*",
+    "@outermachines/volume": "workspace:*",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",
     "tldts": "6.1.86",

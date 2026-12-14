@@ -17,6 +17,16 @@
       "types": "./dist/creation-data.d.ts",
       "default": "./dist/creation-data.js"
     },
+    "#folder-access": {
+      "development": "./src/folder-access.tsx",
+      "types": "./dist/folder-access.d.ts",
+      "default": "./dist/folder-access.js"
+    },
+    "#volume-move": {
+      "development": "./src/volume-move.tsx",
+      "types": "./dist/volume-move.d.ts",
+      "default": "./dist/volume-move.js"
+    },
     "#account-folders": {
       "development": "./src/account-folders.tsx",
       "types": "./dist/account-folders.d.ts",
@@ -102,6 +112,11 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
+    "#developer-settings": {
+      "development": "./src/developer-settings.tsx",
+      "types": "./dist/developer-settings.d.ts",
+      "default": "./dist/developer-settings.js"
+    },
     "#app-settings": {
       "development": "./src/app-settings.tsx",
       "types": "./dist/app-settings.d.ts",
@@ -121,6 +136,11 @@
       "development": "./src/computers.tsx",
       "types": "./dist/computers.d.ts",
       "default": "./dist/computers.js"
+    },
+    "#lead-disconnect": {
+      "development": "./src/lead-disconnect.tsx",
+      "types": "./dist/lead-disconnect.d.ts",
+      "default": "./dist/lead-disconnect.js"
     },
     "#plugins-data": {
       "development": "./src/plugins-data.ts",
@@ -192,11 +212,6 @@
       "development": "./src/space-vm-settings.tsx",
       "types": "./dist/space-vm-settings.d.ts",
       "default": "./dist/space-vm-settings.js"
-    },
-    "#space-manager-computers": {
-      "development": "./src/space-manager-computers.tsx",
-      "types": "./dist/space-manager-computers.d.ts",
-      "default": "./dist/space-manager-computers.js"
     },
     "#space-joined-places": {
       "development": "./src/space-joined-places.tsx",
@@ -490,6 +505,11 @@
       "types": "./dist/space-thread-gateway.d.ts",
       "default": "./dist/space-thread-gateway.js"
     },
+    "./agent-models": {
+      "development": "./src/internal/agent-models/agent-models.ts",
+      "types": "./dist/internal/agent-models/agent-models.d.ts",
+      "default": "./dist/internal/agent-models/agent-models.js"
+    },
     "./space-thread-data": {
       "development": "./src/space-thread-data.ts",
       "types": "./dist/space-thread-data.d.ts",
@@ -629,6 +649,21 @@
       "development": "./src/composer-recording.ts",
       "types": "./dist/composer-recording.d.ts",
       "default": "./dist/composer-recording.js"
+    },
+    "./computer-continuity": {
+      "development": "./src/internal/computer-continuity/computer-continuity.ts",
+      "types": "./dist/internal/computer-continuity/computer-continuity.d.ts",
+      "default": "./dist/internal/computer-continuity/computer-continuity.js"
+    },
+    "./folder-copies": {
+      "development": "./src/internal/folder-copies/folder-copies.ts",
+      "types": "./dist/internal/folder-copies/folder-copies.d.ts",
+      "default": "./dist/internal/folder-copies/folder-copies.js"
+    },
+    "./folder-upload": {
+      "development": "./src/folder-upload.ts",
+      "types": "./dist/folder-upload.d.ts",
+      "default": "./dist/folder-upload.js"
     },
     "./document-preview": {
       "development": "./src/document-preview.ts",

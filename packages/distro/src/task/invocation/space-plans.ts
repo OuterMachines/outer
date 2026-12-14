@@ -2,12 +2,21 @@ import { EMPTY_SPACE_CALLABLE_ADMISSION_POLICY } from "@outer/gate/contracts/cal
 import type { TaskDeclaration } from "@outer/gate/contracts/space-declaration"
 import type { PromptContribution } from "@outer/gate/contracts"
 import { ModelToolDefinitionSchema } from "@outer/gate/contracts/model"
-import { BASE_TEXT } from "#outer/instruction/base-text"
+import {
+  ATTEMPT_PLACE_ID,
+  PROGRAM_ATTEMPT_PLACE,
+  placeSection,
+} from "#outer/instruction/place-section"
+import { BASE_TEXT, PROGRAM_BASE_TEXT } from "#outer/instruction/base-text"
 import {
   type CompiledInstructions,
   compileInstructionContributions,
 } from "#outer/instruction/compiler"
-import { pluginPromptSections } from "#outer/instruction/plugin-sections"
+import {
+  type PlacePromptCandidate,
+  pluginPlacePromptSections,
+  pluginPromptSections,
+} from "#outer/instruction/plugin-sections"
 import {
   type SpaceAgentHarness,
   type SpaceAgentSettings,
@@ -16,6 +25,7 @@ import {
 import { processorCompatibilityForSpace } from "#outer/spaces/services/space-projection/models"
 import { pluginRuleSections } from "#outer/instruction/plugin-rules"
 import { pluginDataRevision } from "#outer/plugins/plugin-data"
+import { mcpInventoryRevision } from "#outer/apps/mcp-runtime"
 import { mcpToolsRevision } from "#outer/runtime/services/mcp-run-preflight"
 import { accountSections } from "#outer/plugins/repository-accounts"
 import { systemPromptText } from "#outer/instruction/renderer"
@@ -111,8 +121,9 @@ import {
 } from "#outer/task/invocation/start-refusal"
 import { unavailableRouteFor } from "#outer/spaces/services/space-projection/models"
 import type { AccountSettingsReaderApi } from "#outer/users/account-files"
-import { placeSection } from "#outer/instruction/place-section"
+import type { TaskPlaceEntry } from "@outer/gate/contracts/place"
 import {
+  type OfferedPlaces,
   placeNameOf,
   taskPlaceEntries,
 } from "@outer/gate/contracts/space-places"
@@ -123,11 +134,23 @@ import * as Crypto from "@outer/utils/crypto"
 
 const SPACE_PROMPT_MEDIA_TYPE = "text/plain; charset=utf-8"
 const SPACE_RULES_ARE_YOURS_TO_APPLY =
-  "Outer applies none of this Space's rules for you: you apply them, such as by setting create_task's model and place to what a rule names."
+  "Apply Space rules yourself, including named models and Places for child Tasks."
 
 type SpaceInstructions = {
   readonly sections: ReadonlyArray<PromptContribution>
 }
+
+type SpacePlacement = {
+  readonly sections: ReadonlyArray<PromptContribution>
+  readonly placed: ReadonlyArray<TaskPlaceEntry>
+  readonly offered: OfferedPlaces
+}
+
+const emptyPlacement = (): SpacePlacement => ({
+  sections: [],
+  placed: [],
+  offered: new Map(),
+})
 
 type SpaceCallableInventory = Effect.Success<
   ReturnType<typeof captureSpaceCallableInventory>
@@ -170,15 +193,23 @@ function keptPlanCache<V>() {
   })
 }
 
+type PromptSurface = "native" | "program"
+
+type PlannedPrompt = {
+  readonly system: CompiledInstructions
+  readonly promptRef: string
+}
+
 type SpacePlanParts = {
   readonly webAccess: PlannedWebAccess
   readonly catalog: SpaceExecutionCatalog | null
   readonly heldCatalog: HeldExecutionCatalog | null
   readonly tools: TaskPromptToolCatalogResult
   readonly inventory: SpaceCallableInventory
-  readonly system: CompiledInstructions
-  readonly systemPrompt: string
-  readonly promptRef: string
+  readonly placeSections: ReadonlyArray<PlacePromptCandidate>
+  readonly prompt: (
+    surface: PromptSurface,
+  ) => Effect.Effect<PlannedPrompt, SchedulerLifecycleError>
   readonly kept: SpaceKeptPlan
 }
 
@@ -279,22 +310,26 @@ function placementSection(input: {
       placeId: attachment.placeId,
       computerId: attachment.computer.computerId,
     }))
-    return placeSection({
+    return {
+      sections: placeSection({
+        placed,
+        unplaced: unplaced.flat(),
+        offered,
+        nameOf: (entry) =>
+          entry.host === undefined
+            ? entry.placeId
+            : placeNameOf({
+                place: {
+                  placeId: entry.placeId,
+                  computerId: entry.host.computerId,
+                },
+                places,
+                computers,
+              }),
+      }),
       placed,
-      unplaced: unplaced.flat(),
       offered,
-      nameOf: (entry) =>
-        entry.host === undefined
-          ? entry.placeId
-          : placeNameOf({
-              place: {
-                placeId: entry.placeId,
-                computerId: entry.host.computerId,
-              },
-              places,
-              computers,
-            }),
-    })
+    }
   })
 }
 
@@ -805,8 +840,8 @@ export function makeSpacePlans(deps: {
       const offForWeb = decodedTools(
         tools.modelToolDescriptors.filter(isWebOff),
       )
-      const places = Option.isNone(deps.places)
-        ? []
+      const placement = Option.isNone(deps.places)
+        ? emptyPlacement()
         : yield* placementSection({
             authority: deps.places.value,
             spaceId: subject.spaceId,
@@ -816,53 +851,75 @@ export function makeSpacePlans(deps: {
               planFailure("The Space's places could not be read."),
             ),
           )
-      const system = yield* compileInstructionContributions({
-        sections: [
-          BASE_TEXT,
-          ...places,
-          ...(yield* pluginRuleSections({
-            spaceId: subject.spaceId,
-            personId: subject.identity.personId,
-          }).pipe(
-            Effect.mapError(planFailure("A plugin's rules could not be read.")),
-          )),
-          ...instructions.sections,
-          ...(yield* pluginPromptSections({
-            spaceId: subject.spaceId,
-            personId: subject.identity.personId,
-            tools: grantedToolRefs(modelTools).map(
-              ({ callableRef }) => callableRef,
-            ),
-          })),
-          ...mcpServerSections(modelTools, offForWeb),
-          ...(yield* accountSections(subject.spaceId)),
-        ],
+      const rules = yield* pluginRuleSections({
+        spaceId: subject.spaceId,
+        personId: subject.identity.personId,
       }).pipe(
-        Effect.mapError(
-          planFailure("The Space's system prompt could not be built."),
-        ),
+        Effect.mapError(planFailure("A plugin's rules could not be read.")),
       )
-      const systemPrompt = systemPromptText(system)
-      const stored = yield* deps.contentObjects
-        .put({
-          mediaType: SPACE_PROMPT_MEDIA_TYPE,
-          bytes: new TextEncoder().encode(systemPrompt),
+      const placeSections = yield* pluginPlacePromptSections({
+        spaceId: subject.spaceId,
+        personId: subject.identity.personId,
+        placed: placement.placed,
+        offered: placement.offered,
+      })
+      const pluginPrompts = yield* pluginPromptSections({
+        spaceId: subject.spaceId,
+        personId: subject.identity.personId,
+        tools: grantedToolRefs(modelTools).map(
+          ({ callableRef }) => callableRef,
+        ),
+      })
+      const accounts = yield* accountSections(subject.spaceId)
+
+      const prompts = new Map<PromptSurface, PlannedPrompt>()
+      const prompt = (surface: PromptSurface) =>
+        Effect.gen(function* () {
+          const existing = prompts.get(surface)
+          if (existing) return existing
+          const program = surface === "program"
+          const system = yield* compileInstructionContributions({
+            sections: [
+              program ? PROGRAM_BASE_TEXT : BASE_TEXT,
+              ...placement.sections.map((entry) =>
+                program && entry.contributionId === ATTEMPT_PLACE_ID
+                  ? PROGRAM_ATTEMPT_PLACE
+                  : entry,
+              ),
+              ...rules,
+              ...instructions.sections,
+              ...pluginPrompts,
+              ...(program ? [] : mcpServerSections(modelTools, offForWeb)),
+              ...accounts,
+            ],
+          }).pipe(
+            Effect.mapError(
+              planFailure("The Space's system prompt could not be built."),
+            ),
+          )
+          const stored = yield* deps.contentObjects
+            .put({
+              mediaType: SPACE_PROMPT_MEDIA_TYPE,
+              bytes: new TextEncoder().encode(systemPromptText(system)),
+            })
+            .pipe(
+              Effect.provideService(Crypto.Crypto, deps.effectCrypto),
+              Effect.mapError(
+                planFailure("The Space's prompt could not be stored."),
+              ),
+            )
+          const result = { system, promptRef: stored.contentAddress }
+          prompts.set(surface, result)
+          return result
         })
-        .pipe(
-          Effect.provideService(Crypto.Crypto, deps.effectCrypto),
-          Effect.mapError(
-            planFailure("The Space's prompt could not be stored."),
-          ),
-        )
       const parts: SpacePlanParts = {
         webAccess,
         catalog,
         heldCatalog,
         tools,
         inventory,
-        system,
-        systemPrompt,
-        promptRef: stored.contentAddress,
+        prompt,
+        placeSections,
         kept: { executions: keptPlanCache(), skills: keptPlanCache() },
       }
       return parts
@@ -922,6 +979,10 @@ export function makeSpacePlans(deps: {
             personId: subject.identity.personId,
           }),
           mcpToolsRevision(subject.identity.personId),
+          yield* mcpInventoryRevision(
+            subject.identity.personId,
+            subject.spaceId,
+          ),
         ]),
         planParts(subject, base, webAccess, transcription, images),
       )
@@ -1176,6 +1237,28 @@ export function makeSpacePlans(deps: {
           })),
         }).pipe(Effect.option)
 
+  const readyForChild = (
+    subject: SpacePlanSubject,
+    named: ExecutionSelectionTuple | undefined,
+  ) =>
+    Effect.gen(function* () {
+      const base = yield* baseOf(subject)
+      if (base.catalog === null) return false
+      const actingPersonId = subject.identity.personId
+      if (!named) {
+        yield* selectionAt({ base, actingPersonId })
+        return true
+      }
+      if (!allowedIn(base, named.processorId)) return false
+      const catalog = yield* holdExecutionCatalog(base.catalog)
+      if (!catalog.entryOf(named)?.eligible) return false
+      return yield* reachableNow({
+        base,
+        processorId: named.processorId,
+        actingPersonId,
+      })
+    })
+
   const selectionAtCreate = (
     subject: SpacePlanSubject & {
       readonly named: ExecutionSelectionTuple | undefined
@@ -1197,6 +1280,7 @@ export function makeSpacePlans(deps: {
     namedDefaultAt,
     selectionAt,
     provisionalAt,
+    readyForChild,
     selectionAtCreate,
     rootInstructions,
     ruleFiles: (input: {

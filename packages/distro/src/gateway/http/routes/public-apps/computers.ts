@@ -1,9 +1,19 @@
+import { computerOfflineAccess } from "#outer/gateway/http/routes/computer-pairing"
 import { AppComputerCommandSchema } from "@outer/gate/contracts/app-management"
 import { ComputerPairingService } from "@outer/gate/contracts/computer-pairing"
 import { Effect, Option } from "effect"
-import { leadOverviewFor } from "#outer/computers/computer-lead-order"
+import { isPersonalDevice } from "#outer/gateway/http/paired-device-operations"
+import {
+  leadOverviewFor,
+  setLeadOrder,
+} from "#outer/computers/computer-lead-order"
 import { decodeRequest } from "#outer/gateway/http/request-decode"
-import { ok, readJsonBody, refusal } from "#outer/gateway/http/responses"
+import {
+  forbidden,
+  ok,
+  readJsonBody,
+  refusal,
+} from "#outer/gateway/http/responses"
 import type {
   GatewayOperationHandlers,
   GatewayRouteContext,
@@ -21,17 +31,45 @@ function computerRoute(context: GatewayRouteContext, command: boolean) {
             : context.url.searchParams.get("syncFaultTasksAfter"),
           requestOrigin: context.url.origin,
         })
-        const lead = yield* leadOverviewFor(
-          yield* service.whoAsks,
-          local.leadConnection,
+        const who = yield* service.whoAsks
+        const lead = yield* leadOverviewFor(who, local.leadConnection)
+        const result = Option.isSome(lead)
+          ? { ...local, lead: lead.value }
+          : local
+        if (
+          !isPersonalDevice(context.auth) ||
+          !context.auth?.appScopes?.includes("spaces.read") ||
+          !context.auth.appScopes.includes("folders.read") ||
+          !context.auth.appScopes.includes("computers.read")
         )
-        return Option.isSome(lead) ? { ...local, lead: lead.value } : local
+          return result
+        return { ...result, ...(yield* computerOfflineAccess(who.personId)) }
       })
     if (!command) return ok(context.request, context.options, yield* overview())
     const decoded = yield* decodeRequest(AppComputerCommandSchema, {
       onExcessProperty: "error",
     })(yield* readJsonBody(context.request))
+    if (
+      (decoded.action === "lead-order" ||
+        decoded.action === "resync" ||
+        decoded.action === "check") &&
+      !isPersonalDevice(context.auth)
+    )
+      return forbidden(
+        context.request,
+        context.options,
+        "This action requires a paired personal device approved for every Space.",
+      )
     switch (decoded.action) {
+      case "lead-order":
+        yield* setLeadOrder(yield* service.whoAsks, decoded.input)
+        break
+      case "resync":
+        yield* service.resync(decoded.input)
+        break
+      case "check":
+        yield* service.checkOuter(decoded.input)
+        break
       case "update":
         yield* service.updateOuter(decoded.input)
         break

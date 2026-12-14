@@ -161,6 +161,21 @@ export const peerOpenApiPaths = {
       },
     }),
   },
+  "/gateway/v1/computers/lead/take-over": {
+    post: operation({
+      tag: "computers",
+      operationId: "computers.lead.takeOver",
+      description:
+        "Take over as this person's lead computer on this computer immediately while the lead is disconnected, either temporarily (handing back when the preferred lead returns) or permanently (moving this computer to first in the lead order).",
+      request: "ComputerLeadTakeOverInput",
+      response: "ComputerLeadTakeOverResult",
+      refusals: {
+        "401": COMPUTERS_SIGNED_IN,
+        "403": COMPUTERS_REFUSED,
+        "409": COMPUTERS_REFUSED,
+      },
+    }),
+  },
   "/gateway/v1/computers/offline": {
     post: operation({
       tag: "computers",

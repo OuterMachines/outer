@@ -83,11 +83,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "pw-shelf/notes.txt",
-              "text": "changed again\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pw-shelf/notes.txt",
+                "text": "changed again\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -110,7 +117,13 @@
           "$binding": "pa-change"
         },
         "match": {
-          "messageIncludes": ["[pa-change]", "merge lands it"]
+          "messageIncludes": [
+            "[pa-change]",
+            "status: completed",
+            "\"action\": \"write\"",
+            "\"path\": \"pw-shelf/notes.txt\"",
+            "\"checkedOut\": false"
+          ]
         },
         "timeoutMs": 5000
       },
@@ -133,9 +146,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -160,7 +180,9 @@
         "match": {
           "messageIncludes": [
             "[pa-change]",
-            "Merged your changes into pw-shelf"
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"pw-shelf\""
           ]
         },
         "timeoutMs": 5000

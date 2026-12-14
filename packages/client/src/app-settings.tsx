@@ -1,3 +1,4 @@
+import { DeveloperSettingsPage } from "#developer-settings"
 import { AdministrationSettingsPage } from "#admin-settings"
 import { KeyboardShortcutsSettingsPage } from "#keyboard-shortcuts-settings"
 import { AgentsPage } from "#agents-settings"
@@ -571,6 +572,13 @@ export const OuterAppSettingsPresentation = ({
   switch (state.status) {
     case "ready":
     case "refreshing":
+      if (section === "developer")
+        return (
+          <DeveloperSettingsPage
+            settings={state.value.developer}
+            field={field}
+          />
+        )
       return section === "general" || section === "settings" ? (
         <GeneralSettingsPage
           section={section}
@@ -590,13 +598,21 @@ export const OuterAppSettingsPresentation = ({
         </OuterThemeRegion>
       )
     case "pending":
+      if (section === "developer")
+        return (
+          <SettingsPage {...APP_SETTINGS_SECTION_COPY.developer}>
+            <SettingsSkeleton label="Loading developer settings">
+              <SettingsGroupSkeleton rows={[{ control: "switch" }]} />
+            </SettingsSkeleton>
+          </SettingsPage>
+        )
       return <GeneralSettingsSkeleton section={section} />
     default:
       return state satisfies never
   }
 }
 
-const GeneralAppSettings = ({
+const LocalAppSettings = ({
   input,
 }: {
   readonly input: OuterAppSettingsSurfaceInput
@@ -631,8 +647,10 @@ export const OuterAppSettings = ({
       <VaultSettingsPage />
     ) : input.section === "keyboard" ? (
       <KeyboardShortcutsSettingsPage field={input.field} />
-    ) : input.section === "general" || input.section === "settings" ? (
-      <GeneralAppSettings input={input} />
+    ) : input.section === "general" ||
+      input.section === "settings" ||
+      input.section === "developer" ? (
+      <LocalAppSettings input={input} />
     ) : (
       <PendingSettingsPage section={input.section} />
     )}

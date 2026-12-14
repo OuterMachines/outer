@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "task_files edit refuses a file that is not UTF-8 and leaves its bytes as they were, and write refuses a path inside .GIT, whatever its letter case"
+    "shows": "tools.files.task edit refuses a file that is not UTF-8 and leaves its bytes as they were, and write refuses a path inside .GIT, whatever its letter case"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -83,12 +83,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/er-plain.txt",
-              "text": "plain\n",
-              "checkout": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/er-plain.txt",
+                "text": "plain\n",
+                "checkout": ["folder"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -111,7 +115,14 @@
           "$binding": "er-task"
         },
         "match": {
-          "messageIncludes": ["Made folder/er-plain.txt"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/er-plain.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 6"
+          ]
         },
         "timeoutMs": 6000
       },
@@ -134,9 +145,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "printf 'caf\\351 one\\n' > folder/er-latin1.txt; echo er-latin-made"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "printf 'caf\\351 one\\n' > folder/er-latin1.txt; echo er-latin-made"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -182,12 +197,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "folder/er-latin1.txt",
-              "old": "one",
-              "new": "two"
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "edit",
+                "path": "folder/er-latin1.txt",
+                "old": "one",
+                "new": "two"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -211,6 +230,8 @@
         },
         "match": {
           "messageIncludes": [
+            "status: completed",
+            "\"error\":",
             "folder/er-latin1.txt is not UTF-8 text",
             "nothing was changed"
           ]
@@ -256,11 +277,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/.GIT/config",
-              "text": "[core]\n"
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "write",
+                "path": "folder/.GIT/config",
+                "text": "[core]\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -284,7 +309,9 @@
         },
         "match": {
           "messageIncludes": [
-            "folder/.GIT/config is inside .GIT, which task_files does not change"
+            "status: completed",
+            "\"error\":",
+            "folder/.GIT/config is inside .GIT, which tools.files.task does not change"
           ]
         },
         "timeoutMs": 3000
@@ -308,10 +335,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/.Git/HEAD"
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": { "action": "read", "path": "folder/.Git/HEAD" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -334,7 +362,11 @@
           "$binding": "er-task"
         },
         "match": {
-          "messageIncludes": ["is inside .Git, which task_files does not read"]
+          "messageIncludes": [
+            "status: completed",
+            "\"error\":",
+            "folder/.Git/HEAD is inside .Git, which tools.files.task does not read"
+          ]
         },
         "timeoutMs": 3000
       },

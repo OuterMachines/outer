@@ -66,7 +66,6 @@ type MutableRules = {
   retention: SpaceRules["retention"]
   runtime: SpaceRules["runtime"]
   places: SpaceRules["places"]
-  managerComputers: SpaceRules["managerComputers"]
   folderPrewarm: SpaceRules["folderPrewarm"]
   folderPrewarmPlaces: SpaceRules["folderPrewarmPlaces"]
   folderInstructions: SpaceRules["folderInstructions"]
@@ -310,7 +309,25 @@ function applyPlaceMutation(input: {
           })
     if (foldersRefused !== undefined)
       return refuse("folders_not_offered", foldersRefused)
+    const jobGpu = input.mutation.jobGpu
+    const currentGpu = attached.find(
+      (item) => placeKey(item.placeId, item.computer) === key,
+    )?.jobGpu
+    if (
+      jobGpu &&
+      currentGpu !== jobGpu &&
+      (authority.actor === null ||
+        declaration?.owner?.contextIdentityId !==
+          authority.actor.contextIdentityId ||
+        declaration.confinement === "unconfined" ||
+        !declaration.jobGpus?.some((gpu) => gpu.device === jobGpu))
+    )
+      return refuse(
+        "gpu_not_offered",
+        "Choose a GPU offered by your own isolated Place for independent commands.",
+      )
     const attachment: SpaceRulesPlaceDraft = { placeId, computer }
+    if (jobGpu !== undefined) attachment.jobGpu = jobGpu
     if (folders !== undefined) attachment.folders = folders
     if (input.mutation.network !== undefined)
       attachment.network = input.mutation.network
@@ -628,10 +645,6 @@ function applyMutation(input: {
       input.state.places = everyAttachmentOrdered(input.state.places)
       return
     }
-    case "runtime.managerComputers.set": {
-      input.state.managerComputers = input.mutation.managerComputers
-      return
-    }
     case "folders.prewarm.set": {
       const { folderId, prewarm, placeId, computer } = input.mutation
       if (placeId !== undefined && computer !== undefined) {
@@ -749,7 +762,6 @@ export function applySpaceRulesMutations(
     retention: rules.retention,
     runtime: rules.runtime,
     places: rules.places,
-    managerComputers: rules.managerComputers,
     folderPrewarm: rules.folderPrewarm,
     folderPrewarmPlaces: rules.folderPrewarmPlaces,
     folderInstructions: rules.folderInstructions,
@@ -776,8 +788,6 @@ export function applySpaceRulesMutations(
   if (retention !== undefined) next.retention = retention
   if (runtime !== undefined) next.runtime = runtime
   if (places !== undefined) next.places = places
-  if (state.managerComputers !== undefined)
-    next.managerComputers = state.managerComputers
   if (state.folderPrewarm !== undefined)
     if (state.folderPrewarm.length === 0) delete next.folderPrewarm
     else next.folderPrewarm = state.folderPrewarm

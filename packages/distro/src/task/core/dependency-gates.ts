@@ -187,7 +187,10 @@ function crashedFor(
   }
 }
 
-function upstreamOf(task: TaskRecord, readerTaskId: string): UpstreamTask {
+export function upstreamOf(
+  task: TaskRecord,
+  readerTaskId: string,
+): UpstreamTask {
   const released = (): Pick<
     UpstreamTask,
     "settlement" | "resultRef" | "crashed" | "done" | "standing"

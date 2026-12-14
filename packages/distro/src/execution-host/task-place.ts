@@ -172,6 +172,11 @@ export type TaskPlaceAuthorityApi = {
     taskId: string,
     choice: TaskPlaceChoice,
   ) => Effect.Effect<PlaceSettingUp>
+  readonly settingUpCheck: (input: {
+    readonly spaceId: string
+    readonly placeId: string
+    readonly check: TaskPlaceCheck | null
+  }) => Effect.Effect<PlaceSettingUp>
   readonly pin: (input: {
     readonly spaceId: string
     readonly author: OwnerPrincipalRef | null
@@ -1594,21 +1599,21 @@ export const taskPlaceAuthorityLayer = Layer.effect(
         }
       })
 
-    const settingUp: TaskPlaceAuthorityApi["settingUp"] = (taskId, choice) =>
+    const settingUpCheck: TaskPlaceAuthorityApi["settingUpCheck"] = ({
+      spaceId,
+      placeId,
+      check,
+    }) =>
       Effect.gen(function* () {
         const ready = { kind: "ready" } as const
-        const task = yield* readTask(taskId)
-        const check = yield* checkTask(taskId, choice)
         if (
-          Option.isNone(task) ||
           check === null ||
           check.refusal !== null ||
-          check.declaration === null ||
-          check.declaration.available
+          check.declaration?.available === true
         )
           return ready
         if (!check.waitsForSetup) {
-          const entry = yield* attachments.provisioning.entryOf(choice.placeId)
+          const entry = yield* attachments.provisioning.entryOf(placeId)
           if (entry?.state === "provisioning")
             return {
               kind: "waits",
@@ -1623,8 +1628,8 @@ export const taskPlaceAuthorityLayer = Layer.effect(
         const vmSetups = yield* Effect.serviceOption(VmSetupService)
         if (Option.isNone(vmSetups)) return ready
         const wait = yield* vmSetups.value.callWait({
-          spaceId: task.value.identity.spaceId,
-          placeId: choice.placeId,
+          spaceId,
+          placeId,
         })
         return wait.kind === "failed"
           ? ({ kind: "failed", failure: wait.failure } as const)
@@ -1637,6 +1642,18 @@ export const taskPlaceAuthorityLayer = Layer.effect(
             : ready
       }).pipe(Effect.catch(() => Effect.succeed({ kind: "ready" } as const)))
 
+    const settingUp: TaskPlaceAuthorityApi["settingUp"] = (taskId, choice) =>
+      Effect.gen(function* () {
+        const task = yield* readTask(taskId)
+        if (Option.isNone(task)) return { kind: "ready" } as const
+        const check = yield* checkTask(taskId, choice)
+        return yield* settingUpCheck({
+          spaceId: task.value.identity.spaceId,
+          placeId: choice.placeId,
+          check,
+        })
+      }).pipe(Effect.catch(() => Effect.succeed({ kind: "ready" } as const)))
+
     return TaskPlaceAuthority.of({
       managedPolicyOf: (spaceId) =>
         managedPolicies
@@ -1646,6 +1663,7 @@ export const taskPlaceAuthorityLayer = Layer.effect(
       computers: attachments.computers,
       localComputerId: attachments.localComputerId,
       settingUp,
+      settingUpCheck,
       space,
       declarations,
       pin,

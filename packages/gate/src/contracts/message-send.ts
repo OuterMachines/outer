@@ -80,27 +80,21 @@ export const MessageFileSchema = Schema.Union([
     bytes: Schema.optional(Schema.Number),
     place: Schema.optional(Text).annotate({
       description:
-        "The place to send it from, as the places tool names it; when omitted, the place where this Task last changed files is read first.",
+        "Place name from tools.places.list. Defaults to the Place selected for this Attempt.",
     }),
   }).annotate({
     description:
-      'A file of the Task, by its path relative to your Task folder: a file made for the person under .outer/files/, a deliverable at <Folder name>/<path>, or a file a command wrote in temporary/, which is read from your place in use or the one place names; with no checkout, or by the full path you see there. A file a tool returned, such as a screenshot, may be passed as the tool gave it, {type: "file", path, mimeType, bytes}, with its absolute path under .outer/files/tool-files/. Its bytes are stored with the message.',
+      'File under .outer/files/, <Folder>/ or temporary/, or an absolute path on the selected or named Place. Tool files can use {type: "file", path, mimeType, bytes} under .outer/files/tool-files/.',
   }),
   Schema.Struct({ value: Text }).annotate({
-    description: "A value the Task stored with store(key, value), by its key.",
+    description: "Key stored with store(key, value).",
   }),
   Schema.Struct({
-    task: Text.annotate({
-      description:
-        "The id of a Task in your tree, or one started from it in another Space, whose message carries it.",
-    }),
-    file: Text.annotate({
-      description:
-        "The file's sha256, or its name, as read_task or a settled Task's result lists it.",
-    }),
+    task: Text,
+    file: Text,
   }).annotate({
     description:
-      "A file already sent on a message of a Task in your tree, or of one started from it in another Space, such as a screenshot a Task you created sent in its own thread. Its stored bytes are attached as they are, with nothing copied.",
+      "Reuse already-sent file bytes from a Task in this tree without copying (task: sender Task id; file: sha256 or name from tools.tasks.read).",
   }),
 ]).annotate({ identifier: "MessageFile" })
 export type MessageFile = Schema.Schema.Type<typeof MessageFileSchema>
@@ -118,33 +112,29 @@ function webAddressIssue(address: string): string | undefined {
 
 export const MessageLinkSchema = Schema.Union([
   Schema.Struct({
-    url: Text.check(Schema.makeFilter(webAddressIssue)).annotate({
-      description: "An ordinary http or https web address.",
-    }),
+    url: Text.check(Schema.makeFilter(webAddressIssue)),
     title: Schema.optional(Text).annotate({
-      description:
-        "What the card is titled; the page's own title or the address when omitted.",
+      description: "Card title (defaults to page title or URL).",
     }),
   }).annotate({
     description:
-      "A web page anyone can open, such as a site or an article. The person sees a card with the title, the address, an Open button and the page's preview image when it has one.",
+      "Public http/https web page card with title and preview; opens in Outer's built-in browser pane on Desktop.",
   }),
   Schema.Struct({
     port: ServedPortRefSchema.fields.port.annotate({
-      description: "The port the server listens on in its place.",
+      description: "Listening port in place.",
     }),
-    title: Text.annotate({ description: "What the card is titled." }),
+    title: Text,
     taskId: Schema.optional(Text).annotate({
-      description:
-        "The Task that opened the port and runs the server: this Task when omitted.",
+      description: "Owner Task id (defaults to self).",
     }),
     placeId: Schema.optional(Text).annotate({
       description:
-        "The place the server runs in: when omitted, the one place that Task has this port open in, or else its place in use.",
+        "Place ID. Defaults to the port's Place or the Place selected for this Attempt.",
     }),
   }).annotate({
     description:
-      "A port a Task opened in one of its places. A web page opens from the card; any other port shows a host and port the person copies into their own tool. The card says when the port has closed.",
+      "Open port card from a Task place (shows closed state when stopped).",
   }),
 ]).annotate({ identifier: "MessageLink" })
 export type MessageLink = Schema.Schema.Type<typeof MessageLinkSchema>
@@ -175,49 +165,46 @@ export type MessageSentLink = Schema.Schema.Type<typeof MessageSentLinkSchema>
 export const MessageSendInputSchema = Schema.Struct({
   text: Text.annotate({
     description:
-      "What the person reads. When a message combines prose with files or links you attach, you may place an attached image, video, audio or document (PDF, DOCX, PPTX, XLSX, etc.) inline in narrative order with ![caption](attachment:<filename or sha256>), a diff or artifact strip with ![name](artifact:<filename or sha256>), a web or port link card from links with ![caption](link:<url, title or port>), or a before/after pair in :::compare[Title]\\n![Before — caption](attachment:...)\\n![After — caption](attachment:...)\\n:::. Wrap filenames with spaces in angle brackets, e.g. ![Q4 Deck](<attachment:Autumn product review.pptx>). Embedded files and links render inside one Unified Card in the app and deliver in order with their captions on external channels; unreferenced files and links stay standalone cards. When question is set on the same message, it docks at the bottom of the card, so do not repeat the question in text.",
+      "Message Markdown. Inline embeds in narrative order (blank lines around embeds; spaced names in <...>, e.g. ![Deck](<attachment:Q4 review.pptx>)): ![caption](attachment:<name or sha256>) for media/docs (PDF/Office), ![name](artifact:<name or sha256>) for diffs/artifacts, ![caption](link:<url, title, or port>), and :::compare[Title]\\n![Before — caption](attachment:...)\\n![After — caption](attachment:...)\\n:::. Renders as one Unified Card (unreferenced stay standalone). Do not repeat question/passOn.",
   }),
   to: Schema.optional(MessageDestinationSchema).annotate({
     description:
-      "Where it goes: this Task's own thread when omitted, or the channel thread it came from in a channel conversation. To reach the person on a channel, name the channel in channel instead. The person hears only from the Task they talk to (the conversation's agent, or a chat's own Task): from any other Task, a message to a chat or the conversation goes to that Task as a turn instead, which decides what the person reads, and stays in your own thread. taskId \"$conversation\" names the Space's conversation for the person this Task runs as. Any other thread, conversation or channel needs that place in this Task's outward effects, which it gets from its creator or a Task above it unless its creator narrowed them.",
+      'Target thread (defaults to active Task/channel thread; use channel instead for external channel). Child messages to a chat/conversation arrive as a turn for its Task, not directly to the person. taskId "$conversation" targets this person\'s Space conversation. Non-local targets require outward effect permission.',
   }),
   replyTo: Schema.optional(Text).annotate({
     description:
-      "The message this one replies to: a sent message's id, a person's turn id, or the channel's own message id. In an in-app thread your message shows with a quote of that one above it.",
+      "Id of sent message, turn, or channel message to quote/reply to.",
   }),
   files: Schema.optional(Schema.Array(MessageFileSchema)).annotate({
     description:
-      'Files to attach. To show the person something to look at or use, make an artifact: a folder <Folder>/.outer/artifacts/<name>/ with page.tsx, a React component built from @outer/artifact\'s kit as its default export, and artifact.json naming its title, attached as {"path": "<Folder>/.outer/artifacts/<name>"}; the person opens it from your message on any device. It has no network, so its data goes in its files. The outer-docs skill\'s artifacts reference lists the kit.',
+      'Files to attach. Artifacts: create <Folder>/.outer/artifacts/<name>/ (page.tsx default-exporting a @outer/artifact component, artifact.json title, offline data in files; see outer-docs artifacts ref) and attach {"path": "<Folder>/.outer/artifacts/<name>"}.',
   }),
   links: Schema.optional(
     Schema.Array(MessageLinkSchema).check(Schema.isMaxLength(10)),
   ).annotate({
     description:
-      "Web pages and ports the person opens from the message, each shown as a card; a channel that cannot show cards gets each one's title and address in the text.",
+      "Public URLs or open ports shown as cards that open in Outer's built-in browser pane on Desktop (or the person's browser elsewhere; plain channels inline title + address). Use links (or open_port + links for local servers) instead of tools.browser when asked to open a page or browser pane for the person.",
   }),
   question: Schema.optional(QuestionOrReferenceSchema).annotate({
     description:
-      "A question for the person, sent with this message: one prompt and one or more fields (choice, text, secret, file). With a Task above you it goes to that Task instead, which answers it or passes it on, and the person sees it only if it reaches them. The answer, a no, a skip or an expiry comes back to you as a turn with one value per field, and you act on it. passOn takes a question or card a Task below you asked, by its request Task's id, unchanged: with a Task above you it goes up to that Task, and with none this message shows it to the person. Its answer goes straight to the Task that asked. In a channel thread the channel's own answer controls show it.",
+      "Question for the person ({prompt, fields}) or {passOn} forwarding a child Task's requestTaskId. Routes via any parent Task; answer/no/skip/expiry returns as a turn. Renders natively in channel threads.",
   }),
   channel: Schema.optional(Schema.Union([Text, GatewayRecordSchema])).annotate({
     description:
-      'A channel\'s name, such as "linq", "telegram", "discord", "slack" or "imessage", sends the message to the person\'s own chat on that channel, the one they last wrote from; without it the message goes where to says. It is not taken with to. An object instead carries options the destination\'s channel understands.',
+      'Channel name (e.g. "linq", "telegram", "discord", "slack", "imessage") to send to the person\'s last-active chat there, or a channel options object; cannot combine with to.',
   }),
   wake: Schema.optional(Schema.Boolean).annotate({
     description:
-      "With to naming another Task's thread or a conversation, also wake that Task: it gets your message as a turn from you and acts on it. Off by default, when the message only shows in that thread.",
+      "With to naming another Task/conversation, wake that Task as a turn (default false: display only).",
   }),
   forward: Schema.optional(
     Schema.Struct({
-      task: Text.annotate({ description: "The Task that wrote it." }),
-      message: Text.annotate({
-        description:
-          "Its Message id, as the turn that gave it to you names it.",
-      }),
+      task: Text,
+      message: Text,
     }),
   ).annotate({
     description:
-      "A message another Task wrote for the person that came to you as a turn: it is sent as written, quoted under your text and marked as forwarded from that Task, which the person opens from the mark (in a chat, the mark names it), with the message's files.",
+      "Forward another Task's message received in a turn with its files (task: sender Task id; message: Message id from that turn).",
   }),
 }).annotate({
   identifier: "MessageSendInput",
@@ -357,7 +344,7 @@ export const MessageReactInputSchema = Schema.Struct({
   }),
   messageId: Schema.optional(Text).annotate({
     description:
-      "The message: the Message id shown with a person's message (read_task lists earlier ones), a sent message's id, or in a channel thread the Channel message id shown with it. Omit in a conversation to react to the person's latest message.",
+      "The message: the Message id shown with a person's message (tools.tasks.read lists earlier ones), a sent message's id, or in a channel thread the Channel message id shown with it. Omit in a conversation to react to the person's latest message.",
   }),
   emoji: Text,
   action: MessageReactionActionSchema,

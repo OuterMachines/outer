@@ -1,19 +1,18 @@
 {
   "quickjsNgVersion": "0.18.0",
-  "wasmSha256": "30d5cb35dcfa8ff006957177fb6da49f33c2ef9b15634195b29b11f71f00dc9c",
-  "wasmBytes": 1054755,
+  "wasmSha256": "f278a55afbacfbf45391bffd11e71f59619679229a2a505de291a41207240d1b",
+  "wasmBytes": 1038812,
   "imports": [
     "env.memory:memory",
+    "wasi_snapshot_preview1.fd_close:function",
     "env.cryo_should_interrupt:function",
     "env.cryo_on_call:function",
     "env.cryo_on_sync_call:function",
     "env.cryo_on_console:function",
     "wasi_snapshot_preview1.clock_time_get:function",
-    "wasi_snapshot_preview1.fd_close:function",
     "wasi_snapshot_preview1.fd_fdstat_get:function",
     "wasi_snapshot_preview1.fd_seek:function",
-    "wasi_snapshot_preview1.fd_write:function",
-    "wasi_snapshot_preview1.random_get:function"
+    "wasi_snapshot_preview1.fd_write:function"
   ],
   "exports": [
     "_initialize:function",
@@ -22,6 +21,7 @@
     "cryo_init:function",
     "cryo_drain_jobs:function",
     "cryo_eval:function",
+    "cryo_module:function",
     "cryo_resolve_call:function",
     "cryo_reject_call:function",
     "cryo_gc:function",

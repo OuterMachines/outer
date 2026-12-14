@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "A Task that checked out is told its copy is already current while the Space's folder has not moved; after another Task merges a new file and its own version of a file the first also added, the first Task's task_files pull names the clash with what each side did and writes nothing, so its copy has neither the new file nor the folder's version; pulling again with resolve take task brings the new file in, keeps its version and bases the copy on the folder's version, so its merge lands cleanly and a later checkout holds all three files with the kept version; a Task with no copy is told it has nothing to pull"
+    "shows": "A Task that checked out is told its copy is already current while the Space's folder has not moved; after another Task merges a new file and its own version of a file the first also added, the first Task's tools.files.task pull names the clash with what each side did and writes nothing, so its copy has neither the new file nor the folder's version; pulling again with resolve take task brings the new file in, keeps its version and bases the copy on the folder's version, so its merge lands cleanly and a later checkout holds all three files with the kept version; a Task with no copy is told it has nothing to pull"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -117,7 +117,13 @@
           "pointer": "/0/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-a]", "Checked out"]
+          "messageIncludes": [
+            "[pf-a]",
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -140,9 +146,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "pull"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "pull" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -166,7 +174,12 @@
           "pointer": "/0/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-a]", "is already current"]
+          "messageIncludes": [
+            "[pf-a]",
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"current\": true"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -325,7 +338,13 @@
           "pointer": "/1/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-b]", "Checked out"]
+          "messageIncludes": [
+            "[pf-b]",
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -460,7 +479,12 @@
           "pointer": "/1/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-b]", "Merged your changes into folder"]
+          "messageIncludes": [
+            "[pf-b]",
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 10000
       },
@@ -505,7 +529,7 @@
           "pointer": "/1/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-b]", "settle"]
+          "messageIncludes": ["[pf-b]", "status: completed", "\"settle\": true"]
         },
         "timeoutMs": 10000
       },
@@ -571,9 +595,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "pull"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "pull" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -599,8 +625,13 @@
         "match": {
           "messageIncludes": [
             "[pf-a]",
-            "Nothing was pulled into your working copy of folder/, which is as it was",
-            "folder/scenario-pull.txt (added in the working copy, added in the folder)"
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"taken\": []",
+            "\"based\": \"clashes\"",
+            "\"path\": \"scenario-pull.txt\"",
+            "\"task\": \"added\"",
+            "\"folder\": \"added\""
           ]
         },
         "timeoutMs": 10000
@@ -720,15 +751,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "pull",
-              "resolve": [
-                {
-                  "path": "folder/scenario-pull.txt",
-                  "take": "task"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "pull",
+                "resolve": [
+                  { "path": "folder/scenario-pull.txt", "take": "task" }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -754,8 +786,12 @@
         "match": {
           "messageIncludes": [
             "[pf-a]",
-            "keeps its own version of folder/scenario-pull.txt",
-            "now based on the folder's current version"
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"kept\": [",
+            "\"scenario-pull.txt\"",
+            "\"based\": \"moved\"",
+            "\"clashes\": []"
           ]
         },
         "timeoutMs": 10000
@@ -867,7 +903,12 @@
           "pointer": "/0/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-a]", "Merged your changes into folder"]
+          "messageIncludes": [
+            "[pf-a]",
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 10000
       },
@@ -912,7 +953,7 @@
           "pointer": "/0/taskId"
         },
         "match": {
-          "messageIncludes": ["[pf-a]", "You settle when this turn ends"]
+          "messageIncludes": ["[pf-a]", "status: completed", "\"settle\": true"]
         },
         "timeoutMs": 10000
       },
@@ -1040,9 +1081,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "pull"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "pull" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1065,7 +1108,11 @@
           "$binding": "pf-reader"
         },
         "match": {
-          "messageIncludes": ["[pf-reader]", "no working copy to pull into"]
+          "messageIncludes": [
+            "[pf-reader]",
+            "status: completed",
+            "\"folders\": []"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -1109,7 +1156,13 @@
           "$binding": "pf-reader"
         },
         "match": {
-          "messageIncludes": ["[pf-reader]", "Checked out"]
+          "messageIncludes": [
+            "[pf-reader]",
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 20000
       },

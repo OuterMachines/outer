@@ -27,6 +27,7 @@ const ExpectationSchema = Schema.Union([
   Schema.Struct({
     cacheReuse: Schema.Struct({
       previous: Schema.Literals(["all", "tools-system"]),
+      maxNewBytes: Schema.optional(Schema.Json),
       minTokens: Schema.optional(
         Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       ),
@@ -170,6 +171,15 @@ export function meetsExpectation(
     if ("cacheReuse" in expected) {
       if (!Schema.is(CacheReuseSchema)(observed)) return false
       const wanted = expected.cacheReuse
+      if (wanted.maxNewBytes !== undefined) {
+        const limit = yield* resolve(wanted.maxNewBytes)
+        if (
+          !Schema.is(Size)(limit) ||
+          observed.bytes < observed.reusedBytes ||
+          observed.bytes - observed.reusedBytes > limit
+        )
+          return false
+      }
       return (
         observed.status === "compared" &&
         observed.previousRequestId !== null &&

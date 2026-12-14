@@ -19,6 +19,16 @@ import {
   createWorkerClient,
   type WorkerClient,
 } from "#internal/office-preview/worker-rpc"
+import {
+  commentExcerpt,
+  commentTargetId,
+  pageFractionRect,
+  unionRect,
+  type OfficeCommentPicking,
+  type OfficeCommentTarget,
+  type OfficePagePicker,
+  type OfficePagePoint,
+} from "#internal/office-preview/office-comment"
 
 type Opened = {
   readonly pages: ReadonlyArray<WordPageSize>
@@ -26,18 +36,104 @@ type Opened = {
   readonly engine: WorkerClient<WordMethods>
 }
 
+const LINE_REACH = 8
+const WHOLE_PAGE = { left: 0, top: 0, width: 1, height: 1 }
+
+type DescribedPoint = {
+  readonly key: string
+  readonly target: OfficeCommentTarget
+}
+
+const selectionTarget = (
+  point: OfficePagePoint,
+  page: string,
+): DescribedPoint | undefined => {
+  const selection = point.row.ownerDocument.getSelection()
+  if (
+    !selection ||
+    selection.isCollapsed ||
+    selection.rangeCount === 0 ||
+    !point.row.contains(selection.anchorNode)
+  ) {
+    return undefined
+  }
+  const text = selection.toString()
+  if (text.trim().length === 0) return undefined
+  const range = selection.getRangeAt(0).cloneRange()
+  selection.removeAllRanges()
+  const label = `${page} · ${commentExcerpt(text)}`
+  return {
+    key: label,
+    target: {
+      id: commentTargetId(),
+      label,
+      locate: () => unionRect(range.getClientRects()),
+    },
+  }
+}
+
+const verticalDistance = (rect: DOMRect, clientY: number) =>
+  clientY < rect.top
+    ? rect.top - clientY
+    : clientY > rect.bottom
+      ? clientY - rect.bottom
+      : 0
+
+const lineTarget = (point: OfficePagePoint, page: string): DescribedPoint => {
+  const spans = Array.from(
+    point.row.querySelectorAll<HTMLElement>("[data-word-span]"),
+    (element) => ({ element, rect: element.getBoundingClientRect() }),
+  ).filter((span) => span.rect.width > 0 && span.rect.height > 0)
+  const nearest = spans
+    .map((span) => ({
+      span,
+      distance: verticalDistance(span.rect, point.clientY),
+    }))
+    .filter((entry) => entry.distance <= LINE_REACH)
+    .sort((a, b) => a.distance - b.distance)[0]
+  if (!nearest) {
+    return {
+      key: page,
+      target: {
+        id: commentTargetId(),
+        label: page,
+        locate: () => pageFractionRect(point.row, WHOLE_PAGE),
+      },
+    }
+  }
+  const middle = nearest.span.rect.top + nearest.span.rect.height / 2
+  const line = spans
+    .filter((span) => span.rect.top <= middle && span.rect.bottom >= middle)
+    .sort((a, b) => a.rect.left - b.rect.left)
+  const text = line.map((span) => span.element.textContent ?? "").join(" ")
+  const label =
+    text.trim().length === 0 ? page : `${page} · ${commentExcerpt(text)}`
+  return {
+    key: `${label}:${String(Math.round(middle))}`,
+    target: {
+      id: commentTargetId(),
+      label,
+      locate: () =>
+        unionRect(line.map((span) => span.element.getBoundingClientRect())),
+    },
+  }
+}
+
 export default function WordDocumentPreview({
   bytes,
+  picking,
   onDetails,
   onError,
 }: {
   readonly bytes: ArrayBuffer
+  readonly picking?: OfficeCommentPicking | undefined
   readonly onDetails: (text: string) => void
   readonly onError: (cause: Error) => void
 }) {
   const [opened, setOpened] = useState<Opened>()
   const scroll = useRef<((index: number, y?: number) => void) | null>(null)
   const viewRef = useRef<HTMLDivElement | null>(null)
+  const hoveredKey = useRef("")
   const following = useRef<{
     request: number
     laidOut: boolean
@@ -216,6 +312,33 @@ export default function WordDocumentPreview({
     bookmarks.pending = undefined
   }
 
+  const picker: OfficePagePicker | undefined =
+    picking === undefined
+      ? undefined
+      : {
+          hover: (point) => {
+            if (!point) {
+              hoveredKey.current = ""
+              picking.onHover(undefined)
+              return
+            }
+            const described = lineTarget(
+              point,
+              `Page ${String(point.index + 1)}`,
+            )
+            if (described.key === hoveredKey.current) return
+            hoveredKey.current = described.key
+            picking.onHover(described.target)
+          },
+          pick: (point) => {
+            hoveredKey.current = ""
+            const page = `Page ${String(point.index + 1)}`
+            picking.onPick(
+              (selectionTarget(point, page) ?? lineTarget(point, page)).target,
+            )
+          },
+        }
+
   return (
     <div
       ref={attachWorker}
@@ -235,6 +358,7 @@ export default function WordDocumentPreview({
           paint={opened.paint}
           kind="page"
           scrollRef={scroll}
+          picker={picker}
           onError={onError}
           overlay={(index) => (
             <>
@@ -298,6 +422,7 @@ function WordTextLayer({
       {spans.map((span, spanIndex) => (
         <Fragment key={spanIndex}>
           <span
+            data-word-span=""
             dir={span.dir}
             role={span.link ? "link" : undefined}
             tabIndex={span.link ? 0 : undefined}

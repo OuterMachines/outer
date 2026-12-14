@@ -209,6 +209,8 @@ export const CRYO_PACKAGING: ToolPackaging = {
     "#cryo/*": "./src/*.ts",
     "#cryo-manifest": "./package.json",
     "#cryo-wasm": "./assets/cryo.wasm",
+    "#cryo-wasm-manifest": "./assets/cryo-wasm.json",
+    "#cryo-wasm-legacy": "./assets/cryo-30d5cb35dcfa.wasm",
   },
   nodeLibrary: undefined,
   exports: {

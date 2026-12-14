@@ -82,6 +82,7 @@ import {
   purgePersonPluginSettings,
 } from "#outer/plugins/person-plugin-settings"
 import { readPluginArtifact } from "#outer/plugins/artifact-reader"
+import { BundleManifestSchema } from "#outer/plugins/artifact-schemas"
 import { retirePluginServers } from "#outer/plugins/plugin-retirement"
 import { TaskPlaces } from "#outer/execution-host/task-places"
 import {
@@ -549,12 +550,48 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
       | RuntimeSecretStoreService
     >()
 
+    const effectiveCatalog = Effect.gen(function* () {
+      const copies = yield* loadedPluginCopies.pipe(Effect.provide(services))
+      const installs = yield* store.installs
+      const listedIds = new Set(
+        distribution.plugins.map((plugin) => plugin.pluginJson.id),
+      )
+      const unlistedInstalled: Array<ProductDistributionPlugin> = []
+      for (const copy of copies) {
+        if (
+          listedIds.has(copy.pluginId) ||
+          installs.get(copy.pluginId)?.installed !== true ||
+          copy.bundleManifest === null
+        )
+          continue
+        const bundleManifest = Schema.decodeUnknownOption(BundleManifestSchema)(
+          copy.bundleManifest,
+        )
+        if (Option.isNone(bundleManifest)) continue
+        listedIds.add(copy.pluginId)
+        unlistedInstalled.push({
+          packageName: copy.pluginId,
+          isDefault: false,
+          sourceRoot: copy.root,
+          pluginJson: copy.artifact.manifest,
+          contributions: copy.artifact.contributions,
+          integrity: copy.artifact.integrity,
+          bundleManifest: bundleManifest.value,
+        })
+      }
+      return {
+        catalog: [...distribution.plugins, ...unlistedInstalled],
+        installs,
+      }
+    })
+
     const entryOf = (pluginId: string) =>
-      Effect.fromNullishOr(
-        distribution.plugins.find(
-          (plugin) => plugin.pluginJson.id === pluginId,
+      effectiveCatalog.pipe(
+        Effect.flatMap(({ catalog }) =>
+          Effect.fromNullishOr(
+            catalog.find((plugin) => plugin.pluginJson.id === pluginId),
+          ),
         ),
-      ).pipe(
         Effect.mapError(
           () =>
             new ProductPluginLifecycleServiceError({
@@ -641,6 +678,7 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
       readonly account: boolean
       readonly settings: AccountSettings | null
       readonly image: string | undefined
+      readonly catalog?: ReadonlyArray<ProductDistributionPlugin>
     }): ProductPluginLifecycleProjection => {
       const id = input.plugin.pluginJson.id
       const pin = input.pinned.get(id)
@@ -668,7 +706,7 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
         download: input.current.get(id) ?? null,
         asksPasswords: productPluginAsksPasswords(input.plugin),
         grants,
-        ...usesAccountsOf(input.plugin, distribution.plugins),
+        ...usesAccountsOf(input.plugin, input.catalog ?? distribution.plugins),
         about: productPluginAbout(input.plugin),
       }
       if (input.plugin.marketplace !== undefined)
@@ -707,9 +745,8 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
     const snapshotFor = (target: Target) =>
       Effect.gen(function* () {
         const pinned = yield* pinsOf(targetSpaceId(target))
-        yield* loadedPluginCopies.pipe(Effect.provide(services))
         const current = yield* Ref.get(downloads)
-        const installs = yield* store.installs
+        const { catalog, installs } = yield* effectiveCatalog
         const builds = yield* store.rows
         const settings = yield* settingsOfPerson(
           target.person.contextIdentityId,
@@ -733,9 +770,7 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
           productName: distribution.identity.name,
           space: target.space?.slug ?? null,
           plugins: (yield* Effect.forEach(
-            target.space === null
-              ? distribution.plugins
-              : distribution.plugins.filter(offeredToSpaces),
+            target.space === null ? catalog : catalog.filter(offeredToSpaces),
             (plugin) =>
               images.imageOf(plugin).pipe(
                 Effect.map((image) =>
@@ -749,6 +784,7 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
                       account: target.space === null,
                       settings,
                       image,
+                      catalog,
                     }),
                     managedReasonOf(plugin),
                   ),
@@ -783,7 +819,8 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
         : Effect.succeed(personId)
 
     const closureOf = (pluginIds: ReadonlyArray<string>) =>
-      pluginInstallOrder(distribution.plugins, pluginIds).pipe(
+      effectiveCatalog.pipe(
+        Effect.flatMap(({ catalog }) => pluginInstallOrder(catalog, pluginIds)),
         Effect.mapError(failure("invalid_command")),
       )
 
@@ -1412,16 +1449,16 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
       leavesSpaces: boolean,
     ) =>
       Effect.gen(function* () {
-        const listed = distribution.plugins.find(
+        const { catalog, installs } = yield* effectiveCatalog
+        const listed = catalog.find(
           (plugin) => plugin.pluginJson.id === command.pluginId,
         )
-        const installs = yield* store.installs
         if (listed === undefined && !installs.has(command.pluginId))
           return yield* new ProductPluginLifecycleServiceError({
             code: "not_found",
             message: `This Outer has no plugin ${command.pluginId}.`,
           })
-        const dependents = distribution.plugins.filter(
+        const dependents = catalog.filter(
           (plugin) =>
             plugin.pluginJson.id !== command.pluginId &&
             isInstalled(plugin, installs),
@@ -1723,8 +1760,9 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
         const imported = new Set<string>()
         const attempts = new Map<string, number>()
         const progressWrites = yield* Semaphore.make(1)
+        const { catalog } = yield* effectiveCatalog
         const selections = yield* Effect.forEach(commands, (command) =>
-          pluginInstallOrder(distribution.plugins, [command.pluginId]).pipe(
+          pluginInstallOrder(catalog, [command.pluginId]).pipe(
             Effect.map((ordered) => ({
               command,
               ordered,
@@ -2765,10 +2803,13 @@ export const productPluginLifecycleServiceLayer = Layer.effect(
           return yield* snapshotFor(target)
         }).pipe(Semaphore.withPermit(downloadStarts)),
     })
-    yield* offerApps((personId) =>
+    yield* offerApps((personId, space) =>
       Effect.gen(function* () {
         const snapshot = yield* lifecycle
-          .snapshot({ personId })
+          .snapshot({
+            personId,
+            ...(space === undefined ? {} : { space }),
+          })
           .pipe(Effect.mapError((cause) => new Error(cause.message, { cause })))
         const copies = yield* loadedPluginCopies.pipe(Effect.provide(services))
         const kinds = new Map(

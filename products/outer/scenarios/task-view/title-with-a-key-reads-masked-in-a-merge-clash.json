@@ -117,10 +117,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": "all"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -144,7 +151,12 @@
           "pointer": "/0/taskId"
         },
         "match": {
-          "messageIncludes": ["[cl-a]", "Checked out"]
+          "messageIncludes": [
+            "[cl-a]",
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -167,7 +179,12 @@
         },
         "actions": [
           {
-            "shell": "printf 'A1\\n' > folder/clash.txt"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "printf 'A1\\n' > folder/clash.txt" },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -282,14 +299,21 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": ["folder"],
-              "taskId": {
-                "$binding": "cl-tree",
-                "pointer": "/0/taskId"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"],
+                "taskId": {
+                  "$binding": "cl-tree",
+                  "pointer": "/0/taskId"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -313,7 +337,12 @@
           "pointer": "/1/taskId"
         },
         "match": {
-          "messageIncludes": ["[cl-b]", "own branch of Task"]
+          "messageIncludes": [
+            "[cl-b]",
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -336,7 +365,12 @@
         },
         "actions": [
           {
-            "shell": "printf 'B\\n' > folder/clash.txt"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "printf 'B\\n' > folder/clash.txt" },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -453,7 +487,12 @@
         },
         "actions": [
           {
-            "shell": "printf 'A2\\n' > folder/clash.txt"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "printf 'A2\\n' > folder/clash.txt" },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -544,9 +583,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -570,7 +616,13 @@
           "pointer": "/1/taskId"
         },
         "match": {
-          "messageIncludes": ["[cl-b]", "The changes clash with Task"]
+          "messageIncludes": [
+            "[cl-b]",
+            "status: failed",
+            "error: tool_refused: not_merged: folder did not merge: The changes clash with Task",
+            "Ship with [redacted]",
+            "at clash.txt, so nothing arrived there."
+          ]
         },
         "timeoutMs": 20000
       },

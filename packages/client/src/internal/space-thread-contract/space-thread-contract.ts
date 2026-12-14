@@ -27,7 +27,7 @@ import { SpaceSpeakerIdentitySchema } from "@outer/gate/contracts/spaces"
 import { OuterNameSchema } from "@outer/gate/contracts/addresses"
 import { SpaceSharedRoomSummarySchema } from "@outer/gate/contracts/shared-spaces"
 import { ServedPortRefSchema } from "@outer/gate/contracts/served-port"
-import { Schema } from "effect"
+import { Schema, type Types } from "effect"
 import { SpaceSubtreeCommandKindSchema } from "@outer/gate/contracts/space-subtree-command"
 import {
   OUTER_DEFAULT_IDENTITY_COLOR_ID,
@@ -393,6 +393,8 @@ const SpaceThreadAskSchema = Schema.Struct({
   interactionRequestId: NonEmptyString,
   /** Optional question copy when the message body carries a full Unified Card narrative. */
   prompt: Schema.optional(NonEmptyString),
+  /** True when this ask was docked into the footer of its carrier message card. */
+  docked: Schema.optional(Schema.Literal(true)),
   locationFieldId: Schema.optional(NonEmptyString),
   config: Schema.optional(SpaceThreadAskConfigSchema),
   ownAnswer: Schema.optional(Schema.Boolean),
@@ -551,10 +553,19 @@ const QUESTION_SENT_WITHIN_MS = 10_000
 
 const canDockAskOnCarrier = (
   ask: NonNullable<SpaceThreadMessage["ask"]>,
-): boolean =>
-  ask.locationFieldId === undefined &&
-  ask.config === undefined &&
-  ask.fields === undefined
+): boolean => ask.config?.group === undefined
+
+const mergeUniqueBy = <T>(
+  left: ReadonlyArray<T> | undefined,
+  right: ReadonlyArray<T> | undefined,
+  keyOf: (item: T) => string,
+): ReadonlyArray<T> | undefined => {
+  if (right === undefined || right.length === 0) return left
+  if (left === undefined || left.length === 0) return right
+  const seen = new Set(left.map(keyOf))
+  const extra = right.filter((item) => !seen.has(keyOf(item)))
+  return extra.length === 0 ? left : [...left, ...extra]
+}
 
 export const spaceThreadQuestionsAfterTheirMessages = <
   Row extends { readonly message: SpaceThreadMessage },
@@ -575,6 +586,7 @@ export const spaceThreadQuestionsAfterTheirMessages = <
   const sentAtMs = new Float64Array(rows.length)
   const exactCarriers = new Map<string, Array<Row>>()
   const candidatesBySender = new Map<string, Array<number>>()
+  const exactAskRequestIds = new Set<string>()
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]
     if (row === undefined) continue
@@ -582,7 +594,12 @@ export const spaceThreadQuestionsAfterTheirMessages = <
       (personTurnPrefix[i] ?? 0) + (row.message.sender.isSelf === true ? 1 : 0)
     sentAtMs[i] = Date.parse(row.message.sentAt)
     const msg = row.message
-    if (msg.ask === undefined && msg.pending !== true) {
+    if (msg.ask !== undefined) {
+      if (msg.requestTaskId !== undefined)
+        exactAskRequestIds.add(msg.requestTaskId)
+      continue
+    }
+    if (msg.pending !== true) {
       if (msg.requestTaskId !== undefined && msg.body.trim().length > 0) {
         const list = exactCarriers.get(msg.requestTaskId)
         if (list === undefined) exactCarriers.set(msg.requestTaskId, [row])
@@ -603,47 +620,67 @@ export const spaceThreadQuestionsAfterTheirMessages = <
       (personTurnPrefix[end] ?? 0) > (personTurnPrefix[start] ?? 0)
     )
   }
+  const unmatchedQuestions: Array<number> = []
   for (let questionIndex = 0; questionIndex < rows.length; questionIndex += 1) {
     const question = rows[questionIndex]
     if (question === undefined || question.message.ask === undefined) continue
+    const qRequestTaskId = question.message.requestTaskId
     const qTaskId = question.message.taskId
     const exactList =
-      qTaskId === undefined ? undefined : exactCarriers.get(qTaskId)
+      (qRequestTaskId === undefined
+        ? undefined
+        : exactCarriers.get(qRequestTaskId)) ??
+      (qTaskId === undefined ? undefined : exactCarriers.get(qTaskId))
     const exactCarrier = exactList?.find(
       (row) => !questionOf.has(row.message.id),
     )
-    let carrier: Row | undefined = exactCarrier
-    if (carrier === undefined) {
-      const qTime = sentAtMs[questionIndex] ?? Number.NaN
-      const indices = candidatesBySender.get(question.message.sender.id)
-      if (indices !== undefined) {
-        let bestRow: Row | undefined
-        for (const rowIndex of indices) {
-          const row = rows[rowIndex]
-          if (row === undefined || questionOf.has(row.message.id)) continue
-          const msg = row.message
-          if (
-            msg.taskId !== undefined &&
-            qTaskId !== undefined &&
-            msg.taskId !== qTaskId
-          )
-            continue
-          const mTime = sentAtMs[rowIndex] ?? Number.NaN
-          if (!(mTime >= qTime && mTime - qTime <= QUESTION_SENT_WITHIN_MS))
-            continue
-          if (hasInterveningPersonTurn(questionIndex, rowIndex)) continue
-          if (
-            bestRow === undefined ||
-            row.message.sentAt.localeCompare(bestRow.message.sentAt) < 0
-          ) {
-            bestRow = row
-          }
-        }
-        carrier = bestRow
+    if (exactCarrier !== undefined) {
+      questionOf.set(exactCarrier.message.id, question)
+      placed.add(question)
+    } else {
+      unmatchedQuestions.push(questionIndex)
+    }
+  }
+  for (const questionIndex of unmatchedQuestions) {
+    const question = rows[questionIndex]
+    if (question === undefined || question.message.ask === undefined) continue
+    if (question.message.ask.request !== undefined) continue
+    const qRequestTaskId = question.message.requestTaskId
+    const qTaskId = question.message.taskId
+    const qTime = sentAtMs[questionIndex] ?? Number.NaN
+    const indices = candidatesBySender.get(question.message.sender.id)
+    if (indices === undefined) continue
+    let bestRow: Row | undefined
+    for (const rowIndex of indices) {
+      const row = rows[rowIndex]
+      if (row === undefined || questionOf.has(row.message.id)) continue
+      const msg = row.message
+      if (
+        msg.requestTaskId !== undefined &&
+        ((qRequestTaskId !== undefined &&
+          msg.requestTaskId !== qRequestTaskId) ||
+          exactAskRequestIds.has(msg.requestTaskId))
+      )
+        continue
+      if (
+        msg.taskId !== undefined &&
+        qTaskId !== undefined &&
+        msg.taskId !== qTaskId
+      )
+        continue
+      const mTime = sentAtMs[rowIndex] ?? Number.NaN
+      if (!(mTime >= qTime && mTime - qTime <= QUESTION_SENT_WITHIN_MS))
+        continue
+      if (hasInterveningPersonTurn(questionIndex, rowIndex)) continue
+      if (
+        bestRow === undefined ||
+        row.message.sentAt.localeCompare(bestRow.message.sentAt) < 0
+      ) {
+        bestRow = row
       }
     }
-    if (carrier === undefined) continue
-    questionOf.set(carrier.message.id, question)
+    if (bestRow === undefined) continue
+    questionOf.set(bestRow.message.id, question)
     placed.add(question)
   }
   if (placed.size === 0) return rows
@@ -659,20 +696,38 @@ export const spaceThreadQuestionsAfterTheirMessages = <
     ) {
       const prompt =
         questionAsk.prompt ?? (question.message.body.trim() || undefined)
-      return [
-        {
-          ...row,
-          message: {
-            ...row.message,
-            ask: {
-              ...questionAsk,
-              ...(prompt === undefined ? {} : { prompt }),
-            },
-          },
-        },
-      ]
+      const citations = mergeUniqueBy(
+        row.message.citations,
+        question.message.citations,
+        (citation) => citation.taskId,
+      )
+      const spaceLinks = mergeUniqueBy(
+        row.message.spaceLinks,
+        question.message.spaceLinks,
+        (link) => link.spaceId,
+      )
+      const dockedAsk: Types.Mutable<SpaceThreadAsk> = {
+        ...questionAsk,
+        docked: true,
+      }
+      if (prompt !== undefined) dockedAsk.prompt = prompt
+      const dockedMessage: Types.Mutable<SpaceThreadMessage> = {
+        ...row.message,
+        ask: dockedAsk,
+      }
+      if (citations !== undefined) dockedMessage.citations = citations
+      if (spaceLinks !== undefined) dockedMessage.spaceLinks = spaceLinks
+      return [{ ...row, message: dockedMessage }]
     }
     if (row.message.attachments.length === 0) return [row, question]
+    const embeddedIds = spaceThreadEmbeddedAttachmentIds(row.message)
+    const embeddedAttachments = row.message.attachments.filter((attachment) =>
+      embeddedIds.has(attachment.id),
+    )
+    const trailingAttachments = row.message.attachments.filter(
+      (attachment) => !embeddedIds.has(attachment.id),
+    )
+    if (trailingAttachments.length === 0) return [row, question]
     const files: Row = {
       ...row,
       message: {
@@ -681,12 +736,12 @@ export const spaceThreadQuestionsAfterTheirMessages = <
         sender: row.message.sender,
         sentAt: row.message.sentAt,
         body: "",
-        attachments: row.message.attachments,
+        attachments: trailingAttachments,
         filesAfterQuestion: true,
       },
     }
     return [
-      { ...row, message: { ...row.message, attachments: [] } },
+      { ...row, message: { ...row.message, attachments: embeddedAttachments } },
       question,
       files,
     ]
@@ -1261,6 +1316,8 @@ const SpaceThreadTaskMessageSchema = Schema.Struct({
   id: NonEmptyString,
   body: Schema.String,
   sentAt: IsoTimestampSchema,
+  carriesRequest: Schema.optional(Schema.Boolean),
+  requestTaskId: Schema.optional(NonEmptyString),
   attachments: Schema.optional(Schema.Array(SpaceThreadAttachmentSchema)),
   links: Schema.optional(Schema.Array(SpaceThreadLinkSchema)),
   spaceLinks: Schema.optional(Schema.Array(SpaceThreadSpaceLinkSchema)),
@@ -1377,6 +1434,7 @@ export const SpaceThreadFolderSchema = Schema.Struct({
   handle: Schema.NonEmptyString,
   kind: Schema.NonEmptyString,
   family: Schema.Literal("materializable_file_tree"),
+  mode: Schema.optional(Schema.Literal("volume")),
   sharedFrom: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   ownFolder: Schema.optional(Schema.Literal(true)),
   prewarm: Schema.optional(Schema.Boolean),

@@ -80,10 +80,6 @@ export function personOnlyMutationChange(
       return DETACH_PLACE_CHANGE
     case "runtime.places.order.set":
       return personOnlyChange("set the order of the Space's places")
-    case "runtime.managerComputers.set":
-      return personOnlyChange(
-        "choose the computers this Space's Tasks think on",
-      )
     case "runtime.workspaceProvider.set":
       return personOnlyChange("choose the provider of the Space's places")
     case "callable.admission.replace":

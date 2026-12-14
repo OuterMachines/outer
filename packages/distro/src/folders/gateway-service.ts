@@ -38,11 +38,12 @@ const spaceFolderGatewayServiceWithDependenciesLayer = Layer.effect(
                 repository.listAttached(actor, input.spaceId),
               ]).pipe(
                 Effect.flatMap(([own, attached]) => {
-                  const listed = new Set(own.map(({ folderId }) => folderId))
-                  const folders = [
-                    ...own,
-                    ...attached.filter(({ folderId }) => !listed.has(folderId)),
-                  ]
+                  const listed = new Map(
+                    own.map((folder) => [folder.folderId, folder]),
+                  )
+                  for (const folder of attached)
+                    listed.set(folder.folderId, folder)
+                  const folders = [...listed.values()]
                   return prewarmListedFor({
                     database,
                     reads: repository,

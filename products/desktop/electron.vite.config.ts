@@ -39,6 +39,10 @@ export default defineConfig(() => {
         rollupOptions: {
           input: {
             web: resolve(__dirname, "src/main/web-preload.ts"),
+            "browser-preview-guest": resolve(
+              __dirname,
+              "src/main/browser-preview-guest-preload.ts",
+            ),
           },
           output: { intro: "{", outro: "}" },
         },

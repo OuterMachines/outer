@@ -1,3 +1,6 @@
+import type { AttemptPromptPlaceContext } from "#outer/instruction/plugin-sections"
+import { automaticChild } from "#outer/task/core/agent-child"
+import type { AttemptPlacement } from "#outer/execution-host/surface-selection-service"
 import { conversationProcessIdentity } from "#outer/task/invocation/runtime/conversation-process-identity"
 import {
   decodeCommittedLlmExecution,
@@ -14,7 +17,7 @@ import {
   PublishedCallableSchema,
   type PublishedCallable,
 } from "@outer/services/tool"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, type Types } from "effect"
 import type { ExecutionHostedRunnerServiceApi } from "#outer/execution-host/runner-host"
 import type { LocalComputerIdentityApi } from "#outer/computers/local-computer-identity"
 import type { OuterSpacesRepositoryApi } from "#outer/spaces/repository"
@@ -243,13 +246,20 @@ export function makeAttemptPlacementRequest(
           }),
         )
       const packet = taskRunsIsolatedOnly(task)
-      const placement = {
+      const placement: Types.Mutable<AttemptPlacement> = {
         spaceId: task.spaceRef.spaceId,
         packet,
-        ...(stepPlace.value.place === undefined
-          ? {}
-          : { place: stepPlace.value.place }),
       }
+      if (stepPlace.value.place !== undefined)
+        placement.place = stepPlace.value.place
+      if (
+        automaticChild(task.origin) &&
+        task.taskId !== task.rootRef.taskId &&
+        (task.executor?.kind ?? "agent") === "agent" &&
+        !task.standing &&
+        !task.place?.parentWorkspace
+      )
+        placement.coLocate = true
       return {
         persistedSpace,
         runtimePackSourceInput,
@@ -284,6 +294,7 @@ export function makeHarnessSessionCommit(
     readonly preparedStart: PreparedAttemptStart
     readonly task: TaskView
     readonly place: TaskPlaceBinding
+    readonly attemptPlace?: AttemptPromptPlaceContext | undefined
     readonly sessionKey: string
     readonly unreachableServices: ReadonlyArray<string>
   }) =>
@@ -321,6 +332,8 @@ export function makeHarnessSessionCommit(
             start.input,
           ),
           system: prepared.system,
+          placeSections: prepared.placeSections,
+          attemptPlace: input.attemptPlace,
           agentHarnesses: prepared.agentHarnesses,
           unreachableServices: input.unreachableServices,
         })

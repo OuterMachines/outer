@@ -645,6 +645,55 @@ export function makeRepositoryRecords(
           ),
         )
 
+  const requireActiveFolder = (
+    folderId: SpaceFolderId,
+    row: typeof outerSpaceFolders.$inferSelect,
+  ) =>
+    Effect.gen(function* () {
+      if (row.status === "revoked") {
+        return yield* Effect.fail(
+          failure("folder_revoked", "The Space Folder is revoked.", {
+            folderId,
+          }),
+        )
+      }
+
+      const pendingRegistration = yield* keptPendingRegistrations(database)
+        .read(
+          folderId,
+          "",
+          db
+            .select({
+              preparationId: outerFolderProviderPreparations.preparationId,
+            })
+            .from(outerFolderProviderPreparations)
+            .where(
+              and(
+                eq(outerFolderProviderPreparations.folderId, folderId),
+                eq(outerFolderProviderPreparations.operation, "registration"),
+                inArray(outerFolderProviderPreparations.status, [
+                  "finalizing",
+                  "recovery_required",
+                ]),
+              ),
+            )
+            .limit(1)
+            .get()
+            .pipe(Effect.map((row) => row !== undefined)),
+        )
+        .pipe(Effect.orDie)
+      if (pendingRegistration) {
+        return yield* Effect.fail(
+          failure(
+            "folder_settlement_finalizing",
+            "The Space Folder is waiting for provider finalization.",
+            { folderId },
+          ),
+        )
+      }
+      return yield* Effect.void
+    })
+
   const requireAuthorizedFolder = (
     actor: OwnerPrincipalRef,
     folderId: SpaceFolderId,
@@ -673,48 +722,7 @@ export function makeRepositoryRecords(
             ),
         ),
       )
-      if (!options.allowRevoked && row.status === "revoked") {
-        return yield* Effect.fail(
-          failure("folder_revoked", "The Space Folder is revoked.", {
-            folderId,
-          }),
-        )
-      }
-      if (!options.allowRevoked) {
-        const pendingRegistration = yield* keptPendingRegistrations(database)
-          .read(
-            folderId,
-            "",
-            db
-              .select({
-                preparationId: outerFolderProviderPreparations.preparationId,
-              })
-              .from(outerFolderProviderPreparations)
-              .where(
-                and(
-                  eq(outerFolderProviderPreparations.folderId, folderId),
-                  eq(outerFolderProviderPreparations.operation, "registration"),
-                  inArray(outerFolderProviderPreparations.status, [
-                    "finalizing",
-                    "recovery_required",
-                  ]),
-                ),
-              )
-              .limit(1)
-              .get()
-              .pipe(Effect.map((row) => row !== undefined)),
-          )
-          .pipe(Effect.orDie)
-        if (pendingRegistration) {
-          return yield* Effect.fail(
-            failure(
-              "folder_settlement_finalizing",
-              "The Space Folder is waiting for provider finalization.",
-              { folderId },
-            ),
-          )
-        }
-      }
+      if (!options.allowRevoked) yield* requireActiveFolder(folderId, row)
       return row
     })
 
@@ -844,6 +852,7 @@ export function makeRepositoryRecords(
     assertSpaceAuthority,
     spaceAuthority,
     requireFolderRow,
+    requireActiveFolder,
     readsAsItsSpace,
     requireAuthorizedFolder,
     ownFolder,

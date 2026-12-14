@@ -1,10 +1,14 @@
 import type { SpacePermissionSettings } from "@outer/gate/contracts/space-place-permission"
 import {
+  type ShellRmInvocation,
+  inspectShellRmCommands,
   parseShellCommandParts,
   type ShellCommandInput,
   type ShellCommandWords,
 } from "@outer/tools/bash-scanner"
 import { Effect, Option } from "effect"
+import { lstat, realpath, stat } from "node:fs/promises"
+import path from "node:path"
 import {
   type CommandWords,
   codeNames,
@@ -40,7 +44,222 @@ type CommandPart = {
   readonly text: string
   readonly words: CommandWords
   readonly unreadable: boolean
+  readonly safeScratchRm?: boolean
   readonly code: ReadonlyArray<string>
+}
+
+export type TemporaryScratchScope = {
+  readonly cwd: string | undefined
+  readonly scratchDirs: ReadonlyArray<string>
+  readonly protectedPaths: ReadonlyArray<string>
+  readonly envValues: Readonly<Record<string, string>>
+}
+
+type VerifiedScratchScope = {
+  readonly cwd: string | null
+  readonly realScratchRoots: ReadonlyArray<string>
+  readonly realProtectedPaths: ReadonlyArray<string>
+  readonly envValues: Readonly<Record<string, string>>
+}
+
+const ALLOWED_RM_LONG_FLAGS = new Set([
+  "--force",
+  "--recursive",
+  "--dir",
+  "--verbose",
+  "--interactive",
+  "--one-file-system",
+  "--preserve-root",
+])
+
+const ALLOWED_RM_SHORT_FLAGS = /^[rRfiIdvP]+$/u
+
+async function canonicalPathOnDisk(target: string): Promise<string | null> {
+  const resolved = path.resolve(target)
+  const pending: Array<string> = []
+  let current = resolved
+  for (;;) {
+    try {
+      const real = await realpath(current)
+      return pending.length === 0
+        ? real
+        : path.join(real, ...pending.toReversed())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return null
+      pending.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
+async function verifiedCwdOnDisk(
+  cwd: string | undefined,
+): Promise<string | null> {
+  if (cwd === undefined || cwd.length === 0) return null
+  try {
+    const resolved = path.resolve(cwd)
+    const info = await stat(resolved)
+    if (!info.isDirectory()) return null
+    return await realpath(resolved)
+  } catch {
+    return null
+  }
+}
+
+function isStrictDescendantPath(candidate: string, parent: string) {
+  const relative = path.relative(parent, candidate)
+  return (
+    relative.length > 0 &&
+    relative !== "." &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  )
+}
+
+function isSameOrInsidePath(candidate: string, parent: string) {
+  return candidate === parent || isStrictDescendantPath(candidate, parent)
+}
+
+function isSameOrAncestorPath(candidate: string, protectedPath: string) {
+  return (
+    candidate === protectedPath ||
+    isStrictDescendantPath(protectedPath, candidate)
+  )
+}
+
+async function resolveScratchScope(
+  scope: TemporaryScratchScope | undefined,
+): Promise<VerifiedScratchScope | undefined> {
+  if (scope === undefined || scope.scratchDirs.length === 0) return undefined
+  const realScratchRoots = [
+    ...new Set(
+      (
+        await Promise.all(
+          scope.scratchDirs.map(async (dir) => {
+            try {
+              return await realpath(path.resolve(dir))
+            } catch {
+              return null
+            }
+          }),
+        )
+      ).filter((dir): dir is string => dir !== null && dir !== path.sep),
+    ),
+  ]
+  if (realScratchRoots.length === 0) return undefined
+  const envEntries = await Promise.all(
+    Object.entries(scope.envValues).map(async ([name, value]) => {
+      if (value.length === 0) return null
+      const canonical = await canonicalPathOnDisk(value)
+      if (
+        canonical === null ||
+        !realScratchRoots.some((root) => isSameOrInsidePath(canonical, root))
+      )
+        return null
+      return [name, value] as const
+    }),
+  )
+  const envValues = Object.fromEntries(
+    envEntries.filter(
+      (entry): entry is readonly [string, string] => entry !== null,
+    ),
+  )
+  const realProtectedPaths = [
+    ...new Set(
+      (
+        await Promise.all(
+          scope.protectedPaths.map((entry) => canonicalPathOnDisk(entry)),
+        )
+      ).filter((entry): entry is string => entry !== null),
+    ),
+  ]
+  const cwd = await verifiedCwdOnDisk(scope.cwd)
+  return {
+    cwd,
+    realScratchRoots,
+    realProtectedPaths,
+    envValues,
+  }
+}
+
+function parseSafeRmOperands(words: ReadonlyArray<string | null>) {
+  const operands: Array<{
+    readonly raw: string
+    readonly trailingSlash: boolean
+  }> = []
+  let pastOptions = false
+  for (const word of words.slice(1)) {
+    if (word === null) return null
+    if (!pastOptions && word === "--") {
+      pastOptions = true
+      continue
+    }
+    if (!pastOptions && word.startsWith("--")) {
+      if (!ALLOWED_RM_LONG_FLAGS.has(word)) return null
+      continue
+    }
+    if (!pastOptions && word.startsWith("-") && word.length > 1) {
+      if (!ALLOWED_RM_SHORT_FLAGS.test(word.slice(1))) return null
+      continue
+    }
+    operands.push({
+      raw: word,
+      trailingSlash: word.length > 1 && word.endsWith("/"),
+    })
+  }
+  return operands.length === 0 ? null : operands
+}
+
+async function isSafeScratchRmInvocation(
+  invocation: ShellRmInvocation,
+  verified: VerifiedScratchScope,
+): Promise<boolean> {
+  const operands = parseSafeRmOperands(invocation.words)
+  if (operands === null) return false
+  for (const operand of operands) {
+    const raw = operand.raw
+    if (
+      raw.length === 0 ||
+      raw === "/" ||
+      raw === "." ||
+      raw === ".." ||
+      raw.split("/").includes("..")
+    )
+      return false
+    const trimmed = raw.replace(/\/+$/u, "")
+    const tail = trimmed.slice(trimmed.lastIndexOf("/") + 1)
+    if (trimmed.length === 0 || tail === "." || tail === "..") return false
+    if (!path.isAbsolute(raw) && invocation.cwd === null) return false
+    const resolved = path.isAbsolute(raw)
+      ? path.resolve(raw)
+      : path.resolve(invocation.cwd!, raw)
+    if (operand.trailingSlash) {
+      try {
+        const stats = await lstat(resolved)
+        if (stats.isSymbolicLink()) return false
+      } catch {}
+    }
+    const canonical = await canonicalPathOnDisk(resolved)
+    if (canonical === null) return false
+    if (
+      !verified.realScratchRoots.some((root) =>
+        isStrictDescendantPath(canonical, root),
+      )
+    )
+      return false
+    if (
+      verified.realProtectedPaths.some((protectedPath) =>
+        isSameOrAncestorPath(canonical, protectedPath),
+      ) ||
+      verified.realScratchRoots.some((root) =>
+        isSameOrAncestorPath(canonical, root),
+      )
+    )
+      return false
+  }
+  return true
 }
 
 type RuleMatch = { readonly rule: CommandRule; readonly sure: boolean }
@@ -92,11 +311,50 @@ function commandParts(
   source: string,
   depth: number,
   outer: Written,
+  scratch?: VerifiedScratchScope,
 ): Effect.Effect<ReadonlyArray<CommandPart>> {
   return Effect.gen(function* () {
     const read = yield* parsed(parseShellCommandParts, source)
     const found = Option.getOrNull(read)
     if (found === null) return [unreadablePart(source)]
+    const aliases = aliasesIn(found.parts)
+    const canInspectScratch =
+      scratch !== undefined &&
+      found.functions.length === 0 &&
+      outer.functions.length === 0 &&
+      aliases.size === 0 &&
+      outer.aliases.size === 0 &&
+      !found.parts.some((part) => {
+        const name = part.words[0] ? programName(part.words[0]) : undefined
+        return (
+          name === "ln" ||
+          (name !== undefined &&
+            runsCodeFrom(name) &&
+            name !== "sh" &&
+            name !== "bash" &&
+            name !== "zsh")
+        )
+      })
+    const rmInspection = !canInspectScratch
+      ? null
+      : Option.getOrNull(
+          yield* parsed(
+            (text) =>
+              inspectShellRmCommands(text, {
+                initialCwd: scratch.cwd ?? null,
+                envValues: scratch.envValues,
+              }),
+            source,
+          ),
+        )
+    const activeScratch =
+      rmInspection !== null && !rmInspection.disallowedEnvMutation
+        ? scratch
+        : undefined
+    const remainingRm =
+      activeScratch === undefined || rmInspection === null
+        ? []
+        : [...rmInspection.invocations]
     const written: Written = {
       paths: [
         ...outer.paths,
@@ -110,10 +368,20 @@ function commandParts(
         found.writesUnknown ||
         found.parts.some((part) => writtenBy(part.words).includes(null)),
       functions: [...outer.functions, ...found.functions],
-      aliases: new Map([...outer.aliases, ...aliasesIn(found.parts)]),
+      aliases: new Map([...outer.aliases, ...aliases]),
     }
     const parts: Array<CommandPart> = []
-    for (const part of found.parts)
+    for (const part of found.parts) {
+      const partName = part.words[0] ? programName(part.words[0]) : undefined
+      let matchedInvocation: ShellRmInvocation | undefined
+      if (partName === "rm" && activeScratch !== undefined) {
+        const matchIndex = remainingRm.findIndex(
+          (candidate) => candidate.text === part.text,
+        )
+        if (matchIndex >= 0) {
+          matchedInvocation = remainingRm.splice(matchIndex, 1)[0]
+        }
+      }
       parts.push(
         ...(yield* expandedPart({
           text: part.text,
@@ -121,8 +389,11 @@ function commandParts(
           input: part.input,
           depth,
           written,
+          scratch: activeScratch,
+          rmInvocation: matchedInvocation,
         })),
       )
+    }
     return parts
   })
 }
@@ -133,6 +404,8 @@ function expandedPart(input: {
   readonly input: ShellCommandInput
   readonly depth: number
   readonly written: Written
+  readonly scratch?: VerifiedScratchScope | undefined
+  readonly rmInvocation?: ShellRmInvocation | undefined
 }): Effect.Effect<ReadonlyArray<CommandPart>> {
   return Effect.gen(function* () {
     const program = input.words[0]
@@ -168,6 +441,7 @@ function expandedPart(input: {
           script,
           input.depth + 1,
           input.written,
+          input.scratch,
         )
         nested.push(
           ...inner.map((part) =>
@@ -227,8 +501,23 @@ function expandedPart(input: {
         else code.push(inner.code)
       } else unreadable = true
     }
+    const safeScratchRm =
+      !unreadable &&
+      code.length === 0 &&
+      input.scratch !== undefined &&
+      input.rmInvocation !== undefined
+        ? yield* Effect.tryPromise(() =>
+            isSafeScratchRmInvocation(input.rmInvocation!, input.scratch!),
+          ).pipe(Effect.orElseSucceed(() => false))
+        : false
     return [
-      { text: input.text, words: input.words, unreadable, code },
+      {
+        text: input.text,
+        words: input.words,
+        unreadable,
+        safeScratchRm,
+        code,
+      },
       ...nested,
     ]
   })
@@ -292,6 +581,7 @@ function dangerous(part: CommandPart) {
   const program = first === undefined ? undefined : programName(first)
   return (
     (program === "rm" &&
+      !part.safeScratchRm &&
       (forcedRm(words.slice(1)) || part.words.includes(null))) ||
     part.code.some(
       (code) => codeNames(code, "rm") && forcingFlagInCode.test(code),
@@ -331,14 +621,20 @@ function partDecision(input: {
 function sourceDecisions(input: {
   readonly source: string
   readonly settings: SpacePermissionSettings
+  readonly scratch?: VerifiedScratchScope | undefined
 }) {
   return Effect.gen(function* () {
-    const parts = yield* commandParts(input.source, 0, {
-      paths: [],
-      unknown: false,
-      functions: [],
-      aliases: new Map(),
-    })
+    const parts = yield* commandParts(
+      input.source,
+      0,
+      {
+        paths: [],
+        unknown: false,
+        functions: [],
+        aliases: new Map(),
+      },
+      input.scratch,
+    )
     return parts.map((part) => ({
       part,
       ...partDecision({
@@ -358,8 +654,15 @@ type CommandAsked = {
 export function commandPermission(input: {
   readonly commands: ReadonlyArray<string>
   readonly settings: SpacePermissionSettings
+  readonly scratch?: TemporaryScratchScope | undefined
 }) {
   return Effect.gen(function* () {
+    const scratch =
+      input.scratch === undefined
+        ? undefined
+        : yield* Effect.tryPromise(() =>
+            resolveScratchScope(input.scratch),
+          ).pipe(Effect.orElseSucceed(() => undefined))
     const forbidden: Array<CommandAsked> = []
     const asked: Array<CommandAsked> = []
     let byRule = false
@@ -367,6 +670,7 @@ export function commandPermission(input: {
       const decisions = yield* sourceDecisions({
         source,
         settings: input.settings,
+        scratch,
       })
       const partsDeciding = (decision: CommandPermissionDecision) => [
         ...new Set(

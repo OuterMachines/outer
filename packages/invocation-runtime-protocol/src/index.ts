@@ -1,3 +1,4 @@
+import { ProgramActivitySchema } from "@outer/gate/contracts/program-activity"
 import {
   RunnerWorkspaceFileOperationSchema,
   RunnerWorkspaceFileResultSchema,
@@ -1231,6 +1232,9 @@ export const RunnerHostRpcMethodSchema = Schema.Union([
   Schema.Literal("host.place.call"),
   Schema.Literal("host.place.list"),
   Schema.Literal("host.turn.request"),
+  Schema.Literal("host.program.catalog"),
+  Schema.Literal("host.task.wait"),
+  Schema.Literal("host.job.invoke"),
   Schema.Literal("host.command"),
 ])
 export type RunnerHostRpcMethod = Schema.Schema.Type<
@@ -1352,6 +1356,7 @@ export const RunnerToolProgramLifecycleFrameSchema = Schema.Union([
   Schema.Struct({
     ...RunnerToolProgramLifecycleFrameFields,
     kind: Schema.Literal("opened"),
+    activity: Schema.optionalKey(ProgramActivitySchema),
     limits: UnknownRecord,
   }),
   Schema.Struct({
@@ -1362,6 +1367,7 @@ export const RunnerToolProgramLifecycleFrameSchema = Schema.Union([
   Schema.Struct({
     ...RunnerToolProgramLifecycleFrameFields,
     kind: Schema.Literal("paused"),
+    activity: Schema.optionalKey(ProgramActivitySchema),
     pauseId: NonEmptyString,
     pauseLeaseExpiresAt: IsoTimestamp,
     authority: Schema.Literals(["host", "model"]),
@@ -1387,6 +1393,7 @@ export const RunnerToolProgramLifecycleFrameSchema = Schema.Union([
   Schema.Struct({
     ...RunnerToolProgramLifecycleFrameFields,
     kind: Schema.Literal("terminal"),
+    activity: Schema.optionalKey(ProgramActivitySchema),
     status: Schema.Literals(["completed", "failed", "terminated", "expired"]),
     publicTraceRef: Schema.optional(NonEmptyString),
     retentionExpiresAt: IsoTimestamp,

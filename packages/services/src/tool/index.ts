@@ -8,6 +8,7 @@ export type {
 } from "@outer/processor"
 export * from "./protocol.js"
 
+export const TOOL_RESULT_MAX_BYTES = 512 * 1024
 export const TOOL_DISPATCH_PREFIX = "tool-dispatch"
 const PROGRAM_CALL_PREFIX = "program"
 const DISPATCH_CONTROLLER_SEGMENT = 2

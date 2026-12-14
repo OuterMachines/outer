@@ -1,5 +1,6 @@
 import type { McpRuntimePackResult } from "@outer/gate/contracts/mcp"
 import { Clock, Effect, Exit, Scope } from "effect"
+import { RuntimePackAcquisitionPatience } from "#outer/runtime-packs/acquisition"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import type { GatewayPluginArtifactRuntimeSource } from "#outer/plugins/runtime-source-schema"
 import {
@@ -60,17 +61,31 @@ export const capturePluginRuntimePackLocator = Effect.gen(function* () {
       const { computerId } = yield* localComputer.current()
       const locatedAt = yield* Clock.currentTimeNanos
       const lease = yield* Effect.acquireRelease(
-        authority.open({
-          owner: {
-            operationKind: "host",
-            operationId: `${scope.operationId}.${request.packId}.${request.entrypoint}.${locatedAt}`,
-            spaceId: scope.spaceId,
-          },
-          selectedComputerId: computerId,
-          requirements: [requirement],
-          environment: yield* runtimePackHostEnvironment,
-          trigger: "operation-admission",
-        }),
+        authority
+          .open({
+            owner: {
+              operationKind: "host",
+              operationId: `${scope.operationId}.${request.packId}.${request.entrypoint}.${locatedAt}`,
+              spaceId: scope.spaceId,
+            },
+            selectedComputerId: computerId,
+            requirements: [requirement],
+            environment: yield* runtimePackHostEnvironment,
+            trigger: "operation-admission",
+          })
+          .pipe(
+            Effect.provideService(
+              RuntimePackAcquisitionPatience,
+              "until-retry",
+            ),
+            Effect.mapError((cause) =>
+              cause.code === "acquiring"
+                ? new Error(
+                    `The download for ${request.packId} was interrupted. Outer is retrying in the background. Try this tool again later.`,
+                  )
+                : cause,
+            ),
+          ),
         (opened) => opened.release.pipe(Effect.ignore),
       )
       const member = lease.members.find(

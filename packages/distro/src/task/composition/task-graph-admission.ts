@@ -1,3 +1,8 @@
+import { withWorkflowOperationChecks } from "#outer/spaces/workflow-requirements"
+import { automaticChild } from "#outer/task/core/agent-child"
+import { checkAgentChildReaders } from "#outer/task/core/agent-child-readers"
+import { resourceRevision } from "#outer/spaces/resource-seat"
+import { verifyAgentChildResourceAuthority } from "#outer/spaces/resource-authority"
 import { channelSender } from "#outer/task/composition/task-delivery"
 import { UNPLACED_PLACE } from "#outer/execution-core/plan"
 import { readAttempt } from "#outer/execution-core/rows"
@@ -19,7 +24,7 @@ import {
   ADMIT_SUBMISSION_SCHEMA_VERSION,
   type AdmitSubmissionCommand,
 } from "@outer/gate/contracts/admit-submission"
-import type { TaskPlacePin } from "@outer/gate/contracts/place"
+import { parsePlaceName, type TaskPlacePin } from "@outer/gate/contracts/place"
 import {
   placeNameOf,
   resolvePlaceName,
@@ -54,6 +59,8 @@ import {
   parentCopyPlaceName,
   parentWorkspaceComputerRefusal,
   taskCreateHasCycle,
+  taskCreatePlacesOfPlace,
+  taskCreateVmNames,
   taskCreateWithRefusal,
   taskPlaceRequestOf,
   taskCreateNodeWaitedOn,
@@ -108,7 +115,11 @@ import { resolveTaskResultsTo } from "#outer/task/composition/task-results-to"
 import { parentTaskIdOf } from "#outer/task/core/task-parent"
 import { taskIsAbove } from "#outer/task/core/question-rise"
 import { AskedFromElsewhere } from "#outer/task/core/task-ask-error"
-import { workingCopyPlace } from "#outer/task/core/command-child"
+import type { TaskPlacesApi } from "#outer/execution-host/task-places"
+import {
+  workingCopyPlace,
+  commandAdoptionKey,
+} from "#outer/task/core/command-child"
 import { CollectiveMembershipAuthority } from "#outer/collectives/collective-membership-authority"
 import {
   agentWithoutPlace,
@@ -184,7 +195,15 @@ export type TaskGraphMaterializationOverride = {
   readonly originEvidence?: AdmitSubmissionCommand["originEvidence"]
 }
 
+type ChildGatewayHandles = {
+  readonly computerId: string
+  readonly digest: string | null
+}
+
 export type TaskGraphAdmissionInput = {
+  readonly adoptionPlace?: TaskPlacesApi["adoptionPlace"] | undefined
+  readonly gatewayHandles?: ReadonlyMap<string, ChildGatewayHandles>
+  readonly automatic?: ReadonlySet<string>
   readonly proposal: TaskGraphProposal
   readonly actorAttemptId: string | null
   readonly authorityRefs?: ReadonlyArray<string>
@@ -227,6 +246,8 @@ export type TaskGraphAdmissionServiceApi = {
     TaskGraphAdmissionError
   >
   readonly askedOnItsBehalf: (input: {
+    readonly automatic?: ReadonlySet<string>
+    readonly rootComputerId?: string
     readonly parent: TaskView
     readonly trees: ReadonlyArray<TaskCreateNode>
     readonly actorAttemptId: string | null
@@ -407,6 +428,10 @@ function latestConsumedTurn(
 }
 
 function childCommandBody(input: {
+  readonly automatic:
+    | { readonly digest: string; readonly accessDigest: string }
+    | undefined
+  readonly gatewayHandles: ChildGatewayHandles | undefined
   readonly proposal: TaskGraphProposal
   readonly parent: AdmissionParent
   readonly planned: PlannedNode
@@ -509,6 +534,20 @@ function childCommandBody(input: {
     parentTaskId: input.nodeParentTaskId,
     ...actor,
   }
+  if (input.automatic !== undefined) {
+    originMetadata.agentPlacement = "auto"
+    originMetadata.childResourceDigest = input.automatic.digest
+    originMetadata.childResourceAccessDigest = input.automatic.accessDigest
+    if (input.gatewayHandles?.digest) {
+      originMetadata.childGatewayComputerId = input.gatewayHandles.computerId
+      originMetadata.childGatewayHandleDigest = input.gatewayHandles.digest
+    }
+    originMetadata.childIntentDigest = resourceRevision({
+      goal: task.goal,
+      key: task.key,
+      parent: input.nodeParentTaskId,
+    })
+  }
   if (input.delivery !== undefined)
     originMetadata[TASK_DELIVERY_KEY] = input.delivery
   if (input.handedFiles.length > 0)
@@ -592,7 +631,7 @@ const PARENT_WORKSPACE_REFUSALS = {
   parent_has_no_workspace:
     "neither its creator nor any Task above it whose copy the creator works in holds a folder copy on this computer, so there is no copy for it to share; give it a place of its own",
   parent_place_holds_files:
-    "its creator's place keeps its own copy of the files, as a place whose Folders are copied in does, where only a command, a shell program child, works in that copy; give an agent child a place of its own",
+    "its creator's place keeps its own copy of the files, as a place whose Folders are copied in does, where an agent cannot share the working copy. Give the agent a Place of its own",
 } satisfies Record<ParentWorkspaceRefusalReason, string>
 
 export function refusedParentWorkspace(
@@ -676,6 +715,13 @@ function validatePlan(input: {
 export const taskGraphAdmissionServiceLayer = Layer.effect(
   TaskGraphAdmissionService,
   Effect.gen(function* () {
+    const childResources =
+      yield* Effect.context<
+        Effect.Services<
+          | ReturnType<typeof verifyAgentChildResourceAuthority>
+          | ReturnType<typeof checkAgentChildReaders>
+        >
+      >()
     const acceptIntent = yield* AdmitSubmissionCommandService
     const journal = yield* Journal
     const rootAuthority = yield* TaskAuthorityRepository
@@ -973,7 +1019,12 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
             executor: executor?.kind === "program" ? "program" : "agent",
             isolatedOnly: codeMode,
           }
-        const requested = taskPlaceRequestOf(input.node.places)
+        const named = taskCreateVmNames(input.node.place)[0]
+        const placed =
+          named === undefined ? undefined : taskCreatePlacesOfPlace(named)
+        const requested = taskPlaceRequestOf(
+          placed?.kind === "places" ? placed.places : input.node.places,
+        )
         if (requested !== undefined) pin.requested = requested
         const choice = yield* places.value.pin(pin).pipe(
           agentWithoutPlace(pin.executor),
@@ -989,10 +1040,21 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
                 }),
           ),
         )
-        return taskPlacePin({
-          choice,
+        const selected = taskPlacePin({
+          choice:
+            choice && automaticChild(input.command.origin)
+              ? { ...choice, source: "chosen" }
+              : choice,
           withoutWorkspace: codeMode && input.node.checkout === undefined,
         })
+        if (named === undefined) return selected
+        const vm = parsePlaceName(named).vm
+        if (!vm || selected?.list?.length !== 1)
+          return yield* refusedPlacement(
+            input.node.key,
+            "The named VM needs a single authorized Place.",
+          )
+        return { ...selected, vm }
       })
 
     const openAncestor = (input: {
@@ -1020,6 +1082,7 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
       })
 
     const parentWorkspacePlacement = (input: {
+      readonly adoptionPlace?: TaskGraphAdmissionInput["adoptionPlace"]
       readonly parent: AdmissionParent
       readonly node: TaskCreateNode
       readonly actorAttemptId: string | null
@@ -1093,13 +1156,42 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
             input.node.key,
             "parent_has_no_workspace",
           )
-        const inUse = workingCopyPlace({
-          placeId,
-          attempt: hostingAttemptId === actor?.attemptId ? actor : undefined,
-          pin: holder.place,
-          here,
-        })
+        const key = input.node.key
         const named = parentCopyPlaceName(input.node)
+        const executor = input.node.executor
+        const adopting = commandAdoptionKey(key)
+        const transfer =
+          adopting &&
+          named &&
+          actor &&
+          input.adoptionPlace &&
+          holder.taskId === input.parent.taskId &&
+          executor?.kind === "program" &&
+          "source" in executor &&
+          executor.language === "shell" &&
+          !input.node.children?.length &&
+          input.node.cwd === undefined &&
+          !input.node.runsAs
+            ? yield* input.adoptionPlace({
+                holderTaskId: holder.taskId,
+                attemptId: actor.attemptId,
+                key,
+                command: executor.source,
+              })
+            : undefined
+        if (adopting && !transfer)
+          return yield* refusedPlacement(
+            key,
+            "Only this Task's already running command can be handed over on its original Place.",
+          )
+        const inUse =
+          transfer ??
+          workingCopyPlace({
+            placeId,
+            attempt: hostingAttemptId === actor?.attemptId ? actor : undefined,
+            pin: holder.place,
+            here,
+          })
         if (named !== undefined) {
           const computers = Option.isNone(places)
             ? []
@@ -1211,7 +1303,7 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
           return yield* refusedParentWorkspace(input.node.key, "cwd_outside")
         return taskPlacePin({
           choice: {
-            placeId,
+            placeId: inUse.placeId,
             host: { computerId: inUse.computerId },
             source: "chosen",
           },
@@ -1260,12 +1352,42 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
     }
 
     const placedCommand = (input: {
+      readonly adoptionPlace: TaskGraphAdmissionInput["adoptionPlace"]
       readonly parent: AdmissionParent
       readonly node: TaskCreateNode
       readonly command: AdmitSubmissionCommand
       readonly actorAttemptId: string | null
     }) =>
       Effect.gen(function* () {
+        if (automaticChild(input.command.origin)) {
+          if (
+            input.command.task.place !== undefined ||
+            input.node.place !== undefined ||
+            input.node.places !== undefined
+          )
+            return yield* refusedPlacement(
+              input.node.key,
+              "Automatic placement cannot be combined with an explicit Place.",
+            )
+          const permitted = yield* freshPlacement(input)
+          const gateway = input.command.origin.metadata?.childGatewayComputerId
+          const list = permitted?.list?.filter(
+            (entry) =>
+              entry.host !== undefined &&
+              (gateway === undefined || entry.host.computerId === gateway),
+          )
+          if (!list?.length)
+            return yield* refusedPlacement(
+              input.node.key,
+              gateway === undefined
+                ? "Automatic placement needs an eligible Place. Attach one to this Space and try again."
+                : "This child needs a handle on a Gateway with no eligible Place in this Space. Attach a Place on that computer, or exclude the handle or turn off inheritance for this child.",
+            )
+          return {
+            ...input.command,
+            task: { ...input.command.task, place: { ...permitted, list } },
+          }
+        }
         if (input.command.task.place !== undefined) return input.command
         const placedByAsker = (yield* AskedFromElsewhere)?.placements[
           input.node.key
@@ -1278,7 +1400,8 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
         const places = input.node.places
         const placement = worksInParentCopy(input.node)
           ? yield* parentWorkspacePlacement(input)
-          : places !== undefined && "list" in places
+          : (places !== undefined && "list" in places) ||
+              taskCreateVmNames(input.node.place).length > 0
             ? yield* freshPlacement(input)
             : undefined
         return placement === undefined
@@ -1295,6 +1418,9 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
         readonly parent: AdmissionParent
         readonly actorAttemptId: string | null
         readonly admittedAt: string
+        readonly adoptionPlace: TaskGraphAdmissionInput["adoptionPlace"]
+        readonly automatic: TaskGraphAdmissionInput["automatic"]
+        readonly gatewayHandles: TaskGraphAdmissionInput["gatewayHandles"]
         readonly overrides: TaskGraphAdmissionInput["materializationOverrides"]
         readonly forkedConversation: ReadonlyArray<TaskForkedTurn>
         readonly delivery: TaskDelivery | undefined
@@ -1314,6 +1440,59 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
       Effect.gen(function* () {
         const nodes = flattenTaskCreateTrees(input.proposal.trees)
         const askedFrom = yield* AskedFromElsewhere
+        for (const key of input.automatic ?? []) {
+          if (!input.gatewayHandles?.has(key))
+            return yield* refusedPlacement(
+              key,
+              "The parent Gateway must confirm child handle access before automatic placement.",
+            )
+          const node = input.proposal.trees.find((tree) => tree.key === key)
+          if (
+            !node ||
+            node.place !== undefined ||
+            node.places !== undefined ||
+            worksInParentCopy(node) ||
+            (node.executor?.kind ?? "agent") !== "agent" ||
+            node.standing ||
+            node.triggers !== undefined ||
+            node.forkTurns !== undefined ||
+            node.checkout !== undefined ||
+            node.files !== undefined ||
+            node.runsAs !== undefined ||
+            input.handedFiles.length > 0 ||
+            (input.namedFiles?.get(key)?.length ?? 0) > 0 ||
+            input.overrides?.[key] !== undefined ||
+            input.actsFor?.has(key)
+          )
+            return yield* refusedPlacement(
+              key,
+              "Automatic placement requires a new independent Agent child without a Place pin or shared state.",
+            )
+        }
+        const automated = nodes.find(({ node }) =>
+          input.automatic?.has(node.key),
+        )
+        if (automated !== undefined)
+          yield* checkAgentChildReaders(
+            personRef(input.parent.identity.personId),
+          ).pipe(
+            Effect.provide(childResources),
+            Effect.catch((failure) =>
+              refusedPlacement(automated.node.key, failure.message),
+            ),
+          )
+        const authority =
+          automated === undefined
+            ? undefined
+            : yield* verifyAgentChildResourceAuthority({
+                actor: personRef(input.parent.identity.personId),
+                spaceId: input.parent.identity.spaceId,
+              }).pipe(
+                Effect.provide(childResources),
+                Effect.catch((failure) =>
+                  refusedPlacement(automated.node.key, failure.message),
+                ),
+              )
         const anchorTurnId =
           input.actorAttemptId === null
             ? undefined
@@ -1330,6 +1509,10 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
               ? input.parent.taskId
               : taskIdByKey.get(planned.parentKey)!
           const command = childCommandBody({
+            gatewayHandles: input.gatewayHandles?.get(planned.node.key),
+            automatic: input.automatic?.has(planned.node.key)
+              ? authority
+              : undefined,
             proposal: input.proposal,
             parent: input.parent,
             planned,
@@ -1364,6 +1547,7 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
         }> = []
         for (const node of nodes) {
           const command = yield* placedCommand({
+            adoptionPlace: input.adoptionPlace,
             parent: input.parent,
             node: node.node,
             command: unpinned.get(node.node.key)!,
@@ -1538,6 +1722,9 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
             parent: initialParent.value,
             actorAttemptId: input.actorAttemptId,
             admittedAt: preparedAt,
+            adoptionPlace: input.adoptionPlace,
+            automatic: input.automatic,
+            gatewayHandles: input.gatewayHandles,
             overrides: input.materializationOverrides,
             forkedConversation: input.forkedConversation ?? [],
             delivery: input.delivery,
@@ -1991,6 +2178,7 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
           }),
         )
       }).pipe(
+        withWorkflowOperationChecks,
         Effect.mapError((cause) =>
           cause instanceof TaskGraphAdmissionRefused
             ? cause
@@ -2022,6 +2210,22 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
       input,
     ) =>
       Effect.gen(function* () {
+        const automatic = input.automatic?.values().next().value
+        if (automatic !== undefined && input.rootComputerId === undefined)
+          return yield* refusedPlacement(
+            automatic,
+            "Automatic placement requires a confirmed root Gateway.",
+          )
+        if (automatic !== undefined)
+          yield* checkAgentChildReaders(
+            personRef(input.parent.identity.personId),
+            input.rootComputerId,
+          ).pipe(
+            Effect.provide(childResources),
+            Effect.catch((failure) =>
+              refusedPlacement(automatic, failure.message),
+            ),
+          )
         const placements: Record<string, TaskPlacePin> = {}
         for (const { node } of flattenTaskCreateTrees(input.trees)) {
           if (!worksInParentCopy(node)) continue

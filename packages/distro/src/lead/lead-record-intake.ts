@@ -575,18 +575,27 @@ const take = (input: {
       readonly turnId: string
     }> = []
     for (const one of arrived) {
+      if (input.skipped.has(one.record.id)) {
+        blockedLanes.add(intakeLaneOf(one.record))
+        blockedRecords.add(one.record.id)
+        continue
+      }
       if (held.has(one.record.id)) {
+        if (
+          one.setAside !== null &&
+          intakeBlockedBy(one.record, blockedLanes, blockedRecords)
+        ) {
+          deferred.add(one.record.id)
+          blockedLanes.add(intakeLaneOf(one.record))
+          blockedRecords.add(one.record.id)
+          continue
+        }
         const settled = yield* settleRecordRow(database, {
           recordId: one.record.id,
           revision: one.revision,
           setAside: one.setAside,
         })
         if (settled !== null) unfolded.push(settled)
-        continue
-      }
-      if (input.skipped.has(one.record.id)) {
-        blockedLanes.add(intakeLaneOf(one.record))
-        blockedRecords.add(one.record.id)
         continue
       }
       if (intakeBlockedBy(one.record, blockedLanes, blockedRecords)) {
@@ -1785,6 +1794,8 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                   continue
                 }
               }
+              if (skipped.has(failure.recordId))
+                return yield* Effect.fail(failure)
               skipped.set(failure.recordId, failure)
               continue
             }

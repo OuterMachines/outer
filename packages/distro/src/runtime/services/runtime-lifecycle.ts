@@ -267,6 +267,7 @@ export function updateBuiltInPluginsAtBoot() {
   return Effect.gen(function* () {
     const lifecycle = yield* Effect.serviceOption(ProductPluginLifecycleService)
     if (Option.isNone(lifecycle)) return
+    const database = yield* SqliteGatewayDatabase
     const marketplace = Option.flatMap(
       yield* Effect.serviceOption(ProductDistributionService),
       (distribution) => Option.fromNullishOr(distribution.marketplace),
@@ -334,7 +335,6 @@ export function updateBuiltInPluginsAtBoot() {
             ),
         ),
       )
-    const database = yield* SqliteGatewayDatabase
     const recordWhenComplete = (
       outcome: Effect.Success<ReturnType<typeof update>>,
     ) =>

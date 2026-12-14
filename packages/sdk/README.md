@@ -29,6 +29,7 @@ export async function gatewayHealth(authToken: string) {
 - `client.assistant` for follow-up turns to a Task and the runtime event stream
 - `client.spaces`, `client.space("main")`, `client.subscribe(...)`, and `client.dispose()`
 - `client.space("main").promptContext()` and `client.space("main").prompt.submit(...)` for SDK-owned space prompt ergonomics
+- `client.volumes` for [owner storage administration](#space-resources-and-owner-storage)
 - `client.runtime.subscribeSpace(...)` for the runtime events of one Space
 
 Paired apps use `OuterApp.make()` with a caller-owned device key, proof signer,
@@ -77,6 +78,100 @@ exchange it only at that issuer. They do not use device pairing or inherit
 portable device authority. See the [Fleet client protocol](https://outer.computer/reference/fleet/)
 for pairing, session exchange, route classifications, frontiers, and refusal
 handling.
+
+## Space resources and owner storage
+
+Use `client.space(slug).resources()` for current Space bindings. A binding's
+alias, actions and grant revision belong to that Space. A second Space may
+use a different alias and narrower rights for the same Folder.
+
+```ts
+import type { OuterClient } from "@outer/sdk"
+
+export async function proposePublishingInput(client: OuterClient, folderId: string) {
+  const publishing = client.space("publishing")
+  publishing.attach(folderId, { as: "ready", access: "read" })
+  return publishing.plan()
+}
+```
+
+Review the returned changes before passing that same plan to
+`publishing.deploy(reviewedPlan)`. Refresh the plan if its input revision
+changed. A writable binding can stage changes. The additional `merge: true`
+right admits a Versioned Folder merge. A Volume uses `publish: true` for
+conditional publication. Use `readResource(binding, path)` for a bounded read
+or `readResourceChunks(binding, path)` to iterate bytes pinned to the first
+page's revision. A grant or revision change can interrupt a read.
+
+Use `client.space(slug).inventory()` to list this Space's Folder bindings
+and descriptors. This includes Volumes. The listing does not probe storage
+hosts, so each Folder's live availability is unknown. Reading and changing
+files require current access.
+
+For an edit to an existing binding in `.outer/space.json`, call
+`space.planResourceFile({ before, after, revision })` on the same Space
+client, where `space = client.space(slug)`. Pass the committed and proposed text and the current revision from
+`space.resources()`. Review the resulting changes before `space.deploy(plan)`.
+The browser editor, builder and file review use the same permission checks.
+
+Use `space.authorTemplate({ folders, workflows })` to describe a portable
+workflow or `space.exportTemplate()` to export installed definitions. On the
+receiving Space, pass the template and a map from aliases to the recipient's
+own Folder IDs to `planTemplate`. Here the recipient chooses a Folder for `ready`.
+
+```ts
+const publishing = client.space("publishing")
+const review = await publishing.planTemplate(
+  template,
+  new Map([["ready", recipientFolderId]]),
+)
+if (review.templateReview) {
+  const { unresolvedFolders, workflows } = review.templateReview
+  console.log(unresolvedFolders, workflows)
+}
+```
+
+Check unresolved aliases and each workflow's status and missing requirements.
+Only deploy after reviewing the proposed changes. A command or Runtime Pack
+marked `check_on_run` must be available on the selected Place when the
+program starts. The recipient needs its own grants. Replacing a required
+Folder under the same alias can require a new review.
+
+The signed-in owner manages storage with `client.volumes`. Task bindings grant
+no storage administration rights. `list()` returns the current inventory.
+`register({ folderId, displayName })` creates a Volume and
+`describe(folderId)` returns its writer, generation and locations. A Volume ID
+starts with `volume:` followed by 16 to 80 lowercase letters, digits or hyphens.
+
+To prepare a replica, call `replicate({ folderId, generation, operationId,
+destination })`. Connect the owner client to the destination, then call
+`advance` with the same generation and operation ID until the replica is ready. Call
+`move` there to transfer the writer, or `abort` on the original writer to cancel.
+Refresh the description if the generation changes.
+Operation IDs and upload commit IDs use `sha256:` followed by 64 lowercase
+hex digits. Keep each ID with its original request for recovery.
+
+For large owner uploads, `client.volumes.uploads.begin` takes the Folder ID,
+generation, commit ID, path, expected revision and a chunk manifest.
+Use `expected: null` to require a new path. Send each 256 KiB chunk with
+`put` as indexed Base64 data, including the proof for a tree manifest.
+The final chunk can be shorter. Use `progress` to resume missing chunks,
+`accept` to verify custody, then `commit` to publish. If the reply is lost,
+check `getCommit({ folderId, commitId })` before retrying. Treat a conflict as
+a review decision. The existing published bytes remain intact.
+
+In Code Mode, `const page = await tools.volumes.list()` gives the Task's readable
+Volume aliases in `page.aliases`.
+When `page.nextCursor` is present, pass `{ cursor: page.nextCursor }` for the next page.
+The optional `limit` ranges from 1 to 64 and defaults to 32.
+Use `await tools.volumes.describe({ alias: "exports" })` to inspect the writer,
+generation and verified replicas. Replicas still copying are omitted. Changes
+to hosting require the signed-in owner.
+
+Inside Code Mode, use the current `tools.files` functions with the Space alias
+and relative path. List operations with
+`await tools.search({ namespace: "files" })` and inspect the signature with
+`await tools.search.describe({ path: "tools.files.stage" })`.
 
 ## Package Boundary
 

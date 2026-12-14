@@ -24,6 +24,21 @@ function step(
   return { id, gateway, operation, input, assert: checks }
 }
 
+function link(id: string, input: Schema.Json, ...checks: Schema.Json[]) {
+  return {
+    id,
+    operation: "env.link",
+    input,
+    assert: [
+      ...checks,
+      ...computers.map((computer) => ({
+        pointer: "/relays/*/gateway",
+        expect: { contains: computer },
+      })),
+    ],
+  }
+}
+
 function wait(
   id: string,
   gateway: Computer,
@@ -281,10 +296,8 @@ function convergenceJourney(seed: number) {
       { timeoutMs: 90_000 },
       eq("/restarted", true),
     )
-    const heal = step(
+    const heal = link(
       "fault-link-restored",
-      "first",
-      "env.link",
       { state: "restored", delayMs: 0, bytesPerSecond: 0 },
       eq("/state", "restored"),
     )
@@ -318,10 +331,8 @@ function convergenceJourney(seed: number) {
           { name: "second", timeoutMs: 120_000 },
           eq("/paired", true),
         ),
-        step(
+        link(
           "fault-slow-link",
-          "first",
-          "env.link",
           { delayMs: chosen.delayMs, bytesPerSecond: chosen.bytesPerSecond },
           eq("/delayMs", chosen.delayMs),
           eq("/bytesPerSecond", chosen.bytesPerSecond),
@@ -330,14 +341,8 @@ function convergenceJourney(seed: number) {
         completed("fault-work", "second", 1),
         ...linq.setup,
         ...linq.deliver,
-        step(
-          "fault-cut-link",
-          "first",
-          "env.link",
-          { state: "cut" },
-          eq("/state", "cut"),
-        ),
-        wait("fault-follower-away", "second", state, eq("/state", "away")),
+        link("fault-cut-link", { state: "cut" }, eq("/state", "cut")),
+        wait("fault-follower-away", "first", state, eq("/state", "away")),
         turn("fault-isolated-first-turn", chosen.firstWriter),
         turn("fault-isolated-second-turn", other),
         ...(chosen.restartDuringCut ? [restart, heal] : [heal, restart]),

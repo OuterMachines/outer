@@ -1463,6 +1463,18 @@ export const leadLayer = Layer.effect(
       current === undefined
         ? { outcome: "refused", reason, message }
         : { outcome: "refused", reason, message, current }
+    const needsUpdate = (
+      prior: Option.Option<{ readonly resourceRules?: boolean }>,
+      next: { readonly resourceRules?: boolean },
+    ) =>
+      next.resourceRules === undefined &&
+      Option.isSome(prior) &&
+      prior.value.resourceRules === true
+    const olderSpaceWriter = () =>
+      refuseWrite(
+        "not_permitted",
+        "Update Outer before changing a Space with scoped Folders or saved workflow requirements.",
+      )
     const termSeenHere = new Map<string, number>()
     const ownTime = (owner: string, revision: number | null, at: number) =>
       Effect.gen(function* () {
@@ -1901,6 +1913,10 @@ export const leadLayer = Layer.effect(
                     "invalid",
                     "A Folder's head names only a folder.registered or folder.head-advanced entry.",
                   )
+                if (
+                  needsUpdate(decodeHeadEntry(current.value), announced.value)
+                )
+                  return olderSpaceWriter()
                 const record = yield* placedItem(owner, announced.value.entry)
                 if (
                   Option.isNone(record) ||
@@ -1911,14 +1927,16 @@ export const leadLayer = Layer.effect(
                     `The lead does not hold the record ${announced.value.entry} that announces the version this head names; the head follows it.`,
                   )
               }
-              if (
-                leadSpaceOfRulesKey(body.key) !== undefined &&
-                Option.isNone(decodeAccess(body.value))
-              )
-                return refuseWrite(
-                  "invalid",
-                  "A Space's rules object must name its owner and member access list.",
-                )
+              if (leadSpaceOfRulesKey(body.key) !== undefined) {
+                const rules = decodeAccess(body.value)
+                if (Option.isNone(rules))
+                  return refuseWrite(
+                    "invalid",
+                    "A Space's rules object must name its owner and member access list.",
+                  )
+                if (needsUpdate(decodeAccess(current.value), rules.value))
+                  return olderSpaceWriter()
+              }
               if (
                 leadComputerOfStatusKey(body.key) !== undefined &&
                 body.value !== null &&

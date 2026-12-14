@@ -24,7 +24,10 @@ import { PluginNetworkOptionSchema } from "@outer/gate/contracts/network-option"
 import { SpaceDocumentsContributionSchema } from "@outer/gate/contracts/space-rules"
 import { RequestReviewerSchema } from "@outer/gate/contracts/task-external"
 import { ToolCallHookPhaseSchema } from "@outer/gate/contracts/tool-call-hooks"
-import { PromptContributionSchema } from "@outer/gate/contracts/worker-instruction"
+import {
+  PlaceScopedPromptContributionSchema,
+  PromptContributionSchema,
+} from "@outer/gate/contracts/worker-instruction"
 import {
   HostPlacesDeclarationSchema,
   PlaceDriverDeclarationSchema,
@@ -280,6 +283,9 @@ export const PluginSetupContributionSchema = Schema.Struct({
 const PluginContributesSchema = Schema.Struct({
   promptSections: Schema.optional(Schema.Boolean),
   staticPromptSections: Schema.optional(Schema.Array(PromptContributionSchema)),
+  placePromptSections: Schema.optional(
+    Schema.Array(PlaceScopedPromptContributionSchema),
+  ),
   spaceDeclarations: Schema.optional(Schema.Boolean),
   requestReviewers: Schema.optional(Schema.Array(RequestReviewerSchema)),
   toolCallHooks: Schema.optional(Schema.Array(ToolCallHookPhaseSchema)),

@@ -1,3 +1,6 @@
+import type { ProgramScopes } from "#outer/task/invocation/runtime/program-resource-scope"
+import type { DeclaredJobHandlers } from "#outer/execution-host/declared-job-peer"
+import type { PhysicalExecutionReceipt } from "@outer/gate/contracts/execution-host"
 import type { HostedToolsAsked } from "#outer/execution-host/place-hosted-tools"
 import type {
   PlaceCopyServices,
@@ -183,6 +186,14 @@ export type DistributionRunnerRpcHandlerContext = {
   readonly callMcpTool?: McpToolCaller
   readonly readMcp?: McpReader
   readonly placeMcp?: PlaceMcpHost
+  readonly resourceReading?: boolean
+  readonly commandPlanning?: boolean
+  readonly jobHost?: DeclaredJobHandlers
+  readonly programScopes?: ProgramScopes
+  readonly programModelConnection?: () => Effect.Effect<string | undefined>
+  readonly jobPhysical?: PhysicalExecutionReceipt
+  readonly jobSessionKey?: string
+  readonly selection?: import("#outer/task/invocation/scheduler-contracts").ExecutionSurfaceSelectionServiceApi
   readonly places?: TaskPlacesApi
   readonly placesOnly?: true
   readonly answersOnlyItsProgram?: true

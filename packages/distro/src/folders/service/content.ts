@@ -4,6 +4,7 @@ import {
   withinArrivalDeadline,
 } from "#outer/folders/folder-arrival-deadline"
 import { manifestAddressOf } from "#outer/folders/space-folder-files"
+import { foldedFolderPath } from "@outer/services/sandbox"
 import { makeOptionWords } from "#outer/folders/service/option-words"
 import {
   makeContentCollection,
@@ -776,6 +777,34 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
         })
       })
 
+    const committedDirectory = (version: SpaceFolderVersion, prefix: string) =>
+      Effect.gen(function* () {
+        const request = yield* versionRequest(version)
+        if (Option.isNone(request)) return undefined
+        const directory = (address: string) =>
+          bringObjects(request.value, [
+            { contentDigest: address, byteLength: null },
+          ]).pipe(Effect.andThen(trees.read(address)))
+        let tree = yield* directory(request.value.manifestAddress)
+        if (prefix !== "") {
+          for (const name of prefix.split("/")) {
+            const folded = foldedFolderPath(name)
+            const matches = tree.entries.filter(
+              (entry) => foldedFolderPath(entry.name) === folded,
+            )
+            const child = matches[0]
+            if (
+              matches.length !== 1 ||
+              child?.kind !== "directory" ||
+              child.name !== name
+            )
+              return undefined
+            tree = yield* directory(child.tree)
+          }
+        }
+        return tree.entries
+      }).pipe(Effect.mapError(asFolderError))
+
     const ensureVersionTrees = (version: SpaceFolderVersion) =>
       versionRequest(version).pipe(
         Effect.flatMap((request) =>
@@ -797,14 +826,18 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
         ),
       )
 
-    const ensureVersionBlob = (version: SpaceFolderVersion, digest: string) =>
+    const ensureVersionBlob = (
+      version: SpaceFolderVersion,
+      digest: string,
+      byteLength: number | null = null,
+    ) =>
       versionRequest(version).pipe(
         Effect.flatMap((request) =>
           Option.isNone(request) ||
           completeTrees.has(request.value.manifestAddress)
             ? Effect.void
             : bringObjects(request.value, [
-                { contentDigest: digest, byteLength: null },
+                { contentDigest: digest, byteLength },
               ]).pipe(Effect.mapError(asFolderError)),
         ),
       )
@@ -1062,6 +1095,7 @@ export function makeFolderRuntimeContent(scope: FolderRuntimeContextScope) {
       ensureManifestContent,
       ensureSpaceFolderContent,
       ensureManifestPaths,
+      committedDirectory,
       ensureVersionTrees,
       ensureVersionPaths,
       ensureVersionBlob,

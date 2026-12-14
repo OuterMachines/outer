@@ -12,6 +12,7 @@ type BoundedFolderInstructions = {
 type InstructionsHeading = {
   readonly text: string
   readonly start: number
+  readonly line: number
 }
 
 const HEADINGS_NAMED = 40
@@ -32,7 +33,7 @@ function headingsOf(content: string): ReadonlyArray<InstructionsHeading> {
   const headings: Array<InstructionsHeading> = []
   let start = 0
   let fence: string | undefined
-  for (const line of content.split("\n")) {
+  for (const [index, line] of content.split("\n").entries()) {
     const mark = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1]
     if (mark !== undefined) {
       if (fence === undefined) fence = mark
@@ -52,6 +53,7 @@ function headingsOf(content: string): ReadonlyArray<InstructionsHeading> {
               ? `${text.slice(0, HEADING_CHARACTERS)}…`
               : text,
           start,
+          line: index + 1,
         })
     }
     start += encoder.encode(line).byteLength + 1
@@ -70,7 +72,7 @@ function cutPoint(bytes: Uint8Array, room: number) {
 function quoted(headings: ReadonlyArray<InstructionsHeading>) {
   const named = headings
     .slice(0, HEADINGS_NAMED)
-    .map((heading) => `"${heading.text}"`)
+    .map((heading) => `"${heading.text}" (line ${heading.line})`)
     .join(", ")
   return headings.length > HEADINGS_NAMED
     ? `${named} and ${headings.length - HEADINGS_NAMED} more`
@@ -94,7 +96,10 @@ function leftOut(content: string, end: number) {
           `${after.length === 1 ? "the section" : "the sections"} ${quoted(after)}`,
         ]),
   ]
-  return parts.length === 0 ? "" : ` Left out: ${parts.join(", and ")}.`
+  return {
+    text: parts.length === 0 ? "" : ` Left out: ${parts.join(", and ")}.`,
+    hasSections: after.length > 0,
+  }
 }
 
 function folderInstructionsCutNotice(
@@ -105,13 +110,20 @@ function folderInstructionsCutNotice(
   const lines = decoder
     .decode(encoder.encode(file.content).slice(0, end + 1))
     .split("\n").length
-  return `${file.label} is cut: ${file.size - end} of its ${file.size} bytes, from line ${lines} on, do not fit in the ${maxBytes} bytes of AGENTS.md files this Space gives at a time.${leftOut(file.content, end)} They are instructions to follow like those above. Before you change anything, read them from the file: task_files read, path ${file.label}, offset ${lines}.`
+  const omitted = leftOut(file.content, end)
+  const guidance = omitted.hasSections
+    ? `Read only the sections relevant to your task. Use tools.files.task with action "read", path ${file.label}, the section's line number or ${lines} as offset and a small limit.`
+    : `If the omitted part is relevant to your task, use tools.files.task with action "read", path ${file.label}, offset ${lines} and a small limit.`
+  return `${file.label} is cut: ${file.size - end} of its ${file.size} bytes, from line ${lines} on, do not fit in the ${maxBytes} bytes of AGENTS.md files this Space gives at a time.${omitted.text} ${guidance}`
 }
 
 function leftOutWhole(files: ReadonlyArray<FolderInstructionsFile>) {
+  const many = files.length > 1
   return `Not given at all, for the same reason: ${files
     .map((file) => `${file.label} (${file.size} bytes)`)
-    .join(", ")}. Read each before you change anything in its folder.`
+    .join(
+      ", ",
+    )}. Use tools.files.task with action "read" for ${many ? "each file whose folder you work in" : "this file if you work in its folder"}.`
 }
 
 export function boundedFolderInstructions(

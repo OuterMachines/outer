@@ -119,29 +119,27 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "question": {
-                "prompt": "Choose the proof color.",
-                "fields": [
-                  {
-                    "kind": "choice",
-                    "id": "color",
-                    "label": "Color",
-                    "options": [
-                      {
-                        "id": "blue",
-                        "label": "Baby blue"
-                      },
-                      {
-                        "id": "green",
-                        "label": "Green"
-                      }
-                    ]
-                  }
-                ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "question": {
+                  "prompt": "Choose the proof color.",
+                  "fields": [
+                    {
+                      "kind": "choice",
+                      "id": "color",
+                      "label": "Color",
+                      "options": [
+                        { "id": "blue", "label": "Baby blue" },
+                        { "id": "green", "label": "Green" }
+                      ]
+                    }
+                  ]
+                },
+                "text": "Please choose the proof color."
               },
-              "text": "Please choose the proof color."
+              "yield_time_ms": 15000
             }
           }
         ]

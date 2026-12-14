@@ -474,7 +474,7 @@ private func admitSettle(_ machine: VZVirtualMachine, dial: MacTemplateDialInput
 }
 
 @MainActor
-private func settle(
+private func runSettle(
   _ template: MacTemplate,
   cpuCount: Int,
   memoryBytes: UInt64,
@@ -485,25 +485,32 @@ private func settle(
     try VZMacMachineIdentifier().dataRepresentation.write(to: template.machineIdentifier)
   }
   let dial = try await readDialInput()
-  let configuration = try template.configuration(
-    cpuCount: cpuCount,
-    memoryBytes: memoryBytes,
-    auxiliary: VZMacAuxiliaryStorage(url: template.auxiliaryStorage),
-    bootScope: "g1-template",
-    networked: true,
-    attachedDisk: attachedDisk,
-    dialPort: dial.dial.port
+  let (machine, listener) = try await startTemplateMachine(
+    template: template,
+    makeConfiguration: {
+      let configuration = try template.configuration(
+        cpuCount: cpuCount,
+        memoryBytes: memoryBytes,
+        auxiliary: VZMacAuxiliaryStorage(url: template.auxiliaryStorage),
+        bootScope: "g1-template",
+        networked: true,
+        attachedDisk: attachedDisk,
+        dialPort: dial.dial.port
+      )
+      try replaceWithClone(
+        from: guestTools,
+        to: template.root
+          .appendingPathComponent("boot", isDirectory: true)
+          .appendingPathComponent(guestToolsScriptName)
+      )
+      return configuration
+    },
+    attach: { machine in
+      let listener = VisorExecServerDialListener(dial: dial.dial)
+      listener.attach(to: machine)
+      return listener
+    }
   )
-  try replaceWithClone(
-    from: guestTools,
-    to: template.root
-      .appendingPathComponent("boot", isDirectory: true)
-      .appendingPathComponent(guestToolsScriptName)
-  )
-  let machine = VZVirtualMachine(configuration: configuration)
-  let listener = VisorExecServerDialListener(dial: dial.dial)
-  listener.attach(to: machine)
-  try await machine.start()
   report(["event": "guest_dialing"])
   do {
     let guest = try await admitSettle(machine, dial: dial)
@@ -527,6 +534,24 @@ private func settle(
     throw BuilderFailure(description: "The guest did not shut down after settling")
   }
   withExtendedLifetime(listener) {}
+}
+
+@MainActor
+private func settle(
+  _ template: MacTemplate,
+  cpuCount: Int,
+  memoryBytes: UInt64,
+  guestTools: URL,
+  attachedDisk: URL
+) async throws {
+  try await runSettle(
+    template,
+    cpuCount: cpuCount,
+    memoryBytes: memoryBytes,
+    guestTools: guestTools,
+    attachedDisk: attachedDisk
+  )
+  try await waitForTemplateStorageUnlocked(template)
 }
 
 private func endWhenParentEnds() {

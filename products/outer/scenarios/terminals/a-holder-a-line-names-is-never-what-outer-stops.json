@@ -121,7 +121,7 @@
         },
         "match": {
           "messageIncludes": ["[r7pa]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -144,9 +144,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r7p-plant', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); cut -d' ' -f1 \\\"$f/pid\\\" > \\\"$f/r7p-oldhost\\\"; (cd \\\"$f/../../../../../..\\\" && rm -f held-place-servers/secrets/*); R7F=\\\"$f\\\" perl -MPOSIX -e 'exit if fork; POSIX::setsid(); open(my $o, \\\">\\\", \\\"$ENV{R7F}/r7p-sleep.tmp\\\"); print $o $$; close($o); rename(\\\"$ENV{R7F}/r7p-sleep.tmp\\\", \\\"$ENV{R7F}/r7p-sleep\\\"); open(STDIN, \\\"<\\\", \\\"/dev/null\\\"); open(STDOUT, \\\">\\\", \\\"/dev/null\\\"); open(STDERR, \\\">\\\", \\\"/dev/null\\\"); exec(\\\"sleep\\\", \\\"917\\\")'; while [ ! -s \\\"$f/r7p-sleep\\\" ]; do sleep 0.1; done; s=$(cat \\\"$f/r7p-sleep\\\"); b=$(/usr/bin/python3 -c 'import ctypes,struct,sys; l=ctypes.CDLL(\\\"/usr/lib/libSystem.B.dylib\\\"); l.proc_pidinfo.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.c_uint64,ctypes.c_void_p,ctypes.c_int]; b=ctypes.create_string_buffer(136); l.proc_pidinfo(int(sys.argv[1]),3,0,b,136); s,u=struct.unpack_from(\\\"<QQ\\\",b.raw,120); print(\\\"darwin:%d:%d\\\" % (s,u))' \\\"$s\\\"); printf '{\\\"processId\\\":%s,\\\"birthIdentity\\\":\\\"%s\\\"}' \\\"$s\\\" \\\"$b\\\" > \\\"$f/holder.json\\\"; chmod 600 \\\"$f/holder.json\\\"; echo \\\"r7p-planted-$((40+2))\\\"\" })); store('r7pa', id(out[0])); await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r7pa'), for: 'text', text: 'r7p-planted-42', seconds: 15 })); const screen = await tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r7pa'), lines: 12 }); out.push('read ' + JSON.stringify(screen).slice(-900)); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'r7p-plant', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); cut -d' ' -f1 \\\"$f/pid\\\" > \\\"$f/r7p-oldhost\\\"; (cd \\\"$f/../../../../../..\\\" && rm -f held-place-servers/secrets/*); R7F=\\\"$f\\\" perl -MPOSIX -e 'exit if fork; POSIX::setsid(); open(my $o, \\\">\\\", \\\"$ENV{R7F}/r7p-sleep.tmp\\\"); print $o $$; close($o); rename(\\\"$ENV{R7F}/r7p-sleep.tmp\\\", \\\"$ENV{R7F}/r7p-sleep\\\"); open(STDIN, \\\"<\\\", \\\"/dev/null\\\"); open(STDOUT, \\\">\\\", \\\"/dev/null\\\"); open(STDERR, \\\">\\\", \\\"/dev/null\\\"); exec(\\\"sleep\\\", \\\"917\\\")'; while [ ! -s \\\"$f/r7p-sleep\\\" ]; do sleep 0.1; done; s=$(cat \\\"$f/r7p-sleep\\\"); b=$(/usr/bin/python3 -c 'import ctypes,struct,sys; l=ctypes.CDLL(\\\"/usr/lib/libSystem.B.dylib\\\"); l.proc_pidinfo.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.c_uint64,ctypes.c_void_p,ctypes.c_int]; b=ctypes.create_string_buffer(136); l.proc_pidinfo(int(sys.argv[1]),3,0,b,136); s,u=struct.unpack_from(\\\"<QQ\\\",b.raw,120); print(\\\"darwin:%d:%d\\\" % (s,u))' \\\"$s\\\"); printf '{\\\"processId\\\":%s,\\\"birthIdentity\\\":\\\"%s\\\"}' \\\"$s\\\" \\\"$b\\\" > \\\"$f/holder.json\\\"; chmod 600 \\\"$f/holder.json\\\"; echo \\\"r7p-planted-$((40+2))\\\"\" })); store('r7pa', id(out[0])); await call('waited', () => tools.terminals.terminal_wait({ terminal: load('r7pa'), for: 'text', text: 'r7p-planted-42', seconds: 15 })); const screen = await tools.terminals.terminal_read({ terminal: load('r7pa'), lines: 12 }); out.push('read ' + JSON.stringify(screen).slice(-900)); return out.join(' | ') }",
+              "yield_time_ms": 60000
             }
           }
         ]
@@ -349,7 +350,7 @@
         },
         "match": {
           "messageIncludes": ["[r7pb]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -372,9 +373,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'r7p-check', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); s=$(cat \\\"$f/r7p-sleep\\\"); h=$(cat \\\"$f/r7p-oldhost\\\"); if kill -0 \\\"$s\\\" 2>/dev/null; then echo r7p-sleep-alive; else echo r7p-sleep-gone; fi; if kill -0 \\\"$h\\\" 2>/dev/null; then echo r7p-oldhost-alive; else echo r7p-oldhost-gone; fi; kill \\\"$s\\\" 2>/dev/null; rm -f \\\"$f/r7p-sleep\\\" \\\"$f/r7p-oldhost\\\" \\\"$f/holder.json\\\"; echo \\\"r7p-checked-$((40+2))\\\"\" })); store('r7pb', id(out[0])); await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r7pb'), for: 'text', text: 'r7p-checked-42', seconds: 15 })); const screen = await tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r7pb'), lines: 12 }); out.push('read ' + JSON.stringify(screen).slice(-900)); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'r7p-check', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 10 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); s=$(cat \\\"$f/r7p-sleep\\\"); h=$(cat \\\"$f/r7p-oldhost\\\"); if kill -0 \\\"$s\\\" 2>/dev/null; then echo r7p-sleep-alive; else echo r7p-sleep-gone; fi; if kill -0 \\\"$h\\\" 2>/dev/null; then echo r7p-oldhost-alive; else echo r7p-oldhost-gone; fi; kill \\\"$s\\\" 2>/dev/null; rm -f \\\"$f/r7p-sleep\\\" \\\"$f/r7p-oldhost\\\" \\\"$f/holder.json\\\"; echo \\\"r7p-checked-$((40+2))\\\"\" })); store('r7pb', id(out[0])); await call('waited', () => tools.terminals.terminal_wait({ terminal: load('r7pb'), for: 'text', text: 'r7p-checked-42', seconds: 15 })); const screen = await tools.terminals.terminal_read({ terminal: load('r7pb'), lines: 12 }); out.push('read ' + JSON.stringify(screen).slice(-900)); return out.join(' | ') }",
+              "yield_time_ms": 60000
             }
           }
         ]

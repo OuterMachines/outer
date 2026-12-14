@@ -91,7 +91,10 @@
         },
         "match": {
           "messageIncludes": ["[rn]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 8000
       },
@@ -160,9 +163,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('listed', () => tools.mcp__outer__mcp_rex_rex({ args: [\"ls\", \"--json\"] })); await call('sessions', () => tools.mcp__outer__mcp_rex_rex({ args: [\"session\", \"ls\", \"--json\"] })); await call('made', () => tools.mcp__outer__mcp_rex_rex({ args: [\"new\", \"rn-mine\", \"--json\"] })); await call('ran', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"-s\", \"rn-mine\", \"--label\", \"Mine\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rn-in-mine; sleep 600\"] })); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('listed', () => tools.rex.rex({ args: [\"ls\", \"--json\"] })); await call('sessions', () => tools.rex.rex({ args: [\"session\", \"ls\", \"--json\"] })); await call('made', () => tools.rex.rex({ args: [\"new\", \"rn-mine\", \"--json\"] })); await call('ran', () => tools.rex.rex({ args: [\"run\", \"-s\", \"rn-mine\", \"--label\", \"Mine\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rn-in-mine; sleep 600\"] })); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -1,5 +1,9 @@
+import type { PlaceGpusSchema } from "@outer/gate/contracts/place-requirements"
 import { type PlaceDeclaration, placeKey } from "@outer/gate/contracts/place"
-import type { ExecutionConfinementClass } from "@outer/gate/contracts/execution-host"
+import {
+  EXECUTION_DIRECT_NETWORK_DEVICE,
+  type ExecutionConfinementClass,
+} from "@outer/gate/contracts/execution-host"
 import type { OfferedJoinedPlace } from "@outer/gate/contracts/space-places"
 import {
   decodePlaceCapabilityReport,
@@ -12,6 +16,8 @@ import type {
 } from "#outer/execution-host/registry"
 
 type OfferedPlaceReport = {
+  readonly jobGpus?: typeof PlaceGpusSchema.Type
+  readonly offeredDevices?: readonly string[]
   readonly declared: PlaceDeclaration
   readonly pluginId?: string
   readonly computerId: string
@@ -84,6 +90,26 @@ export function offeredPlaceReports(
               : profile.confinementClass,
         }
         if (pluginId !== undefined) report.pluginId = pluginId
+        const source = registration.jobGpus?.(profile)
+        if (report.confinement !== "unconfined") {
+          const gpus = source ? yield* source.inventory : undefined
+          if (gpus) report.jobGpus = gpus
+          else if (
+            prior?.jobGpus &&
+            prior.confinement === profile.confinementClass
+          )
+            report.jobGpus = prior.jobGpus
+        }
+        const devices = profile.placeCapabilities?.devices ?? []
+        const supported = [
+          ...new Set([
+            ...(prior?.offeredDevices ?? []),
+            ...devices.filter(
+              (device) => device !== EXECUTION_DIRECT_NETWORK_DEVICE,
+            ),
+          ]),
+        ].sort()
+        if (supported.length) report.offeredDevices = supported
         if (registration.joined !== undefined)
           report.joined = registration.joined
         offered.set(key, report)

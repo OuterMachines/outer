@@ -1,3 +1,4 @@
+import { SpaceFolderAccessSettings } from "#folder-access"
 import type { SpaceSettingsSection } from "#internal/space-settings-navigation"
 import { Effect, Result, Schema, Types } from "effect"
 import { SpaceIdentityPatchSchema } from "@outer/gate/contracts/spaces"
@@ -14,8 +15,7 @@ import {
   processorAllowed,
   sameExecution,
   roleChoices,
-  routeOwners,
-  ownedByAllowed,
+  spaceModelOptions,
   withSelectionsKept,
   type ExecutionRole,
   type ExecutionChoice,
@@ -133,6 +133,12 @@ export function SpacePolicySettings({
     <Stack gap="normal">
       {section === undefined || section === "general" ? (
         <SpaceAccentColorSettings key={`accent:${space}`} space={space} />
+      ) : null}
+      {section === "general" ? (
+        <SpaceFolderAccessSettings
+          key={"folder-access:" + space}
+          space={space}
+        />
       ) : null}
       <SpacePolicyFields
         key={space}
@@ -382,29 +388,10 @@ export function SpacePolicyFields({
       />
     ) : null
   const defaults = draft ?? setup.defaults ?? allProcessorDefaults
-  const owners = routeOwners(setup)
-  const models = new Map(
-    [...owners].flatMap(([key, owner]) =>
-      ownedByAllowed(defaults, owner.processorIds)
-        ? [
-            [
-              key,
-              {
-                route: owner.route,
-                label: `${owner.label} · ${owner.route.accessProviderId}`,
-              },
-            ] as const,
-          ]
-        : [],
-    ),
+  const { models, selectProcessors, selectModels } = spaceModelOptions(
+    setup,
+    defaults,
   )
-  if (defaults.modelSelection?.mode === "selected")
-    for (const route of defaults.modelSelection.modelRouteRefs)
-      if (!owners.has(modelKey(route)))
-        models.set(modelKey(route), {
-          route,
-          label: `${route.routeId} · ${route.accessProviderId} (unavailable)`,
-        })
   const selectedModels = defaults.modelSelection
   const save = (next: SpaceExecutionDefaults) => {
     const decoded = decodeDefaults(withSelectionsKept(setup, defaults, next))
@@ -415,28 +402,6 @@ export function SpacePolicyFields({
     setValidationError(undefined)
     setDraft(decoded.success)
     onOperation({ kind: "set_defaults", defaults: decoded.success })
-  }
-  const selectProcessors = (processorIds: ReadonlyArray<string>) => {
-    save({
-      ...defaults,
-      processorSelection:
-        processorIds.length === setup.processors.length
-          ? { mode: "all" }
-          : { mode: "selected", processorIds },
-    })
-  }
-  const selectModels = (keys: ReadonlyArray<string>) => {
-    const modelRouteRefs = keys.flatMap((key) => {
-      const model = models.get(key)
-      return model ? [model.route] : []
-    })
-    save({
-      ...defaults,
-      modelSelection:
-        keys.length === models.size
-          ? { mode: "all" }
-          : { mode: "selected", modelRouteRefs },
-    })
   }
   const selectExecution = (
     role: ExecutionRole,
@@ -490,7 +455,7 @@ export function SpacePolicyFields({
             label="Allowed agents"
             selectAllLabel="All agents"
             disabled={pending}
-            onValuesChange={selectProcessors}
+            onValuesChange={(ids) => save(selectProcessors(ids))}
             choices={setup.processors.map((processor) => ({
               value: processor.processorId,
               label: processor.label,
@@ -503,7 +468,7 @@ export function SpacePolicyFields({
             label="Allowed models"
             selectAllLabel="All models"
             disabled={pending || models.size === 0}
-            onValuesChange={selectModels}
+            onValuesChange={(ids) => save(selectModels(ids))}
             choices={[...models].map(([key, model]) => ({
               value: key,
               label: model.label,

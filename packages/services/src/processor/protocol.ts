@@ -108,14 +108,6 @@ export const ProcessorProtocolCapabilitiesSchema = Schema.Struct({
   cancellation: Schema.Boolean,
   structuredToolResults: Schema.Boolean,
   liveCall: Schema.optional(Schema.Boolean),
-  ownCodeMode: Schema.optional(Schema.Boolean),
-  codeModeTool: Schema.optional(Schema.NonEmptyString),
-  codeModeRun: Schema.optional(
-    Schema.Boolean.annotate({
-      description:
-        "Programs in the harness's own code mode reach no shell of the harness, so Outer offers its run tool inside them.",
-    }),
-  ),
   defersTools: Schema.optional(Schema.Boolean),
   promptCacheSeconds: Schema.optional(
     Schema.Int.check(Schema.isGreaterThan(0)).annotate({

@@ -40,6 +40,7 @@ import {
 import type { PlaceJobNotices } from "#outer/execution-host/place-job-notices"
 import {
   claimPlaceProcessDelivery,
+  commandsOfPlacedAttempt,
   heldPlaceProcesses,
   keptCommandOf,
   keptJobsOf,
@@ -76,9 +77,11 @@ export const LocalPlacesKeptNotices = Context.Reference<
   defaultValue: () => Deferred.makeUnsafe<PlaceJobNotices>(),
 })
 
-const LocalPlacesFollowedKept = Context.Reference<Set<string>>(
+type FollowedCommands = Map<string, HeldExecProcess<PlaceError>>
+
+const LocalPlacesFollowedKept = Context.Reference<FollowedCommands>(
   "@outer/distro/LocalPlacesFollowedKept",
-  { defaultValue: () => new Set<string>() },
+  { defaultValue: () => new Map() },
 )
 
 const followedKey = (record: PlaceProcessRecord) =>
@@ -160,6 +163,19 @@ const keptOutput = (record: PlaceProcessRecord) =>
     })
   })
 
+const recoveryGuidance = (
+  record: PlaceProcessRecord,
+  exitJson: string | null,
+) => {
+  if (record.toolCallId === null || !/:bridge:[0-9]+$/u.test(record.toolCallId))
+    return ""
+  const exit = exitJson === null ? Option.none() : decodeExit(exitJson)
+  return Option.isSome(exit) &&
+    (exit.value.exitCode !== null || exit.value.exitSignal !== undefined)
+    ? "The command's exit is now confirmed. Do not repeat it. If the program failed, use a fresh program_run for any remaining work. "
+    : "The command's outcome is unconfirmed. Check its effects before retrying. "
+}
+
 const placeName = (record: PlaceProcessRecord) =>
   record.placeId ?? "this computer's place"
 
@@ -235,7 +251,7 @@ export const keptCallEnded = (
                 ? {}
                 : { exitSignal: ending.exit.exitSignal }),
             }),
-          )}. Its whole output follows:\n${outputText(output)}\n(end of its output)`,
+          )}. ${recoveryGuidance(record, JSON.stringify(ending.exit))}Its whole output follows:\n${outputText(output)}\n(end of its output)`,
     )
   }).pipe(
     Effect.catchCause((cause) =>
@@ -345,7 +361,7 @@ const settledCallSaid = (
         })
       )
         return Option.some(
-          `it was still running when its turn was cut off; it went on in ${where} and ${endedHow(record.exitJson)}, and its whole output follows:\n${outputText(yield* keptOutput(record))}\n(end of its output)`,
+          `it was still running when its turn was cut off; it went on in ${where} and ${endedHow(record.exitJson)}. ${recoveryGuidance(record, record.exitJson)}Its whole output follows:\n${outputText(yield* keptOutput(record))}\n(end of its output)`,
         )
       return record.delivery === "message"
         ? Option.some(
@@ -437,6 +453,7 @@ const placeExitOf = (exitJson: string | null): PlaceExit => {
 export const keptCommandRead = (
   database: SqliteGatewayDatabaseService,
   input: {
+    readonly exact?: PlaceProcessRecord
     readonly taskId: string
     readonly toolCallId: string
     readonly placeId: string
@@ -498,6 +515,7 @@ export const keptCommandRead = (
 export const keptCommandStatus = (
   database: SqliteGatewayDatabaseService,
   input: {
+    readonly exact?: PlaceProcessRecord
     readonly taskId: string
     readonly toolCallId: string
     readonly placeId: string
@@ -521,6 +539,44 @@ export const keptCommandStatus = (
     ),
     Effect.orElseSucceed(() => Option.none<KeptCommandRead>()),
   )
+
+export const confirmKeptCommandStop = (
+  database: SqliteGatewayDatabaseService,
+  input: { readonly taskId: string; readonly placeId: string },
+) =>
+  Effect.gen(function* () {
+    const record = yield* keptCommandOf(database, {
+      taskId: input.taskId,
+      toolCallId: "command",
+    })
+    if (!record || record.placeId !== input.placeId) return false
+    return yield* confirmKeptProcessStop(record)
+  }).pipe(Effect.orElseSucceed(() => false))
+
+export const hostedCommandRecord = (
+  database: SqliteGatewayDatabaseService,
+  input: {
+    readonly taskId: string
+    readonly placeId: string
+    readonly attemptId: string
+    readonly matches: (toolCallId: string | null) => boolean
+  },
+) =>
+  Effect.gen(function* () {
+    const matches = (yield* commandsOfPlacedAttempt(database, input)).filter(
+      (record) => input.matches(record.toolCallId),
+    )
+    return matches.length === 1 ? matches[0] : undefined
+  }).pipe(Effect.orElseSucceed(() => undefined))
+
+export const confirmKeptProcessStop = (record: PlaceProcessRecord) =>
+  Effect.gen(function* () {
+    if (record.state === "exited") return true
+    if (record.state !== "running" && record.state !== "jobs") return false
+    const held = (yield* LocalPlacesFollowedKept).get(followedKey(record))
+    if (held) yield* stopHeldExecProcess(held)
+    return false
+  })
 
 type KeeperDependencies = {
   readonly database: SqliteGatewayDatabaseService
@@ -861,7 +917,7 @@ const keeperWith = (
       if (refs.has(record.processRef)) return
       refs.add(record.processRef)
       const kept = yield* LocalPlacesFollowedKept
-      kept.add(followedKey(record))
+      kept.set(followedKey(record), heldOf(instance, record.processRef))
       yield* Effect.forkIn(
         provided(follow(instance, record)),
         dependencies.scope,
@@ -904,6 +960,8 @@ const keeperWith = (
       }
       if (refs.has(record.processRef)) return
       refs.add(record.processRef)
+      const kept = yield* LocalPlacesFollowedKept
+      kept.set(followedKey(record), heldOf(instance, record.processRef))
       yield* Effect.forkIn(
         provided(keepJobs(instance, record)),
         dependencies.scope,

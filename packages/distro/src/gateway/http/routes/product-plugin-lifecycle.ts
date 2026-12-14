@@ -32,12 +32,16 @@ import { prepareSpaceMcpServersTurnedOn } from "#outer/apps/services/mcp-runtime
 import { decodeRequest } from "#outer/gateway/http/request-decode"
 import { changePersonalMarketplaces } from "#outer/plugins/personal-marketplaces"
 import {
+  forbidden,
   ok,
   readJsonBody,
   refusal,
   unauthorized,
 } from "#outer/gateway/http/responses"
 import { accountsNotAllowed } from "#outer/plugins/account-families"
+import { isPersonalDevice } from "#outer/gateway/http/paired-device-operations"
+import { personIsActiveAdmin } from "#outer/users/repository"
+import { requiredAppRouteAllowed } from "#outer/gateway/http/routes/public-apps/access"
 import { requireActiveAdmin } from "#outer/gateway/http/routes/authorization"
 import {
   applyProductPluginMutation,
@@ -53,6 +57,28 @@ import {
 import type { GatewayAuthContext } from "@outer/gate"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
 import type { SeatMutationActor } from "#outer/fleet/seat-mutation-service"
+
+function requirePluginAdmin(context: GatewayRouteContext, action: string) {
+  const { auth } = context
+  if (
+    !auth ||
+    !isPersonalDevice(auth) ||
+    !auth.appScopes?.includes("product-plugins.manage") ||
+    !requiredAppRouteAllowed(context)
+  )
+    return requireActiveAdmin(context, action)
+  return personIsActiveAdmin(auth.personId).pipe(
+    Effect.map((admin) =>
+      admin
+        ? null
+        : forbidden(
+            context.request,
+            context.options,
+            "An administrator must manage these plugins.",
+          ),
+    ),
+  )
+}
 
 function encodeSnapshot(snapshot: ProductPluginLifecycleSnapshot) {
   const encoded: Types.Mutable<ProductPluginLifecycleSnapshot> = {
@@ -127,7 +153,7 @@ function listPluginFolders(context: GatewayRouteContext) {
 function changePluginFolders(context: GatewayRouteContext) {
   return lifecycleRoute(context, (auth) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.folders.change",
       )
@@ -183,7 +209,7 @@ function productPluginNames(context: GatewayRouteContext) {
 function updateProductPlugins(context: GatewayRouteContext) {
   return lifecycleRoute(context, (auth, service) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.updates",
       )
@@ -228,7 +254,7 @@ function editProductPluginCopy(input: GatewayRouteInput) {
 function productPluginUpdateHistory(context: GatewayRouteContext) {
   return lifecycleRoute(context, (_auth, service) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.updateHistory",
       )
@@ -241,7 +267,7 @@ function productPluginUpdateHistory(context: GatewayRouteContext) {
 function rollbackProductPlugin(context: GatewayRouteContext) {
   return lifecycleRoute(context, (auth, service) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.rollback",
       )
@@ -267,7 +293,7 @@ function rollbackProductPlugin(context: GatewayRouteContext) {
 function changeProductPluginMarketplaces(context: GatewayRouteContext) {
   return lifecycleRoute(context, (auth, service) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.marketplaces.change",
       )
@@ -292,7 +318,7 @@ function changeProductPluginMarketplaces(context: GatewayRouteContext) {
 function refreshProductPluginMarketplaces(context: GatewayRouteContext) {
   return lifecycleRoute(context, (auth, service) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.marketplaces.refresh",
       )
@@ -313,7 +339,7 @@ function refreshProductPluginMarketplaces(context: GatewayRouteContext) {
 function downloadProductPlugins(context: GatewayRouteContext) {
   return lifecycleRoute(context, (auth, service) =>
     Effect.gen(function* () {
-      const denied = yield* requireActiveAdmin(
+      const denied = yield* requirePluginAdmin(
         context,
         "productPlugins.downloads",
       )

@@ -1,6 +1,10 @@
 import { readFirstAccountSetupCode } from "#outer/gateway/http/first-account-setup-code"
 import { spawnBunProcess } from "@outer/process-environment/native"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayTraceSettings,
+  gatewayVolumeSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { spawn } from "@outer/process-environment/native"
 
 import { randomBytes, randomUUID } from "node:crypto"
@@ -776,6 +780,8 @@ function gatewayEnvironment(input: {
     }
     const environment: NodeJS.ProcessEnv = {
       ...baseEnvironment,
+      ...gatewayVolumeSettings(process.env),
+      ...gatewayTraceSettings(process.env),
       OUTER_BOOT_ENV_CONTRACT: "self-host",
       OUTER_GATEWAY_HOST: input.host,
       OUTER_GATEWAY_HOST_LIFETIME: input.lifetimeKind,

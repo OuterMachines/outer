@@ -10,7 +10,7 @@ import {
   SpaceFolderIdSchema,
   type SpaceFolderVersionRef,
 } from "@outer/gate/contracts/space-folders"
-import { Cause, Effect, Option, Schema } from "effect"
+import { Cause, Duration, Effect, Option, Schema } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import {
@@ -27,6 +27,8 @@ import {
 import type { SpaceFolderRuntimeServiceApi } from "#outer/folders/service"
 import type { FolderRuntimeMergesScope } from "#outer/folders/service/merges"
 import * as Crypto from "@outer/utils/crypto"
+
+const CHANGED_PATHS_FALLBACK_WITHIN = Duration.seconds(20)
 
 export function makeFolderRuntimeVersions(scope: FolderRuntimeMergesScope) {
   const {
@@ -282,7 +284,30 @@ export function makeFolderRuntimeVersions(scope: FolderRuntimeMergesScope) {
                 ).pipe(Effect.as(Option.none<ReadonlyArray<string>>())),
           ),
           Effect.catch(() =>
-            changeSetPaths({ folder, before: before.ref, after: after.ref }),
+            changeSetPaths({
+              folder,
+              before: before.ref,
+              after: after.ref,
+            }).pipe(
+              Effect.timeoutOption(CHANGED_PATHS_FALLBACK_WITHIN),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    Effect.logWarning(
+                      "Reading the fallback change set to list changed paths between two Folder versions took too long.",
+                      {
+                        folderId,
+                        beforeVersionId,
+                        afterVersionId,
+                        waitedMs: Duration.toMillis(
+                          CHANGED_PATHS_FALLBACK_WITHIN,
+                        ),
+                      },
+                    ).pipe(Effect.as(Option.none<ReadonlyArray<string>>())),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            ),
           ),
           Effect.mapError(changedPathsUnread(folderId)),
           Effect.withSpan("folder_change.read_changed_paths"),

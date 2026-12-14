@@ -28,6 +28,10 @@ type PlaceDriverClientHost = {
     request: PlaceDriverHostRequest<"runtime-pack.execute">,
   ) => Effect.Effect<PlaceDriverHostReply<"runtime-pack.execute">, PlaceError>
   readonly accountSecret: Effect.Effect<string | null, PlaceError>
+  readonly accountSettings: Effect.Effect<
+    Readonly<Record<string, Schema.Json>> | null,
+    PlaceError
+  >
   readonly dialIn: (
     request: PlaceDriverHostRequest<"place.dial-in">,
   ) => Effect.Effect<PlaceDriverHostReply<"place.dial-in">, PlaceError>
@@ -140,6 +144,11 @@ export const openPlaceDriverClient = (input: {
       ),
       "account.secret": answerHost("account.secret", () =>
         input.host.accountSecret.pipe(Effect.map((secret) => ({ secret }))),
+      ),
+      "account.settings": answerHost("account.settings", () =>
+        input.host.accountSettings.pipe(
+          Effect.map((settings) => ({ settings })),
+        ),
       ),
       "place.dial-in": answerHost("place.dial-in", input.host.dialIn),
       "place.dial-in.connected": answerHost(

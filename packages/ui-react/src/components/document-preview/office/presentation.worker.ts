@@ -16,6 +16,7 @@ import type {
   SlideMethods,
   SlidePainted,
   SlideSummary,
+  SlideTarget,
 } from "#internal/office-preview/slide-protocol"
 import { deckText } from "#internal/office-preview/slide-text"
 import {
@@ -100,7 +101,68 @@ serveWorker<SlideMethods>({
       : painted
   },
   vectors: (input) => required().vectors(input),
+  targets: (input) => required().targets(input.index),
 })
+
+const primitiveText = (primitive: SlidePrimitive) =>
+  primitive.kind === "textBox"
+    ? primitive.paragraphs
+        .map((paragraph) => paragraph.runs.map((run) => run.text).join(""))
+        .join("\n")
+        .trim()
+    : ""
+
+const primitiveTarget = (
+  primitive: SlidePrimitive,
+): Pick<SlideTarget, "kind" | "name"> | undefined => {
+  if (primitive.kind === "textBox") {
+    const text = primitiveText(primitive)
+    return text.length === 0 ? undefined : { kind: "text", name: text }
+  }
+  if (primitive.kind === "image") {
+    return { kind: "picture", name: primitive.name }
+  }
+  if (primitive.kind === "table" || primitive.kind === "chart") {
+    return { kind: primitive.kind, name: primitive.label || primitive.name }
+  }
+  if (primitive.kind === "placeholder") {
+    return { kind: "placeholder", name: primitive.label ?? primitive.name }
+  }
+  return { kind: "shape", name: primitive.name }
+}
+
+const rotatedBounds = (primitive: SlidePrimitive) => {
+  const radians = ((primitive.transform?.rotationDeg ?? 0) * Math.PI) / 180
+  const cos = Math.abs(Math.cos(radians))
+  const sin = Math.abs(Math.sin(radians))
+  const width = primitive.w * cos + primitive.h * sin
+  const height = primitive.w * sin + primitive.h * cos
+  return {
+    x: primitive.x + primitive.w / 2 - width / 2,
+    y: primitive.y + primitive.h / 2 - height / 2,
+    width,
+    height,
+  }
+}
+
+function slideTargets(list: SlideDisplayList): ReadonlyArray<SlideTarget> {
+  if (list.width <= 0 || list.height <= 0) return []
+  return list.primitives.flatMap((primitive) => {
+    const described = primitiveTarget(primitive)
+    if (!described) return []
+    const bounds = rotatedBounds(primitive)
+    if (bounds.width <= 0 || bounds.height <= 0) return []
+    return [
+      {
+        ...described,
+        left: bounds.x / list.width,
+        top: bounds.y / list.height,
+        width: bounds.width / list.width,
+        height: bounds.height / list.height,
+      },
+    ]
+  })
+}
 
 function required(): Deck {
   if (!state.deck) throw new Error("The worker holds no deck")
@@ -178,6 +240,10 @@ function createDeck(
   }
 
   return {
+    targets: async (index: number): Promise<ReadonlyArray<SlideTarget>> => {
+      const laid = await frame(index)
+      return laid ? slideTargets(laid) : []
+    },
     paint: async (
       index: number,
       density: number,

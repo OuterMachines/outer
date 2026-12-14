@@ -115,7 +115,6 @@ export interface ExecutorConfiguration {
   readonly tools: ReadonlyArray<ExecutorToolSpec>
   readonly nativeTools: ReadonlyArray<string>
   readonly hostingPlaces?: ReadonlyArray<string>
-  readonly ownCodeMode: boolean
   readonly settings: ProcessorHarnessSettings
   readonly approval: HarnessApproval
   readonly attemptApiEnvironment?: Readonly<Record<string, string>>
@@ -128,6 +127,18 @@ export interface ExecutorToolCall {
   readonly toolCallId: string
   readonly arguments: unknown
   readonly signal: AbortSignal
+}
+
+interface ExecutorWorkspace<Session> {
+  readonly enabled?: (
+    name: string,
+    settings: ProcessorHarnessSettings,
+  ) => boolean
+  readonly methods: Readonly<Record<string, string>>
+  invoke(
+    session: Session,
+    call: ExecutorToolCall & { readonly parentToolCallId: string },
+  ): Promise<ExecutorToolResult>
 }
 
 export type ExecutorMcpMessage = Schema.Schema.Type<typeof Schema.Json>
@@ -180,20 +191,20 @@ function outerToolNamesText(
   renamed: ReadonlyArray<ExecutorToolSpec>,
   spelled: (name: string) => string,
 ) {
-  const opening = `Outer's tools reach you through its MCP server "${OUTER_MCP_SERVER_NAME}"`
+  const opening = `Outer MCP server "${OUTER_MCP_SERVER_NAME}"`
   const prefix = sharedToolNamePrefix(renamed, spelled)
   const ruled = renamed.filter(
     (tool) => spelled(tool.name) === `${prefix}${tool.name}`,
   )
   const example = ruled[0]
   if (prefix === undefined || example === undefined)
-    return `${opening}, so where these instructions name one of them, call it by the name you have it under: ${toolNameList(renamed, spelled)}.`
+    return `${opening} names Outer tools: ${toolNameList(renamed, spelled)}.`
   const otherwise = renamed.filter((tool) => !ruled.includes(tool))
   return [
-    `${opening}, and each one you have from it is named with ${prefix} before the name these instructions use: ${example.name} is ${prefix}${example.name}.`,
+    `${opening} prefixes Outer tools with \`${prefix}\` (e.g. \`${example.name}\` -> \`${prefix}${example.name}\`).`,
     ...(otherwise.length === 0
       ? []
-      : [`These are named otherwise: ${toolNameList(otherwise, spelled)}.`]),
+      : [`Exceptions: ${toolNameList(otherwise, spelled)}.`]),
   ].join(" ")
 }
 
@@ -319,6 +330,9 @@ export interface ExecutorPorts {
   ) => Promise<ProcessorHarnessLocalEndpoint>
   readonly model?: ProcessorHarnessModelTransportRuntime
   readonly callTool: (call: ExecutorToolCall) => Promise<ExecutorToolResult>
+  readonly shownToolResult: (
+    result: ExecutorToolResult,
+  ) => Promise<ExecutorToolResult>
   readonly authorizeNativeTool: (
     request: ProcessorHarnessNativeToolRequest,
   ) => Promise<ProcessorHarnessNativeToolDecision>
@@ -347,6 +361,75 @@ export interface ExecutorPorts {
     readonly text: string
     readonly woke?: true
   }) => Promise<boolean>
+}
+
+const workspaceArguments = Schema.decodeUnknownOption(
+  Schema.StructWithRest(
+    Schema.Struct({ place: Schema.optional(Schema.NonEmptyString) }),
+    [Schema.Record(Schema.String, Schema.Json)],
+  ),
+)
+
+export function workspaceRefusal(reason: string) {
+  const message = "tool_refused: " + reason
+  return {
+    content: [{ type: "text", text: message }],
+    details: { message },
+    isError: true,
+  }
+}
+
+export async function invokeWorkspaceTool(
+  ports: Pick<
+    ExecutorPorts,
+    | "places"
+    | "authorizeNativeTool"
+    | "recordNativeToolResult"
+    | "hookNativeToolResult"
+  >,
+  call: ExecutorToolCall,
+  invoke: (
+    args: Readonly<Record<string, Schema.Json>>,
+    place: string,
+  ) => Promise<ExecutorToolResult>,
+  approval?: "edit",
+): Promise<ExecutorToolResult> {
+  const decoded = workspaceArguments(call.arguments)
+  if (Option.isNone(decoded))
+    return workspaceRefusal("Check the workspace arguments and Place name.")
+  const { place: named, ...args } = decoded.value
+  const place = named ?? ports.places?.defaultPlace
+  if (!place)
+    return workspaceRefusal(
+      "Choose an available Place for this workspace operation.",
+    )
+  const { name: toolName, toolCallId, signal } = call
+  if (signal.aborted) return workspaceRefusal("The operation was canceled.")
+  const decision = await ports.authorizeNativeTool({
+    toolName,
+    toolCallId,
+    ...(approval === "edit" ? { placeId: place } : { place }),
+    arguments: args,
+    runsChangedInput: true,
+    returnsChangedResult: true,
+  })
+  if (decision.decision !== "allow")
+    return workspaceRefusal(
+      "Workspace access denied. Check the Folder and Place permissions.",
+    )
+  let result: ExecutorToolResult
+  try {
+    if (signal.aborted) return workspaceRefusal("The operation was canceled.")
+    result = await invoke(decision.changedArguments ?? args, place)
+  } finally {
+    await ports.recordNativeToolResult({ toolCallId })
+  }
+  const hooked = await ports.hookNativeToolResult({ toolCallId, result })
+  if (hooked.kind === "failed")
+    return workspaceRefusal(
+      "A workspace result hook failed. Check the operation before retrying.",
+    )
+  return hooked.kind === "changed" ? hooked.result : result
 }
 
 export interface ExecutorTurnInput {
@@ -390,6 +473,7 @@ export interface ExecutorSteer {
 }
 
 export interface ExecutorHostConfiguration {
+  readonly options?: ProcessorHarnessSettings["options"]
   readonly model?: {
     readonly id: string
     readonly input: ReadonlyArray<string>
@@ -447,6 +531,7 @@ export interface ExecutorDefinition<Session = unknown, Host = unknown> {
   readonly version?: string
   readonly runsWithoutModel?: true
   readonly messageMediaTypes?: ReadonlyArray<string>
+  readonly workspace?: ExecutorWorkspace<Session>
   readonly startsBeforePrompt?: true
   readonly readsFolderInstructions?: true
   readonly steersTakenEnterTheTurn?: true

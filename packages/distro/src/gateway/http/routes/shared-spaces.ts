@@ -1,3 +1,11 @@
+import {
+  RoomFolderReadSchema,
+  type SpaceResourceFailure,
+} from "@outer/gate/contracts/space-resources"
+import {
+  roomResources,
+  roomFolderContent,
+} from "#outer/spaces/shared-rooms/shared-resource-view"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   TaskControlRequestSchema,
@@ -55,6 +63,7 @@ import * as Crypto from "@outer/utils/crypto"
 import * as NodeCrypto from "@outer/utils/node-crypto"
 import { runSocketRaw } from "@outer/utils/socket"
 import { eq } from "drizzle-orm"
+import { SPACE_SHARING_DEVICE_SCOPES } from "@outer/gate/contracts/app-management"
 import {
   Deferred,
   Effect,
@@ -156,6 +165,12 @@ import {
 import { TaskQueryService } from "#outer/task/queries/service"
 import { viewerVisibleTask } from "#outer/task/queries/viewer-visible-task"
 
+import {
+  isPersonalDevice,
+  deviceRequestedScopes,
+} from "#outer/gateway/http/paired-device-operations"
+import { requiredAppRouteAllowed } from "#outer/gateway/http/routes/public-apps/access"
+
 const strict = { onExcessProperty: "error" } as const
 const ROOM_TICKET_SUBPROTOCOL_PREFIX = "outer.room-ticket.v1."
 const ROOM_TASK_EVENT_TYPES: ReadonlySet<string> = new Set([
@@ -172,31 +187,46 @@ const AttemptsCursorJson = Schema.fromJsonString(
   Schema.Struct({ attemptsBefore: Schema.String }),
 )
 
-function requireOwnerPersonSession(context: GatewayRouteInput) {
-  const { request, options } = context
-  if (!context.auth) {
-    return {
-      ok: false as const,
-      response: unauthorized(request, options, "Authentication is required."),
+const requireSharingAccess = (context: GatewayRouteInput) =>
+  Effect.gen(function* () {
+    const { request, options, auth } = context
+    if (!auth)
+      return {
+        ok: false as const,
+        response: unauthorized(request, options, "Authentication is required."),
+      }
+    if (
+      isPersonalDevice(auth) &&
+      auth.appConnectionId &&
+      requiredAppRouteAllowed(context)
+    ) {
+      if (yield* deviceRequestedScopes(auth, SPACE_SHARING_DEVICE_SCOPES))
+        return { ok: true as const, personId: auth.personId }
+      return {
+        ok: false as const,
+        response: forbidden(
+          request,
+          options,
+          "Pair this phone again on this computer to enable Space sharing.",
+        ),
+      }
     }
-  }
-  if (
-    context.auth.authPrincipal === "computer_token" ||
-    context.auth.authPrincipal === "app_token" ||
-    context.auth.authPrincipal === "room_token" ||
-    context.auth.apiGrant !== undefined
-  ) {
-    return {
-      ok: false as const,
-      response: forbidden(
-        request,
-        options,
-        "Only a person with their own session may manage shared Spaces.",
-      ),
-    }
-  }
-  return { ok: true as const, personId: context.auth.personId }
-}
+    if (
+      auth.authPrincipal === "computer_token" ||
+      auth.authPrincipal === "app_token" ||
+      auth.authPrincipal === "room_token" ||
+      auth.apiGrant !== undefined
+    )
+      return {
+        ok: false as const,
+        response: forbidden(
+          request,
+          options,
+          "Only the signed-in person or their approved phone can manage shared Spaces.",
+        ),
+      }
+    return { ok: true as const, personId: auth.personId }
+  })
 
 function inviteErrorResponse(
   context: GatewayRouteContext,
@@ -330,6 +360,25 @@ function withRoomSession<R>(
       role: auth.roomSession.role,
     })
   })
+}
+
+function roomResourceResponse<A, R>(
+  input: GatewayRouteInput,
+  read: Effect.Effect<A, SpaceResourceFailure, R>,
+) {
+  return read.pipe(
+    Effect.match({
+      onFailure: (error) =>
+        error.code === "unavailable" || error.code === "unsupported"
+          ? refusal(input.request, input.options, {
+              status: 503,
+              code: "unavailable",
+              message: "Shared Folder permissions cannot be confirmed.",
+            })
+          : notFound(input.request, input.options),
+      onSuccess: (answer) => ok(input.request, input.options, answer),
+    }),
+  )
 }
 
 function roomTaskResponse(input: {
@@ -605,7 +654,7 @@ function roomSocketHandler(context: GatewayRouteInput) {
 export const sharedSpaceOperations = {
   "users.me.spaces.sharing.get": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaceRef = routeParameter(input, "spaceSlug")
       return yield* getSharedSpaceSharingOverview({
@@ -621,7 +670,7 @@ export const sharedSpaceOperations = {
 
   "users.me.spaces.invites.create": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaceRef = routeParameter(input, "spaceSlug")
       const body = yield* decodeRequest(
@@ -643,7 +692,7 @@ export const sharedSpaceOperations = {
 
   "users.me.spaces.invites.revoke": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaceRef = routeParameter(input, "spaceSlug")
       const inviteId = routeParameter(input, "inviteId")
@@ -661,7 +710,7 @@ export const sharedSpaceOperations = {
 
   "users.me.spaces.members.update": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaceRef = routeParameter(input, "spaceSlug")
       const memberPersonId = routeParameter(input, "memberId")
@@ -684,7 +733,7 @@ export const sharedSpaceOperations = {
 
   "users.me.sharedSpaces.list": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaces = yield* listJoinedSharedSpaces(caller.personId)
       return ok(input.request, input.options, { spaces })
@@ -692,7 +741,7 @@ export const sharedSpaceOperations = {
 
   "users.me.sharedSpaces.join": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const body = yield* decodeRequest(
         JoinedSharedSpaceJoinInputSchema,
@@ -720,7 +769,7 @@ export const sharedSpaceOperations = {
 
   "users.me.sharedSpaces.leave": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaceRef = routeParameter(input, "spaceId")
       return yield* leaveJoinedSharedSpace({
@@ -745,7 +794,7 @@ export const sharedSpaceOperations = {
 
   "users.me.sharedSpaces.accounts.list": (input) =>
     Effect.gen(function* () {
-      const caller = requireOwnerPersonSession(input)
+      const caller = yield* requireSharingAccess(input)
       if (!caller.ok) return caller.response
       const spaceRef = routeParameter(input, "spaceId")
       const joined = yield* findJoinedRemoteSpaceRow(caller.personId, spaceRef)
@@ -859,6 +908,25 @@ export const sharedSpaceNonApiRoutes = {
           updatedAt: space.updatedAt,
         }
         return ok(input.request, input.options, summary)
+      }),
+    ),
+
+  "sharedSpaces.rooms.resources": (input) =>
+    withRoomSession(input, {}, ({ auth }) =>
+      roomResourceResponse(input, roomResources(auth)),
+    ),
+
+  "sharedSpaces.rooms.resources.read": (input) =>
+    withRoomSession(input, {}, ({ auth }) =>
+      Effect.gen(function* () {
+        const body = yield* decodeRequest(
+          RoomFolderReadSchema,
+          strict,
+        )(yield* readJsonBody(input.request))
+        return yield* roomResourceResponse(
+          input,
+          roomFolderContent(auth, body.request),
+        )
       }),
     ),
 
@@ -1426,9 +1494,11 @@ export const sharedSpaceNonApiRoutes = {
 
         let verb: TaskVerbCommand
         let reopen = false
+        let clientMessageId: string | undefined
         if (action === "turn") {
           const turn = yield* decodeRequest(TaskTurnRequestSchema, strict)(body)
           reopen = turn.reopen === true
+          clientMessageId = turn.clientMessageId
           verb = {
             ...fields,
             kind: "task.turn",
@@ -1467,6 +1537,7 @@ export const sharedSpaceNonApiRoutes = {
             taskId,
             key: verb.commandId,
             text: verb.text,
+            ...(clientMessageId === undefined ? {} : { clientMessageId }),
           }).pipe(Effect.result)
           if (Result.isFailure(reopened)) {
             return reopened.failure instanceof ThreadOpen

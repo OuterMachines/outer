@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[rl]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -85,8 +85,12 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -108,7 +112,7 @@
           "$binding": "rl-task"
         },
         "match": {
-          "messageIncludes": ["Rex on "]
+          "messageIncludes": ["Rex on ", "status: completed"]
         },
         "timeoutMs": 6000
       },
@@ -139,7 +143,7 @@
           "select": "/data/items",
           "filter": {
             "pointer": "/name",
-            "equals": "places"
+            "equals": "program_run"
           }
         },
         "pointer": "/0/outputs/result",
@@ -155,6 +159,18 @@
           "expect": {
             "contains": "Rex on "
           }
+        },
+        {
+          "pointer": "/0/outputs/program/status",
+          "expect": { "equals": "completed" }
+        },
+        {
+          "pointer": "/0/outputs/program/operations/0/name",
+          "expect": { "equals": "tools.places.list" }
+        },
+        {
+          "pointer": "/0/outputs/program/operations/0/status",
+          "expect": { "equals": "completed" }
         }
       ]
     },
@@ -167,9 +183,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "console.log(JSON.stringify(await tools.mcp__outer__mcp_rex_rex_look({\"op\": \"skill_show\"})))"
+              "source": "export default async function main() { return await tools.rex.rex_look({\"op\": \"skill_show\"}) }",
+              "yield_time_ms": 15000
             }
           }
         ]

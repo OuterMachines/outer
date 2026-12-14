@@ -19,7 +19,7 @@ import {
 } from "@outer/utils/canonical-json"
 import { Effect, Option, Schema } from "effect"
 import { outerServerSettings } from "#outer/database/identity-auth-schema"
-import { latestByComputer } from "#outer/execution-host/computer-places"
+import { latestByComputer } from "#outer/execution-host/latest-by-computer"
 import { announceAnotherComputersPlacesChanged } from "#outer/execution-host/offered-places-announcement"
 import {
   type PlaceVmFact,

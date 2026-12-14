@@ -80,15 +80,22 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "wake check without wake",
-              "to": {
-                "kind": "conversation",
-                "taskId": {
-                  "$binding": "rcv-message"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "wake check without wake",
+                "to": {
+                  "kind": "conversation",
+                  "taskId": {
+                    "$binding": "rcv-message"
+                  }
                 }
-              }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -110,7 +117,7 @@
         "match": {
           "messageIncludes": [
             "Wake check child sends two messages.",
-            "it went to the Task they talk to"
+            "\"kind\": \"message_sent\""
           ]
         },
         "timeoutMs": 20000
@@ -121,6 +128,38 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"conversation\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "ww-child"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
           }
         }
       ]
@@ -209,16 +248,23 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "wake check with wake",
-              "to": {
-                "kind": "conversation",
-                "taskId": {
-                  "$binding": "rcv-message"
-                }
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "wake check with wake",
+                "to": {
+                  "kind": "conversation",
+                  "taskId": {
+                    "$binding": "rcv-message"
+                  }
+                },
+                "wake": true
               },
-              "wake": true
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -315,7 +361,7 @@
         "match": {
           "messageIncludes": [
             "Wake check child sends two messages.",
-            "it went to the Task they talk to"
+            "\"kind\": \"message_sent\""
           ]
         },
         "timeoutMs": 20000
@@ -326,6 +372,38 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"conversation\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "ww-child"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
           }
         }
       ]

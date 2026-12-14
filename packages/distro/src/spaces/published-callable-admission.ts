@@ -1,3 +1,4 @@
+import { currentDynamicEntries } from "#outer/apps/dynamic-tool-identity"
 import {
   formatOuterAddress,
   parseOuterAddress,
@@ -57,7 +58,7 @@ export function instantiateCallableAdmissionPolicy(input: {
 }): SpaceCallableAdmissionPolicy {
   return {
     ...input.policy,
-    entries: input.policy.entries.map((entry) => ({
+    entries: currentDynamicEntries(input.policy.entries).map((entry) => ({
       ...entry,
       address: replaceLocalIdentity({
         address: entry.address,

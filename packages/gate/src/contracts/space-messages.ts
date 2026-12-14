@@ -30,16 +30,14 @@ import {
   SpaceVmCountSchema,
   SpaceVmPlaceSchema,
   SpaceVmDiskBytesSchema,
+  PlaceGpuIdSchema,
+  PlaceGpusSchema,
   SpaceVmSizeSchema,
 } from "@outer/gate/contracts/place-requirements"
 import { FolderInstructionsMaxBytesSchema } from "@outer/gate/contracts/folder-instructions"
 import { GatewayProviderAuthStepSchema } from "@outer/gate/contracts/users-auth"
 import { ContextIdentityOwnerPrincipalRefSchema } from "@outer/gate/contracts/owner-principal"
 import { ComputerReadinessSchema } from "@outer/gate/contracts/computer-pairing"
-import {
-  ManagerComputersSchema,
-  SpaceManagerComputerViewSchema,
-} from "@outer/gate/contracts/manager-computers"
 
 export const PLACE_ADMINISTRATOR_SCHEMA_VERSION =
   "place-administrator.v1" as const
@@ -176,17 +174,16 @@ export const SpaceMessageActionOperationSchema = Schema.Union([
       "Sets the order a Task with no place of its own is placed in: the first place that can take it runs it, so the first is the Space's default. Attached places left out follow in their current order.",
   }),
   Schema.Struct({
-    kind: Schema.Literal("set_manager_computers"),
-    managerComputers: ManagerComputersSchema,
-  }).annotate({
-    description:
-      "Sets the computers this Space's Tasks think on, in order: lead for whichever of the owner's computers leads them, or a computer by its id. The first that can be reached holds the Tasks' seats and runs their harnesses; a Task moves down the list only when the computer it is on fails, and back up only while it is idle, once the computer above has stayed reachable for 10 minutes. Only the Space's owner sets it.",
-  }),
-  Schema.Struct({
     kind: Schema.Literal("configure_place"),
     placeId: PlaceIdSchema,
     computer: Schema.optional(NonEmptyString),
     network: Schema.optional(SpaceNetworkPostureSchema),
+    jobGpu: Schema.optional(
+      Schema.NullOr(PlaceGpuIdSchema).annotate({
+        description:
+          "Allow independent commands that request a GPU to use this Place's selected device in this Space. Use a device from jobGpus. Absent keeps the setting and null switches it off. Access is off by default.",
+      }),
+    ),
     vmSize: Schema.optional(Schema.NullOr(SpaceVmSizeSchema)),
     vmDiskBytes: Schema.optional(
       Schema.NullOr(SpaceVmDiskBytesSchema).annotate({
@@ -346,6 +343,7 @@ export type SpaceExecutionSettingsWarning =
   typeof SpaceExecutionSettingsWarningSchema.Type
 
 export const SpacePlaceViewSchema = Schema.Struct({
+  offeredDevices: Schema.optionalKey(Schema.Array(NonEmptyString)),
   permissions: Schema.optional(
     Schema.Struct({
       choice: SpacePermissionChoiceSchema,
@@ -379,6 +377,8 @@ export const SpacePlaceViewSchema = Schema.Struct({
     description:
       "Why this place cannot take the Direct network on its computer; configure_place refuses Direct for it with this sentence.",
   }),
+  jobGpus: Schema.optional(PlaceGpusSchema),
+  jobGpu: Schema.optional(Schema.NullOr(PlaceGpuIdSchema)),
   vmSize: Schema.optional(Schema.NullOr(SpaceVmSizeSchema)),
   vmDiskBytes: Schema.optional(Schema.NullOr(SpaceVmDiskBytesSchema)),
   standing: Schema.optional(
@@ -669,6 +669,14 @@ const spaceExecutionSetupFields = {
       "The managed policy that binds this Space on this computer: who set it, what it locks and its limits. It holds no values, endpoints or tokens.",
   }),
   places: Schema.optional(Schema.Array(SpacePlaceViewSchema)),
+  namedServices: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: NonEmptyString,
+        computerId: NonEmptyString,
+      }),
+    ),
+  ),
   pendingPlaces: Schema.optional(Schema.Array(SpacePendingPlaceSchema)),
   placeOrder: Schema.optional(
     Schema.Struct({
@@ -676,12 +684,6 @@ const spaceExecutionSetupFields = {
       programs: SpacePlaceOrderSchema,
     }),
   ),
-  managerComputers: Schema.optional(
-    Schema.Array(SpaceManagerComputerViewSchema),
-  ).annotate({
-    description:
-      "The computers this Space's Tasks think on, in the owner's order, each with the computer it stands for now, whether it can be reached and whether the Tasks are placed on it now.",
-  }),
   folderInstructionsMaxBytes: Schema.optional(
     Schema.NullOr(FolderInstructionsMaxBytesSchema),
   ).annotate({

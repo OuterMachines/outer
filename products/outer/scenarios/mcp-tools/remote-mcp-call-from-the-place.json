@@ -215,7 +215,10 @@
         },
         "match": {
           "messageIncludes": ["[mt-read]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 30000
       },
@@ -255,9 +258,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_read_note({})))"
+              "source": "export default async function main() { return await tools.notes.read_note({}) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -347,9 +354,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "T=journey-remote-mcp-; T=${T}bearer; printf 'env=%s home=%s\\n' \"$(env | grep -c \"$T\")\" \"$(grep -rl \"$T\" \"$HOME\" 2>/dev/null | wc -l | tr -d ' ')\"; echo mt-env-checked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "T=journey-remote-mcp-; T=${T}bearer; printf 'env=%s home=%s\\n' \"$(env | grep -c \"$T\")\" \"$(grep -rl \"$T\" \"$HOME\" 2>/dev/null | wc -l | tr -d ' ')\"; echo mt-env-checked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

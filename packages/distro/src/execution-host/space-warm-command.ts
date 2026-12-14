@@ -13,14 +13,18 @@ import type { ComputerIdentityRef } from "@outer/gate/contracts/computer-identit
 import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { Clock, Data, Effect, Option, Schema } from "effect"
+import { Clock, Data, Effect, Option, Predicate, Schema } from "effect"
 import { and, eq, lt } from "drizzle-orm"
 import { durableIdentityDigest } from "#outer/crypto/hash"
 import { outerCommandOutbox } from "#outer/database/command-outbox-schema"
 import { withoutSqliteTransaction } from "#outer/database/sqlite-transaction"
 import { TaskPlacePreparation } from "#outer/place/preparation"
+import { ComputerAvailability } from "#outer/fleet/computer-availability"
 import { pairedComputerOf } from "#outer/fleet/computer-peer-request"
+import { ComputerServiceUnavailable } from "#outer/fleet/computer-services"
+import { PeerDial, PeerUnreachable } from "#outer/fleet/peer-dial"
 import { SpacePlaceAttachments } from "#outer/execution-host/space-place-attachments"
+import { ComputerAway } from "#outer/lead/computer-away"
 import { statusViewsOf } from "#outer/lead/computer-status-object"
 import { latestGatewayInstanceOf } from "#outer/fleet/gateway-instance"
 import { TaskPlacePrewarming } from "#outer/execution-host/task-prewarming"
@@ -48,6 +52,7 @@ import { viewerVisibleTask } from "#outer/task/queries/viewer-visible-task"
 import { NO_TASK_CONTENT } from "#outer/task/projections/content"
 import { AttemptSchedulerService } from "#outer/task/invocation/scheduler-contracts"
 import { prebuildSpaceVmSetups } from "#outer/vm-setup/attached-places"
+import { messageFromUnknown } from "#outer/shared/message-from-unknown"
 
 const SPACE_WARM_WINDOW_MS = 10 * 60_000
 const SPACE_WARM_ARRIVAL_MS = 60_000
@@ -64,34 +69,94 @@ const decodeCommand = Schema.decodeUnknownEffect(SpaceWarmCommandSchema, {
   onExcessProperty: "error",
 })
 
-const withdrawExpiredSpaceWarms = Effect.gen(function* () {
-  const database = yield* SqliteGatewayDatabase
-  const cutoff = new Date(
-    (yield* Clock.currentTimeMillis) - SPACE_WARM_WINDOW_MS,
-  ).toISOString()
-  const expired = yield* database.db
-    .select({ commandId: outerCommandOutbox.commandId })
-    .from(outerCommandOutbox)
-    .where(
-      and(
-        eq(outerCommandOutbox.kind, SPACE_WARM_COMMAND),
-        lt(outerCommandOutbox.createdAt, cutoff),
-      ),
+const computerUnavailableForWarm = (computerId: string, personId?: string) =>
+  Effect.gen(function* () {
+    const dial = yield* PeerDial
+    if (dial.failing(computerId)) return true
+    const away = yield* Effect.serviceOption(ComputerAway)
+    if (
+      Option.isSome(away) &&
+      (yield* away.value.judged(computerId, personId)).away
     )
-    .all()
-  for (const row of expired)
-    yield* withdrawOutboxCommand(database, row.commandId)
-}).pipe(
-  Effect.catch((cause) =>
-    Effect.logInfo(
-      "Space warmings older than ten minutes could not be withdrawn; the next delivery round tries again.",
-      { cause },
+      return true
+    const availability = yield* Effect.serviceOption(ComputerAvailability)
+    if (Option.isNone(availability)) return false
+    const awayPeers = yield* availability.value.away([computerId])
+    if (awayPeers.has(computerId)) return true
+    const unreached = yield* availability.value.unreachedAmong([computerId])
+    return unreached.has(computerId)
+  }).pipe(Effect.orElseSucceed(() => false))
+
+const isUnavailableWarmCause = (cause: unknown) => {
+  const seen = new Set<object>()
+  let current: unknown = cause
+  while (Predicate.isObject(current) && !seen.has(current)) {
+    if (
+      current instanceof ComputerServiceUnavailable ||
+      current instanceof PeerUnreachable
+    )
+      return true
+    seen.add(current)
+    current = Predicate.hasProperty(current, "cause")
+      ? current.cause
+      : undefined
+  }
+  return false
+}
+
+const withdrawStaleSpaceWarms = (commandId?: string) =>
+  Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    const cutoff = new Date(
+      (yield* Clock.currentTimeMillis) - SPACE_WARM_WINDOW_MS,
+    ).toISOString()
+    const expired = yield* database.db
+      .select({ commandId: outerCommandOutbox.commandId })
+      .from(outerCommandOutbox)
+      .where(
+        and(
+          eq(outerCommandOutbox.kind, SPACE_WARM_COMMAND),
+          lt(outerCommandOutbox.createdAt, cutoff),
+        ),
+      )
+      .all()
+    for (const row of expired)
+      yield* withdrawOutboxCommand(database, row.commandId)
+    const pending = yield* database.db
+      .select({
+        commandId: outerCommandOutbox.commandId,
+        target: outerCommandOutbox.target,
+      })
+      .from(outerCommandOutbox)
+      .where(
+        commandId === undefined
+          ? eq(outerCommandOutbox.kind, SPACE_WARM_COMMAND)
+          : and(
+              eq(outerCommandOutbox.kind, SPACE_WARM_COMMAND),
+              eq(outerCommandOutbox.commandId, commandId),
+            ),
+      )
+      .all()
+    const checked = new Map<string, boolean>()
+    for (const row of pending) {
+      let unavailable = checked.get(row.target)
+      if (unavailable === undefined) {
+        unavailable = yield* computerUnavailableForWarm(row.target)
+        checked.set(row.target, unavailable)
+      }
+      if (unavailable) yield* withdrawOutboxCommand(database, row.commandId)
+    }
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logDebug(
+        "Stale Space warmings could not be withdrawn; the next delivery round tries again.",
+        { reason: messageFromUnknown(cause) },
+      ),
     ),
-  ),
-)
+  )
 
 export function deliverSpaceWarms(commandId?: string) {
-  return withdrawExpiredSpaceWarms.pipe(
+  return withdrawStaleSpaceWarms(commandId).pipe(
     Effect.andThen(deliverSpaceWarmsDue(commandId)),
   )
 }
@@ -100,6 +165,7 @@ function deliverSpaceWarmsDue(commandId?: string) {
   return deliverPersonCommands({
     kind: SPACE_WARM_COMMAND,
     ...(commandId === undefined ? {} : { commandId }),
+    withdrawOnFailure: isUnavailableWarmCause,
     address: (command) =>
       decodeCommand(command.payload).pipe(
         Effect.flatMap((payload) =>
@@ -157,7 +223,7 @@ function warmSpaceOnComputer(input: {
     }).pipe(
       Effect.as(true),
       Effect.catchIf(askedInThisWindow, () =>
-        Effect.logInfo(
+        Effect.logDebug(
           "This Space's warming was already asked of that computer in this window; it is not asked again.",
           { commandId },
         ).pipe(Effect.as(false)),
@@ -166,17 +232,21 @@ function warmSpaceOnComputer(input: {
     if (!queued) return
     yield* deliverSpaceWarms(commandId).pipe(
       Effect.catch((cause) =>
-        Effect.logInfo(
-          "A Space's warming awaits the computer it was sent to.",
-          { commandId, cause },
+        Effect.logDebug(
+          "A Space's warming could not reach the computer it was sent to.",
+          { commandId, reason: messageFromUnknown(cause) },
         ),
       ),
     )
   }).pipe(
     Effect.catch((cause) =>
-      Effect.logWarning(
+      Effect.logDebug(
         "A Space's warming could not be sent to another of the person's computers; its first Task there starts cold.",
-        { spaceId: input.spaceId, holder: input.holder.computerId, cause },
+        {
+          spaceId: input.spaceId,
+          holder: input.holder.computerId,
+          reason: messageFromUnknown(cause),
+        },
       ),
     ),
   )
@@ -312,6 +382,8 @@ const warmSpaceElsewhere = (visit: {
         computerId,
       })
       if (Option.isNone(paired)) continue
+      if (yield* computerUnavailableForWarm(computerId, visit.personId))
+        continue
       yield* warmSpaceOnComputer({
         person: personRef(visit.personId),
         holder: { computerId },

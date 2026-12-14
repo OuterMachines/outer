@@ -71,7 +71,7 @@
         "taskId": { "$binding": "sr-submit", "pointer": "/rootId" },
         "match": {
           "messageIncludes": ["[sr-setup]"],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 40000
       },
@@ -85,40 +85,44 @@
         "requestId": { "$binding": "sr-creator-request" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "sr-root-schedule",
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "sr-watch",
-                  "title": "Standing root schedule",
-                  "goal": {
-                    "statement": "Run only when the schedule fires. [sr-watch]",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed",
-                  "standing": true,
-                  "triggers": [
-                    {
-                      "key": "sr-tick",
-                      "source": {
-                        "kind": "schedule",
-                        "schedule": {
-                          "kind": "interval",
-                          "anchorAt": { "$secondsFromNow": 15 },
-                          "everyMs": 12000
-                        },
-                        "timezone": "UTC"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "sr-root-schedule",
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "sr-watch",
+                    "title": "Standing root schedule",
+                    "goal": {
+                      "statement": "Run only when the schedule fires. [sr-watch]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed",
+                    "standing": true,
+                    "triggers": [
+                      {
+                        "key": "sr-tick",
+                        "source": {
+                          "kind": "schedule",
+                          "schedule": {
+                            "kind": "interval",
+                            "anchorAt": { "$secondsFromNow": 15 },
+                            "everyMs": 12000
+                          },
+                          "timezone": "UTC"
+                        }
                       }
-                    }
-                  ]
-                }
-              ]
+                    ]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -133,7 +137,7 @@
         "taskId": { "$binding": "sr-submit", "pointer": "/rootId" },
         "match": {
           "messageIncludes": ["[sr-setup]"],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 25000
       },
@@ -205,7 +209,7 @@
         "taskId": { "$binding": "sr-submit", "pointer": "/rootId" },
         "match": {
           "messageIncludes": ["[sr-setup]"],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 25000
       },
@@ -272,7 +276,7 @@
             "\"kind\":\"schedule\"",
             "\"occurrenceAt\""
           ],
-          "systemIncludes": "do not call update_task settle when a run finishes"
+          "systemIncludes": "End each run with your final message. Settle the Task only to end it permanently and stop its triggers."
         },
         "timeoutMs": 30000
       },

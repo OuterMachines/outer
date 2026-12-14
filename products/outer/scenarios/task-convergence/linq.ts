@@ -72,14 +72,18 @@ function exactlyOneTurn(gateway: string, receipt: string): Schema.Json {
 
 export function seededLinqSteps() {
   const relay = handover.steps.findIndex((step) => step.id === "hl-relay")
-  if (relay < 0)
-    throw new Error("Missing Linq relay setup in the handover scenario.")
+  const greeting = handover.steps.find(
+    (step) => step.id === "hl-greeting-answered",
+  )
+  if (relay < 0 || !greeting)
+    throw new Error("Missing Linq relay or greeting in the handover scenario.")
   return {
     setup: Schema.decodeUnknownSync(Schema.Array(Schema.Json))(
       handover.steps.slice(0, relay + 1),
     ),
     deliver: [
       send(before, "linq-before"),
+      Schema.decodeUnknownSync(Schema.Json)(greeting),
       ...answer(before, "linq-before-turn"),
     ],
     replay: [

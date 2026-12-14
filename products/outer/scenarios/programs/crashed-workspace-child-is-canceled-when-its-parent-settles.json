@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "programs",
-    "shows": "A restart cuts off a child that runs in its agent parent's folder. The parent is told in words that say the child did not settle, leaves it and settles itself with update_task settle; the child is canceled with it, its crash still on its Attempt, and a turn sent to it afterwards is refused."
+    "shows": "A child resumes in its parent's working copy after a Gateway restart. The next interruption leaves it crashed. Its parent learns what happened, restores both edits and settles. The child is canceled with no duplicate writes."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -85,10 +85,7 @@
         "taskId": {
           "$binding": "ws-task"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -131,10 +128,16 @@
         "requestId": {
           "$binding": "ws-request"
         },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/outer/checkout/actions"
-        }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": "all" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [
         {
@@ -153,10 +156,7 @@
         "taskId": {
           "$binding": "ws-task"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -166,6 +166,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"folder\": \"folder/\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"made\": true" }
         }
       ]
     },
@@ -178,10 +190,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/from-parent.txt",
-              "content": "parent-edit"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/from-parent.txt",
+                "content": "parent-edit"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -207,10 +223,7 @@
           "messageIncludes": [
             "Write a note, then hand part of the work to a child in your folder."
           ],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 15000
       },
@@ -220,6 +233,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "Successfully wrote to folder/from-parent.txt"
           }
         }
       ]
@@ -264,24 +283,28 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "workspace-child",
-              "nodes": [
-                {
-                  "key": "workspace-child",
-                  "goal": {
-                    "statement": "Work in your parent's folder.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed:parent",
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "printf x >> folder/ws-runs.txt; sleep 12; printf child-done"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "workspace-child",
+                "nodes": [
+                  {
+                    "key": "workspace-child",
+                    "goal": {
+                      "statement": "Work in your parent's folder.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed:parent",
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "await run('printf x >> folder/ws-runs.txt; sleep 8'); return run('printf y >> folder/ws-runs.txt; sleep 18; printf child-done')"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -307,10 +330,7 @@
           "messageIncludes": [
             "Write a note, then hand part of the work to a child in your folder."
           ],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 15000
       },
@@ -321,6 +341,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"key\": \"workspace-child\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "in its creator's working copy" }
         }
       ]
     },
@@ -472,6 +504,50 @@
       ]
     },
     {
+      "id": "ws-child-recovered",
+      "operation": "wait",
+      "input": {
+        "kind": "effect",
+        "check": {
+          "kind": "file",
+          "taskId": { "$binding": "ws-task" },
+          "path": { "$concat": ["folder", "/", "ws-runs.txt"] },
+          "equals": "xy"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
+    },
+    {
+      "id": "ws-gateway-again",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        { "pointer": "/processes/0/state", "expect": { "equals": "running" } }
+      ]
+    },
+    {
+      "id": "ws-kill-again",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "ws-gateway-again",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [{ "pointer": "/delivered", "expect": { "equals": true } }]
+    },
+    {
+      "id": "ws-restart-again",
+      "operation": "env.restart",
+      "input": { "timeoutMs": 60000 },
+      "assert": [
+        { "pointer": "/restarted", "expect": { "equals": true } },
+        { "pointer": "/commandReplay", "expect": { "equals": false } }
+      ]
+    },
+    {
       "id": "ws-told",
       "operation": "wait",
       "input": {
@@ -483,10 +559,7 @@
           "messageIncludes": [
             "did not settle: its Attempt crashed. A message to it resumes it."
           ],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 60000
       },
@@ -497,8 +570,27 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "did not settle: its Attempt crashed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "your child" }
         }
       ]
+    },
+    {
+      "id": "ws-ran-once",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "ws-task" },
+        "path": { "$concat": ["folder", "/", "ws-runs.txt"] },
+        "equals": "xy"
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
     },
     {
       "id": "ws-restores",
@@ -509,11 +601,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "restore",
-              "paths": ["all"],
-              "to": "base"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "restore", "paths": ["all"], "to": "base" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -536,7 +628,12 @@
           "$binding": "ws-task"
         },
         "match": {
-          "messageIncludes": ["folder: took back folder/"]
+          "messageIncludes": [
+            "status: completed",
+            "\"folder\": \"folder\"",
+            "\"paths\": [",
+            "from-parent.txt"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -546,6 +643,20 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "\"folder\": \"folder\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "matches": "\"paths\":\\s*\\[\\s*\"from-parent.txt\",\\s*\"ws-runs.txt\"\\s*\\]"
           }
         }
       ]
@@ -557,10 +668,16 @@
         "requestId": {
           "$binding": "ws-restored"
         },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/outer/settle/actions"
-        }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [
         {
@@ -579,10 +696,7 @@
         "taskId": {
           "$binding": "ws-task"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
@@ -592,6 +706,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": { "contains": "\"settle\": true" }
         }
       ]
     },

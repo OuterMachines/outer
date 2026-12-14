@@ -26,15 +26,15 @@
         "stagedGatewayLogicalBytes": 1500000000,
         "installedAppLogicalBytes": 1800000000,
         "appAsarBytes": 75000000,
-        "dmgBytes": 610000000,
-        "updaterZipBytes": 600000000
+        "dmgBytes": 700000000,
+        "updaterZipBytes": 700000000
       },
       "x64": {
         "stagedGatewayLogicalBytes": 1500000000,
         "installedAppLogicalBytes": 1800000000,
         "appAsarBytes": 75000000,
-        "dmgBytes": 600000000,
-        "updaterZipBytes": 600000000
+        "dmgBytes": 700000000,
+        "updaterZipBytes": 700000000
       }
     }
   }

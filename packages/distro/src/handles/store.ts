@@ -74,9 +74,10 @@ export function liveHandlesOfTask(
     .all()
 }
 
-export function liveGatewayHandlesOfTask(
+function gatewayHandlesOfTask(
   database: SqliteGatewayDatabaseService,
   taskId: string,
+  live: boolean,
 ) {
   return database.db
     .select({ handle: outerHandles, attachment: outerHandleAttachments })
@@ -92,13 +93,29 @@ export function liveGatewayHandlesOfTask(
       and(
         eq(outerHandleAttachments.taskId, taskId),
         eq(outerHandles.locationKind, "gateway"),
-        isNull(outerHandleAttachments.detachedReason),
-        isNull(outerHandles.goneAtMillis),
-        isNull(outerHandles.endedReason),
+        live ? isNull(outerHandleAttachments.detachedReason) : undefined,
+        live ? isNull(outerHandles.goneAtMillis) : undefined,
+        live ? isNull(outerHandles.endedReason) : undefined,
       ),
     )
     .orderBy(desc(outerHandleAttachments.usedAtMillis))
     .all()
+}
+
+export function liveGatewayHandlesOfTask(
+  database: SqliteGatewayDatabaseService,
+  taskId: string,
+) {
+  return gatewayHandlesOfTask(database, taskId, true)
+}
+
+export function hadGatewayAttachment(
+  database: SqliteGatewayDatabaseService,
+  taskId: string,
+) {
+  return gatewayHandlesOfTask(database, taskId, false).pipe(
+    Effect.map((rows) => rows.length > 0),
+  )
 }
 
 export function inheritableHandlesOfTask(
@@ -273,6 +290,7 @@ export type ClosedHandleOutcome = {
 type ClosedPluginHandle = {
   readonly serverId: string
   readonly handleId: string
+  readonly blocksSettle: boolean
   readonly detachedTaskIds: ReadonlyArray<string>
 }
 
@@ -491,6 +509,7 @@ export function closeHandlesOfPluginInSpace(
         .select({
           serverId: outerHandles.serverId,
           handleId: outerHandles.handleId,
+          blocksSettle: outerHandles.blocksSettle,
         })
         .from(outerHandles)
         .where(
@@ -540,6 +559,7 @@ export function closeHandlesOfPluginInSpace(
         closed.push({
           serverId: row.serverId,
           handleId: row.handleId,
+          blocksSettle: row.blocksSettle,
           detachedTaskIds: attached.map((entry) => entry.taskId),
         })
       }

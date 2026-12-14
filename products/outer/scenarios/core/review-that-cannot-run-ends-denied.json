@@ -150,7 +150,14 @@
         },
         "actions": [
           {
-            "shell": "rm -f ask-check.old && uname -s > temporary/rd-ran"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "rm -f ask-check.old && uname -s > temporary/rd-ran"
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -195,10 +202,11 @@
         },
         "actions": [
           {
-            "tool": "exec_command",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "cmd": "true\u0000x",
-              "yield_time_ms": 1000
+              "source": "export default async function main(input) { const { items } = await tools.search({ query: \"exec_command\" }); const command = items.find(({ path }) => path === \"tools.tasks.execCommand\" || path.endsWith(\".exec_command\")); const [, namespace, method] = command.path.split(\".\"); return tools[namespace][method](input) }",
+              "input": { "cmd": "true\u0000x", "yield_time_ms": 1000 },
+              "yield_time_ms": 15000
             }
           }
         ]

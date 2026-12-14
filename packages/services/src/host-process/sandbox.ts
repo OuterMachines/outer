@@ -1,3 +1,4 @@
+import { jobGpuPciAttributes } from "#services/host-process/job-gpu"
 import { userInfo } from "node:os"
 import type { HostProcessLaunchWrapper } from "#services/host-process/launcher"
 import { hostDesktopSession } from "#services/host-process/desktop-session"
@@ -46,6 +47,9 @@ import {
 } from "@outer/gate/contracts/space-folders"
 
 export const HostSandboxRulesSchema = Schema.Struct({
+  jobRenderMinor: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 128, maximum: 255 })),
+  ),
   profile: Schema.Literals(["yours", "sandboxed"]),
   taskFolder: Schema.NonEmptyString,
   laidOutFolders: Schema.optional(Schema.Array(Schema.NonEmptyString)),
@@ -101,10 +105,24 @@ export const HostSandboxRulesSchema = Schema.Struct({
 })
 export type HostSandboxRules = typeof HostSandboxRulesSchema.Type
 
+export type CommandLayout = {
+  readonly args: ReadonlyArray<string>
+  readonly forLookup?: (
+    cwd: string,
+    search: string,
+  ) =>
+    | {
+        readonly args: ReadonlyArray<string>
+        readonly currentArgs: Effect.Effect<ReadonlyArray<string>>
+      }
+    | undefined
+}
+
 export type SandboxPrefix = {
   readonly command: string
   readonly args: ReadonlyArray<string>
   readonly currentArgs?: Effect.Effect<ReadonlyArray<string>>
+  readonly commandLayout?: Effect.Effect<CommandLayout>
 }
 
 export type OwnMcpServerGrants = PlaceMcpServerStart
@@ -125,6 +143,7 @@ export class HostSandboxUnavailable extends Data.TaggedError(
   "HostSandboxUnavailable",
 )<{
   readonly message: string
+  readonly occupiedHostPort?: number | undefined
 }> {}
 
 const DARWIN_DEVELOPER_LINK = "/private/var/db/xcode_select_link"
@@ -431,7 +450,29 @@ function binds(
   return paths.flatMap((entry) => [flag, boundFrom[entry] ?? entry, entry])
 }
 
+function renderNodeBindings(minor: number) {
+  const render = "/dev/dri/renderD" + minor
+  const device = "/sys/dev/char/226:" + minor + "/device"
+  return [
+    "--dir",
+    "/dev/dri",
+    "--dev-bind",
+    render,
+    render,
+    "--dir",
+    device + "/drm/renderD" + minor,
+    "--symlink",
+    "/sys/bus/pci",
+    device + "/subsystem",
+    ...binds(
+      "--ro-bind",
+      jobGpuPciAttributes.map((field) => device + "/" + field),
+    ),
+  ]
+}
+
 function bubblewrapArguments(input: {
+  readonly hosting: "commands" | "runner"
   readonly rules: HostSandboxRules
   readonly systemReads: ReadonlyArray<string>
   readonly systemSources: Readonly<Record<string, string>>
@@ -469,6 +510,18 @@ function bubblewrapArguments(input: {
           ...binds("--bind", readOnly.writablePaths),
           ...hidden,
         ]
+  const minor = rules.jobRenderMinor
+  const render =
+    input.hosting === "commands" &&
+    rules.network === "denied" &&
+    !input.shareNetwork &&
+    readOnly === undefined &&
+    minor !== undefined &&
+    Number.isInteger(minor) &&
+    minor >= 128 &&
+    minor <= 255
+      ? renderNodeBindings(minor)
+      : []
   return [
     "--unshare-all",
     ...(input.shareNetwork ? ["--share-net"] : []),
@@ -480,6 +533,7 @@ function bubblewrapArguments(input: {
     "/proc",
     "--dev",
     "/dev",
+    ...render,
     ...(readOnly === undefined ? ["--tmpfs", "/tmp"] : []),
     ...binds(
       "--ro-bind",
@@ -507,24 +561,22 @@ function bubblewrapArguments(input: {
   ]
 }
 
-function directoriesIn(folder: string) {
+function directoriesIn(folder: string, include?: (entry: string) => boolean) {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const names = yield* fileSystem
       .readDirectory(folder)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+    const entries = names.map((name) => path.join(folder, name))
     return yield* Effect.filter(
-      names.map((name) => path.join(folder, name)).sort(),
+      (include ? entries.filter(include) : entries).sort(),
       (entry) =>
-        Effect.gen(function* () {
-          if (
-            Option.isSome(yield* fileSystem.readLink(entry).pipe(Effect.option))
-          )
-            return false
-          const info = yield* fileSystem.stat(entry).pipe(Effect.option)
-          return Option.isSome(info) && info.value.type === "Directory"
-        }),
+        fileSystem.lstat(entry).pipe(
+          Effect.map((info) => info.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: 8 },
     )
   })
 }
@@ -540,9 +592,42 @@ function mountFlag(mount: SandboxMount) {
   return mount.writable ? "--bind" : "--ro-bind"
 }
 
+function lookupEntries(
+  path: Path.Path,
+  rules: HostSandboxRules,
+  cwd: string,
+  search: string,
+) {
+  const roots = rules.unlistedFolders
+  if (!roots?.length || !path.isAbsolute(cwd)) return undefined
+  const fixed = [
+    rules.taskFolder,
+    ...rules.sharedWritePaths,
+    ...Object.keys(rules.boundFrom ?? {}),
+    ...(rules.laidOutFolders ?? []),
+    ...(rules.laidOutBelow ?? []).map((below) => below.folder),
+  ]
+  const required = [
+    path.normalize(cwd),
+    ...search.split(":").map((entry) => path.resolve(cwd, entry)),
+    ...fixed.filter((entry) => !roots.includes(entry)),
+  ]
+  return (entry: string) => {
+    const root = roots.find((folder) => entry.startsWith(folder + "/"))
+    if (!root) return true
+    const next = entry.indexOf("/", root.length + 1)
+    const task = next < 0 ? entry : entry.slice(0, next)
+    return required.some(
+      (target) =>
+        target === root || target === task || target.startsWith(task + "/"),
+    )
+  }
+}
+
 function laidOutMounts(
   rules: HostSandboxRules,
   hosting: "commands" | "runner",
+  include?: (entry: string) => boolean,
 ) {
   return Effect.gen(function* () {
     if (rules.profile !== "sandboxed" || rules.readOnly !== undefined) return []
@@ -556,7 +641,7 @@ function laidOutMounts(
     ].map((path) => ({ path, writable: true, listed: false }))
     const held = hosting === "runner"
     for (const below of laidOutBelowOf(rules, writes))
-      for (const entry of yield* directoriesIn(below.folder)) {
+      for (const entry of yield* directoriesIn(below.folder, include)) {
         mounts.push({ path: entry, writable: held, listed: true })
         for (const child of yield* directoriesIn(entry)) {
           const laidOut = below.inside.includes(child.slice(entry.length + 1))
@@ -574,7 +659,7 @@ function laidOutMounts(
       )
         continue
       mounts.push({ path: root, writable: held, listed: false })
-      for (const entry of yield* directoriesIn(root)) {
+      for (const entry of yield* directoriesIn(root, include)) {
         const inside = unlisted.has(root) ? yield* directoriesIn(entry) : []
         const session = inside.some((child) =>
           named.has(child.slice(child.lastIndexOf("/") + 1)),
@@ -706,14 +791,9 @@ function boundReadViews(rules: HostSandboxRules) {
     )
     const readViews = yield* Effect.filter(rules.readViews, (entry) =>
       inside.has(entry)
-        ? fileSystem.readLink(entry).pipe(
-            Effect.as(false),
-            Effect.catch(() =>
-              fileSystem.stat(entry).pipe(
-                Effect.map((info) => info.type === "Directory"),
-                Effect.orElseSucceed(() => false),
-              ),
-            ),
+        ? fileSystem.lstat(entry).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.orElseSucceed(() => false),
           )
         : Effect.succeed(true),
     )
@@ -976,6 +1056,10 @@ function bridgeInto(input: {
       (cause) =>
         new HostSandboxUnavailable({
           message: `This network-isolated Linux sandbox could not open its bridge to the endpoints it admits: ${cause.message}`,
+          occupiedHostPort:
+            cause._tag === "SandboxBridgeFailed"
+              ? cause.occupiedHostPort
+              : undefined,
         }),
     ),
   )
@@ -1070,6 +1154,7 @@ export function sandboxedHostRules(
   return {
     profile: "sandboxed",
     taskFolder: sandbox.taskFolder,
+    jobRenderMinor: sandbox.jobRenderMinor,
     laidOutFolders: sandbox.laidOutFolders,
     laidOutBelow: sandbox.laidOutBelow,
     readViews: [...sandbox.readViews],
@@ -1380,24 +1465,27 @@ export function hostSandboxPrefix(
       ]
       const systemSources = yield* linkedSources(systemReads)
       const hiddenFolders = yield* existing(yield* gatewayPlacesFolders)
-      const sandboxOf = (
-        sandboxRules: HostSandboxRules,
-        hosting: "commands" | "runner" = "runner",
-      ) =>
+      const argumentsOf = (
+        bound: HostSandboxRules,
+        mounts: ReadonlyArray<SandboxMount>,
+        hosting: "commands" | "runner",
+      ) => [
+        ...bubblewrapArguments({
+          hosting,
+          rules: bound,
+          systemReads,
+          systemSources,
+          shareNetwork: rules.network === "allowed" || bridged,
+          mounts,
+          hiddenFolders,
+        }),
+        "--",
+      ]
+      const sandboxOf = (sandboxRules: HostSandboxRules) =>
         Effect.gen(function* () {
           const bound = yield* boundReadViews(sandboxRules)
-          const mounts = yield* laidOutMounts(bound, hosting)
-          return [
-            ...bubblewrapArguments({
-              rules: bound,
-              systemReads,
-              systemSources,
-              shareNetwork: rules.network === "allowed" || bridged,
-              mounts,
-              hiddenFolders,
-            }),
-            "--",
-          ]
+          const mounts = yield* laidOutMounts(bound, "runner")
+          return argumentsOf(bound, mounts, "runner")
         }).pipe(Effect.provide(context))
       const sandbox = yield* sandboxOf(linux)
       const reach = reachOf(
@@ -1406,7 +1494,41 @@ export function hostSandboxPrefix(
           systemReads: [...systemReads, "/proc"],
         }),
       )
-      const currentSandbox = sandboxOf(linux, "commands")
+      const path = yield* Path.Path
+      const commandPrefix = (
+        wrap: (args: ReadonlyArray<string>) => ReadonlyArray<string>,
+      ) => {
+        const commandLayout = Effect.gen(function* () {
+          const bound = yield* boundReadViews(linux)
+          const mounts = yield* laidOutMounts(bound, "commands")
+          return {
+            args: wrap(argumentsOf(bound, mounts, "commands")),
+            forLookup: (cwd: string, search: string) => {
+              const include = lookupEntries(path, bound, cwd, search)
+              if (!include) return undefined
+              const visible = mounts.filter(
+                (mount) => !mount.listed || include(mount.path),
+              )
+              return {
+                args: wrap(argumentsOf(bound, visible, "commands")),
+                currentArgs: Effect.gen(function* () {
+                  const current = yield* boundReadViews(linux)
+                  const fresh = yield* laidOutMounts(
+                    current,
+                    "commands",
+                    include,
+                  )
+                  return wrap(argumentsOf(current, fresh, "commands"))
+                }).pipe(Effect.provide(context)),
+              }
+            },
+          }
+        }).pipe(Effect.provide(context))
+        return {
+          commandLayout,
+          currentArgs: commandLayout.pipe(Effect.map((layout) => layout.args)),
+        }
+      }
       const readOnlySandbox = yield* sandboxOf(readOnlyCommandRules(linux))
       const mcpServerSandbox =
         mcpServerRules === undefined
@@ -1615,9 +1737,7 @@ export function hostSandboxPrefix(
       if (!bridged) {
         return {
           ...bubblewrap(sandbox),
-          currentArgs: currentSandbox.pipe(
-            Effect.map((args) => bubblewrap(args).args),
-          ),
+          ...commandPrefix((args) => bubblewrap(args).args),
           mcpServer: bubblewrap(mcpServerSandbox),
           ownMcpServer: (grants) =>
             rules.profile === "yours"
@@ -1642,9 +1762,7 @@ export function hostSandboxPrefix(
       return {
         command: join.command,
         args: [...join.args, "/usr/bin/bwrap", ...sandbox],
-        currentArgs: currentSandbox.pipe(
-          Effect.map((args) => [...join.args, "/usr/bin/bwrap", ...args]),
-        ),
+        ...commandPrefix((args) => [...join.args, "/usr/bin/bwrap", ...args]),
         mcpServer: {
           command: join.command,
           args: [...join.args, "/usr/bin/bwrap", ...mcpServerSandbox],

@@ -103,6 +103,10 @@ export class OuterClient {
     return this.#surface.assistant
   }
 
+  get volumes(): OuterSurfaceApi["volumes"] {
+    return this.#surface.volumes
+  }
+
   get spaces(): OuterSurfaceApi["spaces"] {
     return this.#surface.spaces
   }

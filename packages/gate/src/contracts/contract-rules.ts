@@ -1,4 +1,4 @@
-import * as Schema from "effect/Schema"
+import { Predicate, Schema } from "effect"
 import { TreePatchSchema } from "@outer/gate/contracts/app-socket-rpc"
 import {
   type ContractRule,
@@ -190,6 +190,81 @@ const reloadUnboundedTaskViewPatch = contractRule({
   },
 })
 
+const volumeFilesWithoutDatesReadAsEpoch = contractRule({
+  id: "folder-files-without-dates-read-as-epoch",
+  message: "http:spaceFolders.files.list",
+  direction: "response",
+  pointer: "/data/entries/*",
+  change: {
+    kind: "transform",
+    upgrade: (entry) => entry,
+    downgrade: (entry) =>
+      Predicate.isObject(entry) && !("modifiedAt" in entry)
+        ? { ...entry, modifiedAt: "1970-01-01T00:00:00.000Z" }
+        : entry,
+  },
+})
+
+const spaceTakesNoManagerComputers = [
+  contractRule({
+    id: "space-make-takes-no-manager-computers",
+    message: "http:apps.spaces.make",
+    direction: "request",
+    pointer: "/rules/managerComputers",
+    change: { kind: "remove" },
+  }),
+  contractRule({
+    id: "space-rules-update-takes-no-manager-computers",
+    message: "http:apps.spaces.rules.update",
+    direction: "request",
+    pointer: "/rules/managerComputers",
+    change: { kind: "remove" },
+  }),
+  contractRule({
+    id: "space-module-mutations-takes-no-manager-computers",
+    message: "http:users.me.spaces.moduleMutations.apply",
+    direction: "request",
+    pointer: "/mutations",
+    change: {
+      kind: "transform",
+      upgrade: (mutations) =>
+        Array.isArray(mutations)
+          ? mutations.filter(
+              (mutation) =>
+                !(
+                  Predicate.isObject(mutation) &&
+                  "type" in mutation &&
+                  mutation.type === "runtime.managerComputers.set"
+                ),
+            )
+          : mutations,
+      downgrade: (mutations) => mutations,
+    },
+  }),
+  contractRule({
+    id: "space-execution-settings-takes-no-manager-computers",
+    message: "http:users.me.spaces.executionSettings.configure",
+    direction: "request",
+    pointer: "/kind",
+    change: {
+      kind: "transform",
+      upgrade: (kind) => kind,
+      downgrade: (kind) => kind,
+    },
+  }),
+  contractRule({
+    id: "app-space-execution-settings-takes-no-manager-computers",
+    message: "http:apps.spaces.executionSettings.update",
+    direction: "request",
+    pointer: "/kind",
+    change: {
+      kind: "transform",
+      upgrade: (kind) => kind,
+      downgrade: (kind) => kind,
+    },
+  }),
+]
+
 export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...taskCreateTakesNoDue,
   ...attemptWaitingSummaryReadsAsHost,
@@ -201,4 +276,6 @@ export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...passwordAwsSigV4ReadsAsToken,
   ...passwordExternalReadsAsKeychain,
   reloadUnboundedTaskViewPatch,
+  ...spaceTakesNoManagerComputers,
+  volumeFilesWithoutDatesReadAsEpoch,
 ]

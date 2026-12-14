@@ -25,6 +25,7 @@ import {
 } from "effect/http"
 import * as NetAddress from "effect/net/NetAddress"
 import * as BunServices from "@outer/utils/bun-services"
+import { SANDBOX_DOWNLOAD_HOSTS } from "#outer-product-scenario/sandbox-download-hosts"
 
 const MARKER = "marketplace-update-check-newer-build"
 const PLUGIN = "tailscale-for-agents"
@@ -113,7 +114,7 @@ const driver = (input: {
         ],
         {
           environmentProjection: yield* makeHostProcessEnvironment({
-            purpose: "client_acceptance",
+            purpose: "outer_cli_acceptance",
             managedPlatform: process.env,
             launchDeclaration: input.environment,
           }),
@@ -317,6 +318,7 @@ const main = Effect.gen(function* () {
       models: harness.environment.models,
       modelOrigins: harness.environment.modelOrigins,
       onboarded: "pi",
+      outsideHosts: SANDBOX_DOWNLOAD_HOSTS,
       marketplace: feed.marketplace,
     }),
   )

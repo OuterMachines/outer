@@ -73,7 +73,7 @@
         },
         "match": {
           "messageIncludes": ["[jc]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -114,12 +114,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jc-$(echo ran)-$(uname -s); pwd",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jc-$(echo ran)-$(uname -s); pwd",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -165,11 +167,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/jc-in.txt",
-              "text": "jc-from-the-space\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/jc-in.txt",
+                "text": "jc-from-the-space\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -193,7 +199,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/jc-in.txt on your own branch of folder/"
+            "status: completed",
+            "\"path\": \"folder/jc-in.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 18"
           ]
         },
         "timeoutMs": 10000
@@ -217,13 +228,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -246,7 +259,12 @@
           "$binding": "jc-task"
         },
         "match": {
-          "messageIncludes": ["Checked out folder/ in"]
+          "messageIncludes": [
+            "status: completed",
+            { "$concat": ["\"place\": \"", { "$binding": "js-place" }, "\""] },
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -269,12 +287,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "tr a-z A-Z < folder/jc-in.txt && echo \"jc-$(echo edited)-in-the-runner\" > folder/jc-out.txt && pwd",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "tr a-z A-Z < folder/jc-in.txt && echo \"jc-$(echo edited)-in-the-runner\" > folder/jc-out.txt && pwd",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -341,7 +361,11 @@
           "$binding": "jc-task"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 15000
       },
@@ -452,7 +476,7 @@
         },
         "match": {
           "messageIncludes": ["[jcr]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -475,11 +499,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/jc-out.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/jc-out.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -503,8 +531,11 @@
         },
         "match": {
           "messageIncludes": [
-            "jc-edited-in-the-runner",
-            "From the Space's folder as it is now"
+            "status: completed",
+            "\"path\": \"folder/jc-out.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"jc-edited-in-the-runner"
           ]
         },
         "timeoutMs": 10000

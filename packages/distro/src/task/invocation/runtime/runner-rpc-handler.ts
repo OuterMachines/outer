@@ -1,4 +1,25 @@
 import {
+  selectProgramAccount,
+  recheckProgramAccount,
+} from "#outer/task/invocation/runtime/program-accounts"
+import {
+  bindProgram,
+  heldProgram,
+} from "#outer/task/invocation/runtime/program-resource-scope"
+import type { ProgramDispatch } from "#outer/execution-host/declared-job-peer"
+import { jobFailure } from "#outer/execution-host/declared-job-store"
+import type { TaskRecord } from "@outer/gate/contracts/task"
+import {
+  withdrawnProgramTools,
+  currentDynamicTool,
+} from "#outer/task/invocation/runtime/runner-program-catalog"
+import { upstreamOf } from "#outer/task/core/dependency-gates"
+import {
+  selectProgramCommand,
+  planProgramCommand,
+} from "#outer/task/invocation/runtime/program-command"
+import {
+  commandAdoptionKey,
   isCommandChildOf,
   workingCopyPlace,
 } from "#outer/task/core/command-child"
@@ -18,7 +39,7 @@ import {
   OUTSIDE_SANDBOX_PERMISSION,
 } from "@outer/gate/contracts/place-server"
 import { holdAppPlaceIntent } from "#outer/app-places/app-places"
-import { placeKey } from "@outer/gate/contracts/place"
+import { parsePlaceName, placeKey } from "@outer/gate/contracts/place"
 import { SpaceFolderIdSchema } from "@outer/gate/contracts/space-folders"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { liveCopiesOf } from "#outer/folders/copy-on-edit/copies"
@@ -48,6 +69,7 @@ import { RunnerNativeInputRequestSchema } from "@outer/services/sandbox"
 import { GatewayRuntimePlanContext } from "@outer/gate"
 import {
   RunnerHostCallableInvokePayloadSchema,
+  isProgramResourceRead,
   type RunnerHostMcpRequestResult,
   RunnerPermissionAuthorizePayloadSchema,
   type RunnerRpcMethod,
@@ -61,6 +83,7 @@ import {
   Option,
   Result,
   Schema,
+  Schedule,
   type Types,
 } from "effect"
 import { handleRunnerLlmRpc } from "#outer/task/invocation/runtime/runner-llm-rpc"
@@ -74,6 +97,7 @@ import {
   type OuterPermissionAuthorizeInput,
   type OuterPermissionReview,
 } from "#outer/runtime/services/permission-authorization"
+import { ProgramCommand } from "#outer/runtime/services/program-command-review"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
 import type { PlacePluginData } from "#outer/execution-host/task-places"
 import { placePluginDataAnswer } from "#outer/apps/services/mcp-service"
@@ -116,6 +140,7 @@ import {
   publishedCallableAnnotations,
   toolCallNeedsApproval,
 } from "@outer/services/tool"
+import { leadDigest } from "@outer/gate/contracts/lead"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import * as Crypto from "@outer/utils/crypto"
 import * as Base64 from "effect/encoding/Base64"
@@ -472,9 +497,19 @@ function runHostOperation<A, E>(
   )
 }
 
+const isShellChild = Schema.is(
+  Schema.Struct({
+    executor: Schema.Struct({
+      kind: Schema.Literal("program"),
+      language: Schema.Literal("shell"),
+    }),
+  }),
+)
 export function invokeSelectedRunnerCallable(
   context: DistributionRunnerRpcHandlerContext,
   payload: unknown,
+  hostOperationContext?: EffectContext.Context<DistributionRunnerHostOperationServices>,
+  origin: "tool" | "native_command" = "tool",
 ) {
   return Effect.gen(function* () {
     if (!context.hostEffects) {
@@ -489,6 +524,53 @@ export function invokeSelectedRunnerCallable(
     )(payload).pipe(
       Effect.mapError((cause) => new Error(String(cause), { cause })),
     )
+    const { callable } = admittedPayload
+    if (
+      origin === "tool" &&
+      callable.address === outerTaskToolAddress(OuterTaskToolNames.createTask)
+    ) {
+      const nodes = admittedPayload.arguments["nodes"]
+      if (Array.isArray(nodes) && nodes.some(isShellChild))
+        return yield* Effect.fail(
+          new Error(
+            "Use run() here or place(nameOrRequirements).run() for a command on a specific Place. Declared inputs or outputs and sandbox: true select a private job. Use tools.tasks.spawn() for an agent and detached workspace commands for a long-lived process such as a dev server.",
+          ),
+        )
+    }
+    const publisher = callable.provenance.publisher
+    if (
+      publisher.kind === "dynamic_source" &&
+      publisher.sourceKind !== "runtime_provider"
+    ) {
+      if (
+        !hostOperationContext ||
+        !(yield* currentDynamicTool(
+          context,
+          publisher.sourceId,
+          callable.name,
+          callable.address,
+        ).pipe(Effect.provide(hostOperationContext)))
+      ) {
+        return yield* Effect.fail(
+          new Error("This tool is no longer available to the current Task."),
+        )
+      }
+    }
+    const account = admittedPayload.toolCallId
+      ? context.programScopes?.calls.get(admittedPayload.toolCallId)
+      : undefined
+    if (account) {
+      if (!hostOperationContext)
+        return yield* Effect.fail(
+          new Error("The provider authorization is unavailable."),
+        )
+      yield* recheckProgramAccount(
+        context,
+        account,
+        callable.address,
+        admittedPayload.arguments,
+      ).pipe(Effect.provide(hostOperationContext))
+    }
     return yield* context.hostEffects.callableInvocation
       .invoke({ context, payload: admittedPayload })
       .pipe(
@@ -521,7 +603,9 @@ type RunnerPermissionAuthorizationServices =
   | LoadedPlugins
 
 export type DistributionRunnerHostOperationServices =
-  RunnerPermissionAuthorizationServices
+  | RunnerPermissionAuthorizationServices
+  | Effect.Services<ReturnType<typeof withdrawnProgramTools>>
+  | Effect.Services<ReturnType<typeof bindProgram>>
 
 function handleHostProviderCallRpc(
   input: DistributionRunnerRpcHandlerContext,
@@ -770,6 +854,18 @@ function pluginToolCall(input: {
 
 type HostPermissionRequest = typeof HostPermissionRequestSchema.Type
 
+function directChild(child: TaskRecord, parent: TaskRecord) {
+  return (
+    child.origin?.metadata?.parentTaskId === parent.taskId &&
+    child.rootRef.taskId === parent.rootRef.taskId &&
+    child.identity.spaceId === parent.identity.spaceId &&
+    child.lineage?.some(
+      (link) =>
+        link.relation === "parent" && link.taskRef.taskId === parent.taskId,
+    )
+  )
+}
+
 export function createDistributionRunnerRpcHandler(
   input: DistributionRunnerRpcHandlerContext,
   hostOperationContext?: EffectContext.Context<DistributionRunnerHostOperationServices>,
@@ -846,6 +942,7 @@ export function createDistributionRunnerRpcHandler(
     placeTool?: PlaceToolCall,
     say?: string,
     review?: OuterPermissionReview,
+    scratch?: Parameters<typeof authorizeOuterPermission>[0]["scratch"],
   ) => {
     const metadata = request.metadata ?? {}
     const hostCrypto = input.hostEffects?.hostCrypto
@@ -861,6 +958,11 @@ export function createDistributionRunnerRpcHandler(
     }
     const permission = nonEmptyString(request.permission) ?? ""
     const permissionMetadata = { ...metadata }
+    const programCommand = Schema.decodeUnknownOption(ProgramCommand, {
+      onExcessProperty: "error",
+    })(permissionMetadata.programCommand)
+    delete permissionMetadata.programCommand
+    delete permissionMetadata.scriptGrant
     if (
       place !== undefined ||
       permission === "tool" ||
@@ -908,7 +1010,22 @@ export function createDistributionRunnerRpcHandler(
       eventBus: input.eventBus,
       request: outerRequest,
     }
+    if (
+      requestedToolName === "run" &&
+      permission === "bash" &&
+      Option.isSome(programCommand) &&
+      input.live &&
+      input.executionSurfaceId &&
+      input.executionSurfaceRuntimeManifestFingerprint
+    ) {
+      authorization.program = {
+        command: programCommand.value,
+        surfaceId: input.executionSurfaceId,
+        manifest: input.executionSurfaceRuntimeManifestFingerprint,
+      }
+    }
     if (review !== undefined) authorization.review = review
+    if (scratch !== undefined) authorization.scratch = scratch
     if (place !== undefined && permission === HAND_OVER_PERMISSION) {
       outerRequest.title = `Your turn in ${place.name}`
       outerRequest.message = `${outerRequest.patterns.join(" ")} in ${place.name}, then continue.`
@@ -961,6 +1078,159 @@ export function createDistributionRunnerRpcHandler(
       ),
     )
   }
+  const programDispatch = (
+    taskId: string,
+    attemptId: string,
+    callId: string,
+    bindings: ProgramDispatch["bindings"],
+  ): ProgramDispatch => ({
+    bindings,
+    places: (id, opts) =>
+      input.places?.describe(id, opts) ??
+      Effect.fail(new Error("This Task has no Places.")),
+    workspace: ({ command, placeId, computerId }) =>
+      Effect.gen(function* () {
+        const plan = input.selection?.prepareTask
+        const { hostCrypto } = input.hostEffects ?? {}
+        if (!input.commandPlanning || !input.places) return false
+        if (command.require || command.resources) {
+          if (!plan || !hostCrypto) return false
+          const chosen = yield* selectProgramCommand({
+            plan,
+            compute: {
+              command: command.command,
+              ...(command.require ? { require: command.require } : {}),
+            },
+            taskRef: { taskId, rootId: input.rootTaskId ?? taskId },
+            spaceId: input.space.space.id,
+            placeId,
+            computerId,
+          }).pipe(Effect.provideService(Crypto.Crypto, hostCrypto))
+          if (!chosen || chosen.requirements.length) return false
+          const { capacity } = chosen.offer
+          if (
+            capacity.attempts === 0 ||
+            capacity.attemptSize.cpuMillis <
+              (command.resources?.cpuMillis ?? 0) ||
+            capacity.attemptSize.memoryBytes <
+              (command.resources?.memoryBytes ?? 0)
+          )
+            return false
+        }
+        const status = yield* input.places.lookupExecutable({
+          taskId,
+          placeId,
+          computerId,
+          name: command.command[0],
+        })
+        return status !== "absent"
+      }).pipe(Effect.orElseSucceed(() => false)),
+    children: (request) =>
+      Effect.gen(function* () {
+        const queries = input.taskQueries
+        const refused = () =>
+          jobFailure("denied", "This Task cannot access that child.")
+        if (!queries || !hostOperationContext)
+          return yield* Effect.fail(refused())
+        const change = request.kind === "cancel_child"
+        const tool = input.committedPublishedCallables?.find(
+          (c) =>
+            c.address ===
+            outerTaskToolAddress(
+              change
+                ? OuterTaskToolNames.updateTask
+                : OuterTaskToolNames.readTask,
+            ),
+        )
+        if (!tool) {
+          if (change) return yield* Effect.fail(refused())
+          return { work: [] }
+        }
+        const check = withdrawnProgramTools(
+          { ...input, committedPublishedCallables: [tool] },
+          taskId,
+        ).pipe(
+          Effect.provide(hostOperationContext),
+          Effect.flatMap((list) =>
+            list.length ? Effect.fail(refused()) : Effect.void,
+          ),
+        )
+        yield* check
+        const parent = yield* queries.getTask(taskId)
+        if (
+          Option.isNone(parent) ||
+          parent.value.identity.personId !== input.personId ||
+          parent.value.identity.spaceId !== input.space.space.id
+        )
+          return yield* Effect.fail(refused())
+        if (request.kind === "cancel_child") {
+          const child = yield* queries.getTask(request.taskId)
+          if (Option.isNone(child) || !directChild(child.value, parent.value))
+            return yield* Effect.fail(refused())
+          if (!upstreamOf(child.value, taskId).settlement?.terminalOutcome) {
+            const result = yield* invokeSelectedRunnerCallable(
+              input,
+              {
+                callable: tool,
+                taskId,
+                attemptId,
+                toolCallId: callId,
+                arguments: {
+                  taskId: request.taskId,
+                  action: "cancel",
+                  reason: "Canceled by the Task that started this work.",
+                },
+              },
+              hostOperationContext,
+            ).pipe(Effect.provide(hostOperationContext))
+            if (result.status !== "completed" || result.isError === true)
+              return yield* Effect.fail(refused())
+          }
+          return { work: [] }
+        }
+        const ids = [...new Set(yield* queries.listChildTaskIds(taskId))].sort()
+        const position = (id: string) =>
+          "child-" + leadDigest(canonicalJson([taskId, id]))
+        const start =
+          request.cursor === undefined
+            ? 0
+            : ids.findIndex((id) => position(id) === request.cursor) + 1
+        if (request.cursor !== undefined && !start)
+          return yield* Effect.fail(refused())
+        const work: Array<{ taskId: string; state: string }> = []
+        const limit = request.limit ?? 24
+        for (let i = start; i < ids.length; i++) {
+          const id = ids[i]!
+          const child = yield* queries.getTask(id)
+          if (Option.isNone(child) || !directChild(child.value, parent.value))
+            continue
+          if (work.length === limit) {
+            yield* check
+            return { work, nextCursor: position(work[work.length - 1]!.taskId) }
+          }
+          const settled = upstreamOf(child.value, taskId).settlement
+            ?.terminalOutcome
+          work.push({
+            taskId: id,
+            state:
+              settled?.kind ??
+              (child.value.status === "stopped" &&
+              commandAdoptionKey(child.value.origin.metadata?.taskLabel)
+                ? "cancel_pending"
+                : (child.value.attempts.at(-1)?.status ?? "queued")),
+          })
+        }
+        yield* check
+        return { work }
+      }).pipe(
+        Effect.mapError(() =>
+          jobFailure(
+            "denied",
+            "The requested child work is not available to this Task.",
+          ),
+        ),
+      ),
+  })
   const commandChildOf = async (parentTaskId: string, named: string) => {
     const queries = input.taskQueries
     if (queries === undefined) return undefined
@@ -1076,6 +1346,229 @@ export function createDistributionRunnerRpcHandler(
           }).pipe(Effect.provide(hostOperationContext)),
         )
       }
+      case "host.job.invoke": {
+        const request = Schema.decodeUnknownSync(
+          RunnerRpcRequestPayloadSchemaByMethod["host.job.invoke"],
+          { onExcessProperty: "error" },
+        )(payload)
+        const held = heldProgram(input, request.executionId)
+        if (
+          request.resourceScope !== undefined &&
+          request.resourceScope !== held?.token
+        )
+          return {
+            ok: false as const,
+            error: jobFailure(
+              "denied",
+              "This program's original resource access could not be verified. Check existing receipts before starting a fresh program.",
+            ),
+          }
+        if (request.input.kind === "select_account") {
+          const refused = {
+            ok: false as const,
+            error: jobFailure(
+              "denied",
+              "This Task cannot use that provider account.",
+            ),
+          }
+          if (
+            !hostOperationContext ||
+            !input.live ||
+            !input.jobHost ||
+            !input.jobPhysical ||
+            !input.jobSessionKey
+          )
+            return refused
+          return await runHostOperation(
+            input,
+            selectProgramAccount(input, request.callId, {
+              executionId: request.executionId,
+              alias: request.input.accountAlias,
+              address: request.input.callableAddress,
+            }).pipe(
+              Effect.provide(hostOperationContext),
+              Effect.orElseSucceed(() => refused),
+            ),
+          )
+        }
+        const allowed = isProgramResourceRead(request.input)
+          ? input.resourceReading
+          : input.commandPlanning
+        const live = input.live
+        const jobHost = input.jobHost
+        const physical = input.jobPhysical
+        const sessionKey = input.jobSessionKey
+        if (
+          !live ||
+          !jobHost ||
+          !physical ||
+          !sessionKey ||
+          !allowed ||
+          !hostOperationContext
+        )
+          return {
+            ok: false,
+            error: {
+              _tag: "SpaceResourceFailure",
+              code: "denied",
+              message: "This Attempt cannot perform this program operation.",
+              next: "stop",
+            },
+          }
+        const { taskId, attemptId } = live.attempt
+        return await runHostOperation(
+          input,
+          jobHost
+            .invoke({
+              personId: input.personId,
+              spaceId: input.space.space.id,
+              rootId: input.rootTaskId ?? taskId,
+              taskId,
+              attemptId,
+              physical,
+              sessionKey,
+              payload: request,
+              dispatch: programDispatch(
+                taskId,
+                attemptId,
+                request.callId,
+                held?.folders,
+              ),
+              authorize: (asked) =>
+                Effect.tryPromise(() =>
+                  authorizeHostPermission(
+                    {
+                      permission: asked.permission,
+                      patterns: [asked.pattern],
+                      toolName: "run",
+                      metadata: {
+                        toolName: "run",
+                        executionId: request.executionId,
+                        callId: request.callId,
+                        programCommand: {
+                          executionId: request.executionId,
+                          callId: request.callId,
+                          inputDigest: asked.inputDigest,
+                        },
+                      },
+                    },
+                    asked.place,
+                    undefined,
+                    asked.message,
+                    asked.reviewReceipt
+                      ? {
+                          full: true,
+                          requirePerson: true,
+                          context: { unconfirmedReceipt: asked.reviewReceipt },
+                        }
+                      : asked.permission === "edit" &&
+                          asked.inputDigest &&
+                          "alias" in request.input
+                        ? {
+                            full: true,
+                            context: {
+                              fileOperation: request.input.kind,
+                              approvalId: asked.inputDigest,
+                            },
+                          }
+                        : undefined,
+                  ),
+                ).pipe(
+                  Effect.map((decision) => decision.allowed),
+                  Effect.orElseSucceed(() => false),
+                ),
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.succeed({ ok: false as const, error }),
+              ),
+            ),
+        )
+      }
+      case "host.program.catalog": {
+        Schema.decodeUnknownSync(RunnerRpcRequestPayloadSchemaByMethod[method])(
+          payload,
+        )
+        if (
+          !input.live ||
+          !hostOperationContext ||
+          !input.committedPublishedCallables
+        )
+          throw new Error("Tool discovery requires the current Attempt.")
+        return await runHostOperation(
+          input,
+          withdrawnProgramTools(input, input.live.attempt.taskId).pipe(
+            Effect.provide(hostOperationContext),
+          ),
+        )
+      }
+      case "host.task.wait": {
+        const taskId = input.live?.attempt.taskId
+        const queries = input.taskQueries
+        const ids = Schema.decodeUnknownSync(
+          RunnerRpcRequestPayloadSchemaByMethod["host.task.wait"],
+        )(payload)
+        const reader = input.committedPublishedCallables?.find(
+          (c) =>
+            c.address === outerTaskToolAddress(OuterTaskToolNames.readTask),
+        )
+        if (!taskId || !queries || !reader || !hostOperationContext)
+          throw new Error("This Attempt cannot read child Tasks.")
+        return await runHostOperation(
+          input,
+          Effect.gen(function* () {
+            const canRead = withdrawnProgramTools(
+              { ...input, committedPublishedCallables: [reader] },
+              taskId,
+            ).pipe(
+              Effect.provide(hostOperationContext),
+              Effect.flatMap((withdrawn) =>
+                withdrawn.length
+                  ? Effect.fail(
+                      new Error("This Attempt can no longer read child Tasks."),
+                    )
+                  : Effect.void,
+              ),
+            )
+            yield* canRead
+            for (let poll = 0; poll < 24; poll++) {
+              const parent: Effect.Success<ReturnType<typeof queries.getTask>> =
+                yield* queries.getTask(taskId)
+              if (Option.isNone(parent))
+                return yield* Effect.fail(new Error("Task unavailable."))
+              const outcomes = []
+              for (const id of new Set(ids)) {
+                const found = yield* queries.getTask(id)
+                if (
+                  Option.isNone(found) ||
+                  !directChild(found.value, parent.value)
+                )
+                  return yield* Effect.fail(
+                    new Error("This child is not available to this Task."),
+                  )
+                const settled = upstreamOf(found.value, taskId).settlement
+                  ?.terminalOutcome
+                if (settled)
+                  outcomes.push({
+                    taskId: id,
+                    outcome: settled.kind,
+                    recordedAt: settled.recordedAt,
+                  })
+              }
+              if (outcomes.length > 0) {
+                yield* canRead
+                return outcomes.sort(
+                  (a, b) =>
+                    a.recordedAt.localeCompare(b.recordedAt) ||
+                    a.taskId.localeCompare(b.taskId),
+                )[0]!
+              }
+              yield* Effect.sleep(200)
+            }
+            return null
+          }),
+        )
+      }
       case "host.command": {
         const live = input.live
         if (live === undefined)
@@ -1098,13 +1591,18 @@ export function createDistributionRunnerRpcHandler(
               ok: false as const,
               message: `This Task has no ${name}, so its command could not be its own Task.`,
             }
-          const invoked = invokeSelectedRunnerCallable(input, {
-            callable,
-            arguments: args,
-            taskId,
-            attemptId: live.attempt.attemptId,
-            toolCallId: `${request.toolCallId}:${name}`,
-          })
+          const invoked = invokeSelectedRunnerCallable(
+            input,
+            {
+              callable,
+              arguments: args,
+              taskId,
+              attemptId: live.attempt.attemptId,
+              toolCallId: `${request.toolCallId}:${name}`,
+            },
+            hostOperationContext,
+            "native_command",
+          )
           const result = await Effect.runPromise(
             hostOperationContext === undefined
               ? invoked
@@ -1133,6 +1631,14 @@ export function createDistributionRunnerRpcHandler(
           const view = await commandChildView(child)
           return view ?? { ok: false, message: `${child} is not a Task.` }
         }
+        if (parsePlaceName(request.placeId).vm !== undefined)
+          return request.action === "check"
+            ? { ok: true, checked: false }
+            : {
+                ok: false,
+                message:
+                  "A detached command shares the Task's working copy. Start it in that copy or use a foreground command to target a specific VM.",
+              }
         const placeId = request.placeId
         const ranOn =
           hostOperationContext === undefined
@@ -1165,11 +1671,12 @@ export function createDistributionRunnerRpcHandler(
           target.placeId === copy.placeId &&
           target.computerId === copy.computerId
         if (request.action === "check") return { ok: true, checked: inCopy }
-        if (!inCopy)
+        if (!target || (!inCopy && request.action !== "hand_over"))
           return {
             ok: false,
             message: `${placeId} is not where this Task's working copy is, so its command stays the Task's own.`,
           }
+        let adoptionKey: string | undefined
         if (request.action === "hand_over") {
           const places = input.places
           if (places === undefined)
@@ -1178,11 +1685,16 @@ export function createDistributionRunnerRpcHandler(
               message:
                 "This computer runs no places, so nothing was handed over.",
             }
+          adoptionKey = `command-adopt:${leadDigest(canonicalJson([taskId, live.attempt.attemptId, request.toolCallId, request.processId, target.placeId, target.computerId]))}`
           const earlier = Base64.decode(request.earlier)
           const handed = await runHostOperation(
             input,
             places.handOver({
               taskId,
+              attemptId: live.attempt.attemptId,
+              place: target,
+              key: adoptionKey,
+              toolCallId: request.toolCallId,
               processId: request.processId,
               command: request.command,
               earlier: Result.isSuccess(earlier)
@@ -1191,28 +1703,33 @@ export function createDistributionRunnerRpcHandler(
               from: { stdout: request.stdoutFrom, stderr: request.stderrFrom },
             }),
           )
-          if (!handed)
+          if (handed === undefined)
             return {
               ok: false,
               message: `${request.processId} is not a command this Task runs now, so nothing was handed over.`,
             }
+          adoptionKey = handed
         }
         const created = await invoke(
           OuterTaskToolNames.createTask,
           commandChildNode({
             toolCallId: request.toolCallId,
-            placeId: target?.named ?? placeId,
+            placeId: adoptionKey
+              ? `${target.placeId}@${target.computerId}`
+              : target.named,
+            adoptionKey,
             command: request.command,
             title: request.title,
           }),
         )
         const childId = created.ok ? createdTaskIdOf(created.result) : undefined
         if (childId === undefined) {
-          if (request.action === "hand_over" && input.places !== undefined)
+          if (adoptionKey && input.places !== undefined)
             await runHostOperation(
               input,
               input.places.adopt({
                 taskId,
+                key: adoptionKey,
                 holderTaskId: taskId,
                 command: request.command,
               }),
@@ -1242,11 +1759,105 @@ export function createDistributionRunnerRpcHandler(
           throw new Error(
             "Listing a Task's places requires the captured host services.",
           )
-        Schema.decodeUnknownSync(
+        const { compute, resources, scope } = Schema.decodeUnknownSync(
           RunnerRpcRequestPayloadSchemaByMethod["host.place.list"],
         )(payload, { onExcessProperty: "error" })
+        if (resources) {
+          const physical = input.jobPhysical
+          const sessionKey = input.jobSessionKey
+          if (!input.jobHost || compute || !physical || !sessionKey)
+            return { places: [] }
+          const { taskId, attemptId } = live.attempt
+          const original = scope && heldProgram(input, scope.executionId)
+          const bindings =
+            (input.resourceReading || input.commandPlanning) &&
+            original?.folders.size !== 0
+              ? await runHostOperation(
+                  input,
+                  input.jobHost
+                    .resources({
+                      personId: input.personId,
+                      spaceId: input.space.space.id,
+                      rootId: input.rootTaskId ?? taskId,
+                      taskId,
+                      attemptId,
+                      physical,
+                      sessionKey,
+                      commandPlanning: input.commandPlanning === true,
+                    })
+                    .pipe(
+                      Effect.timeout("2 seconds"),
+                      Effect.retry({
+                        times: scope ? 3 : 0,
+                        schedule: Schedule.exponential("125 millis"),
+                        while: (error) =>
+                          error._tag === "TimeoutError" ||
+                          error.code === "unavailable",
+                      }),
+                      Effect.timeout(scope ? "6 seconds" : "2 seconds"),
+                      Effect.orElseSucceed(() => undefined),
+                    ),
+                )
+              : { rows: [], folders: [] }
+          if (!scope)
+            return bindings
+              ? { places: [], resources: bindings.rows }
+              : { places: [] }
+          const visible = await runHostOperation(
+            input,
+            bindProgram(input, scope, bindings?.folders ?? []).pipe(
+              Effect.provide(hostOperationContext),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          )
+          return visible ? { places: [], ...visible } : { places: [] }
+        }
         const places = input.places
         if (places === undefined) return { places: [] }
+        if (compute) {
+          const plan = input.selection?.prepareTask
+          if (!plan || !input.hostEffects?.hostCrypto || !input.commandPlanning)
+            return { places: [] }
+          const taskId = live.attempt.taskId
+          const [current] = await runHostOperation(
+            input,
+            places.describe(taskId, { only: compute.place }),
+          )
+          if (
+            !current?.inUse ||
+            current.refusal !== null ||
+            current.state === "unreachable" ||
+            current.app !== undefined
+          )
+            return { places: [] }
+          const planned = await runHostOperation(
+            input,
+            planProgramCommand({
+              plan,
+              compute,
+              taskRef: { taskId, rootId: input.rootTaskId ?? taskId },
+              spaceId: input.space.space.id,
+              placeId: current.bareId,
+              computerId: current.computerId,
+            }).pipe(
+              Effect.provideService(
+                Crypto.Crypto,
+                input.hostEffects.hostCrypto,
+              ),
+            ),
+          )
+          if (!planned) return { places: [] }
+          const executable = await runHostOperation(
+            input,
+            places.lookupExecutable({
+              taskId,
+              placeId: current.bareId,
+              computerId: current.computerId,
+              name: compute.command[0],
+            }),
+          )
+          return { places: [], planned: { ...planned, executable } }
+        }
         const own =
           input.placesOnly === true
             ? undefined
@@ -1443,6 +2054,17 @@ export function createDistributionRunnerRpcHandler(
                   Effect.provide(hostOperationContext),
                 ),
               )
+        const digest =
+          request.operation.kind === "mcp.call" &&
+          !("spec" in request.operation.server)
+            ? leadDigest(
+                canonicalJson([
+                  request.operation.server,
+                  request.operation.name,
+                  request.operation.arguments ?? {},
+                ]),
+              )
+            : request.inputDigest
         const intent = (
           phase: "intent" | "result",
           place: {
@@ -1461,9 +2083,7 @@ export function createDistributionRunnerRpcHandler(
                 toolCallId: request.toolCallId,
                 toolName: request.toolName,
                 phase,
-                ...(request.inputDigest === undefined
-                  ? {}
-                  : { inputDigest: request.inputDigest }),
+                ...(digest === undefined ? {} : { inputDigest: digest }),
               },
               place: {
                 placeId: place.placeId,
@@ -1472,20 +2092,20 @@ export function createDistributionRunnerRpcHandler(
               crashedRun: input.crashedRun ?? Effect.succeed(null),
             }).pipe(Effect.provide(hostOperationContext))
           })
-        const asks =
-          request.placeId === undefined
-            ? undefined
-            : await runHostOperation(
-                input,
-                places.defaultCallPlace(taskId, request.placeId),
-              )
+        const asks = request.placeId
         const inUse =
           asks === undefined
             ? await runHostOperation(input, places.inUse(taskId))
             : undefined
+        const current =
+          inUse === undefined
+            ? undefined
+            : inUse.includes("@")
+              ? inUse
+              : places.ownPlace(inUse)
         const today =
           asks ??
-          inUse ??
+          current ??
           (local === undefined ? undefined : places.ownPlace(local))
         const askedRaw = request.operation
         const admittedToolServer = input.placeHosted?.toolServer
@@ -1795,7 +2415,33 @@ export function createDistributionRunnerRpcHandler(
                 )
             }
           }
+          const target =
+            placeTool ??
+            (asked.kind === "mcp.call" && "serverId" in asked.server
+              ? { serverId: asked.server.serverId, toolName: asked.name }
+              : undefined)
+          const isCurrent = target
+            ? currentDynamicTool(input, target.serverId, target.toolName).pipe(
+                Effect.provide(hostOperationContext),
+              )
+            : undefined
+          const unavailable =
+            "This tool is no longer available to the current Task."
+          if (isCurrent && !(await runHostOperation(input, isCurrent)))
+            return { ok: false, code: "refused", message: unavailable }
           input.placeCallHanded?.()
+          const approvalWait =
+            request.toolName === "run" &&
+            request.toolCallId.includes(":bridge:")
+              ? input.placeSetupWait
+              : undefined
+          const duringPermission = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            approvalWait
+              ? approvalWait("Waiting for command permission").pipe(
+                  Effect.andThen(effect),
+                  Effect.ensuring(approvalWait(null)),
+                )
+              : effect
           const answered = await runHostOperation(
             input,
             places.call({
@@ -1821,7 +2467,21 @@ export function createDistributionRunnerRpcHandler(
                         permission: asked.permission,
                         patterns: [...asked.patterns],
                         toolName: request.toolName,
-                        metadata: { toolName: request.toolName },
+                        metadata: {
+                          toolName: request.toolName,
+                          programCommand: {
+                            callId: request.toolCallId,
+                            inputDigest:
+                              asked.commandContext && request.inputDigest
+                                ? leadDigest(
+                                    canonicalJson([
+                                      asked.commandContext,
+                                      request.inputDigest,
+                                    ]),
+                                  )
+                                : undefined,
+                          },
+                        },
                       },
                       {
                         placeId: asked.place.placeId,
@@ -1834,8 +2494,21 @@ export function createDistributionRunnerRpcHandler(
                       placeTool,
                       asked.say,
                       asked.review,
+                      asked.scratch,
                     ),
                   ).pipe(
+                    duringPermission,
+                    Effect.flatMap((decision) =>
+                      decision.allowed && isCurrent
+                        ? isCurrent.pipe(
+                            Effect.map((allowed) =>
+                              allowed
+                                ? decision
+                                : { allowed: false, message: unavailable },
+                            ),
+                          )
+                        : Effect.succeed(decision),
+                    ),
                     Effect.orElseSucceed(() => ({
                       allowed: false,
                       message: `${asked.place.name}'s rules could not decide on this call.`,
@@ -1942,7 +2615,24 @@ export function createDistributionRunnerRpcHandler(
                 }),
               )
         if (beyond !== null) return { allowed: false, message: beyond }
-        const decided = await authorizeHostPermission(request, place)
+        const scratch =
+          request.permission === "bash" && input.places !== undefined
+            ? await runHostOperation(
+                input,
+                input.places.scratchScope({
+                  taskId: live.attempt.taskId,
+                  placeId: place.placeId,
+                }),
+              )
+            : undefined
+        const decided = await authorizeHostPermission(
+          request,
+          place,
+          undefined,
+          undefined,
+          undefined,
+          scratch,
+        )
         const shownBy = request.metadata?.toolCallId
         if (
           decided.allowed &&
@@ -1962,9 +2652,12 @@ export function createDistributionRunnerRpcHandler(
         return decided
       }
       case "host.llm.admit":
+        if (!hostOperationContext)
+          throw new Error("The model authority is unavailable.")
         return await runHostOperation(
           input,
           handleRunnerLlmRpc(input, payload).pipe(
+            Effect.provide(hostOperationContext),
             Effect.mapError((refusal) => new Error(refusal.message)),
           ),
         )
@@ -2026,7 +2719,6 @@ export function createDistributionRunnerRpcHandler(
           execution &&
           execution.executionId === request.executionId &&
           execution.owner.taskId === request.owner.taskId &&
-          execution.owner.attemptId === request.owner.attemptId &&
           execution.owner.surfaceId === request.owner.surfaceId &&
           execution.owner.runtimeManifestFingerprint ===
             request.owner.runtimeManifestFingerprint
@@ -2056,7 +2748,7 @@ export function createDistributionRunnerRpcHandler(
         })
       case "host.callable.invoke":
         return await Effect.runPromise(
-          invokeSelectedRunnerCallable(input, payload),
+          invokeSelectedRunnerCallable(input, payload, hostOperationContext),
           input.hostOperationSignal
             ? { signal: input.hostOperationSignal }
             : undefined,

@@ -1,5 +1,14 @@
-import { Data, Effect, Context as EffectContext } from "effect"
-import type { BrowserWindow as BrowserWindowType } from "electron"
+import {
+  DESKTOP_BROWSER_PREVIEW_PARTITION,
+  DesktopBrowserPreviewOpenTabEventSchema,
+  desktopBrowserPreviewOpenTabChannel,
+} from "@outer/client/desktop-shell-contract"
+import { Data, Effect, Context as EffectContext, Schema } from "effect"
+import type {
+  BrowserWindow as BrowserWindowType,
+  WebContents as WebContentsType,
+  WebPreferences as WebPreferencesType,
+} from "electron"
 import { BrowserWindow, nativeTheme, shell } from "electron"
 import {
   type AppRoute,
@@ -67,6 +76,7 @@ type DesktopWindowConstructorOptions = ConstructorParameters<
 interface DesktopWindowPort
   extends DesktopClientRouteDirectiveWindow, WindowStateWindow {
   readonly webContents: DesktopClientRouteDirectiveWindow["webContents"] & {
+    readonly id?: number
     readonly getURL: () => string
     readonly once: (event: "did-finish-load", listener: () => void) => void
     readonly on: {
@@ -76,7 +86,18 @@ interface DesktopWindowPort
       ): void
       (
         event: "will-attach-webview",
-        listener: (event: { preventDefault(): void }) => void,
+        listener: (
+          event: { preventDefault(): void },
+          webPreferences: WebPreferencesType,
+          params: Readonly<Record<string, string>>,
+        ) => void,
+      ): void
+      (
+        event: "did-attach-webview",
+        listener: (
+          event: { preventDefault(): void },
+          guestWebContents: WebContentsType,
+        ) => void,
       ): void
       (
         event: "render-process-gone",
@@ -137,6 +158,7 @@ export interface DesktopWindowServiceApi {
   readonly closeFocusedWindow: () => Effect.Effect<void>
   readonly closeAllWindows: () => Effect.Effect<void>
   readonly hasOpenWindow: () => boolean
+  readonly isAppWebContents: (sender: { readonly id: number }) => boolean
   readonly appOrigin: () => string | null
   readonly reloadApp: () => Effect.Effect<void>
   readonly moveApp: (origin: string, reload: boolean) => Effect.Effect<void>
@@ -152,6 +174,7 @@ type DesktopAppAppearance = "light" | "dark" | "system"
 
 type DesktopWindowServiceInput = {
   preloadPath: string
+  browserPreviewGuestPreloadPath?: string
   resolveAppUrl: () => Promise<string>
   appAppearance?: () => Promise<DesktopAppAppearance>
   startupAccent?: () => string | undefined
@@ -316,17 +339,77 @@ function loadWindow(input: {
     })
 }
 
+const encodeOpenTabEvent = Schema.encodeSync(
+  DesktopBrowserPreviewOpenTabEventSchema,
+)
+
+function isAllowedBrowserPreviewUrl(
+  raw: string,
+  currentAppOrigin: string | null,
+): boolean {
+  const trimmed = raw.trim()
+  if (trimmed === "" || trimmed === "about:blank") return true
+  if (!URL.canParse(trimmed)) return false
+  const parsed = new URL(trimmed)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false
+  return currentAppOrigin === null || parsed.origin !== currentAppOrigin
+}
+
 function installNavigationGuard(input: {
   window: DesktopWindowPort
   appOrigin(): string | null
+  browserPreviewGuestPreloadPath?: string
   offersDataReset(): boolean
   openExternal: (url: string) => Promise<void>
   requestDataReset?(): void
   logWarn(message: string, metadata?: LogMetadata): void
 }) {
-  input.window.webContents.on("will-attach-webview", (event) => {
-    event.preventDefault()
-  })
+  input.window.webContents.on(
+    "will-attach-webview",
+    (event, webPreferences, params) => {
+      if (
+        input.browserPreviewGuestPreloadPath === undefined ||
+        params.partition !== DESKTOP_BROWSER_PREVIEW_PARTITION ||
+        !isAllowedBrowserPreviewUrl(params.src ?? "", input.appOrigin())
+      ) {
+        event.preventDefault()
+        return
+      }
+      webPreferences.preload = input.browserPreviewGuestPreloadPath
+      webPreferences.sandbox = true
+      webPreferences.nodeIntegration = false
+      webPreferences.nodeIntegrationInSubFrames = false
+      webPreferences.contextIsolation = true
+      webPreferences.webSecurity = true
+      webPreferences.allowRunningInsecureContent = false
+      webPreferences.disableHtmlFullscreenWindowResize = true
+    },
+  )
+  input.window.webContents.on(
+    "did-attach-webview",
+    (_event, guestWebContents) => {
+      guestWebContents.on("will-navigate", (navEvent, url) => {
+        if (!isAllowedBrowserPreviewUrl(url, input.appOrigin())) {
+          navEvent.preventDefault()
+        }
+      })
+      guestWebContents.setWindowOpenHandler(({ url }) => {
+        const host = guestWebContents.hostWebContents
+        if (
+          url !== "about:blank" &&
+          isAllowedBrowserPreviewUrl(url, input.appOrigin()) &&
+          host !== null &&
+          !host.isDestroyed()
+        ) {
+          host.send(
+            desktopBrowserPreviewOpenTabChannel,
+            encodeOpenTabEvent({ url }),
+          )
+        }
+        return { action: "deny" }
+      })
+    },
+  )
   input.window.webContents.on("will-navigate", (event, url) => {
     if (url === RESET_DATA_ADDRESS) {
       event.preventDefault()
@@ -465,6 +548,7 @@ export function makeDesktopWindowService(input: DesktopWindowServiceInput) {
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
+          webviewTag: input.browserPreviewGuestPreloadPath !== undefined,
         },
       })
 
@@ -486,6 +570,7 @@ export function makeDesktopWindowService(input: DesktopWindowServiceInput) {
       installNavigationGuard({
         window,
         appOrigin: () => appOrigin,
+        browserPreviewGuestPreloadPath: input.browserPreviewGuestPreloadPath,
         offersDataReset: () => record.status?.offersDataReset === true,
         openExternal: runtime.openExternal,
         requestDataReset: () => input.requestDataReset?.(),
@@ -636,6 +721,13 @@ export function makeDesktopWindowService(input: DesktopWindowServiceInput) {
 
       hasOpenWindow: () =>
         Boolean(appWindow && !appWindow.window.isDestroyed()),
+
+      isAppWebContents: (sender) =>
+        Boolean(
+          appWindow &&
+          !appWindow.window.isDestroyed() &&
+          appWindow.window.webContents.id === sender.id,
+        ),
 
       appOrigin: () => appOrigin,
 

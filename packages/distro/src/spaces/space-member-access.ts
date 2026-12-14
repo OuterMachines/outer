@@ -153,7 +153,7 @@ export const spaceMemberAccessSetKind = defineJournalKind({
   resetFold: () => Effect.void,
 })
 
-function keptAccess(
+export function keptAccess(
   database: SqliteGatewayDatabaseService,
   input: { readonly spaceId: string; readonly memberId: string },
 ) {

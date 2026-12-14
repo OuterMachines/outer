@@ -47,6 +47,7 @@ import type { ComputerReleaseReportInput } from "@outer/gate/contracts/computer-
 import { registerClientAppSettings } from "@main/ipc/client-app-settings"
 import { registerClientCreationFolder } from "@main/ipc/client-creation"
 import { registerClientMediaMenu } from "@main/ipc/client-media-menu"
+import { registerDesktopBrowserPreviewIpc } from "@main/ipc/desktop-browser-preview"
 import { registerStartupAccent } from "@main/ipc/startup-accent"
 import { makeStartupAccentStore } from "@main/services/startup-accent"
 import { makeDesktopAppSettings } from "@main/services/client-app-settings"
@@ -179,7 +180,7 @@ export interface DesktopMainDependencies {
     | "setNetworkOptionOn"
     | "subscribeNetworkOptions"
     | "setWebAppServingEnabled"
-    | "restartForReleaseServer"
+    | "restartForSettings"
     | "startStartupProgressBridge"
     | "prepareForUpdate"
     | "restoreAfterFailedUpdate"
@@ -300,6 +301,10 @@ const desktopPaths = Effect.runSync(
     const desktopApplicationRoot = app.getAppPath()
     return {
       webPreloadPath: path.join(desktopApplicationRoot, "out/preload/web.js"),
+      browserPreviewGuestPreloadPath: path.join(
+        desktopApplicationRoot,
+        "out/preload/browser-preview-guest.js",
+      ),
     }
   }).pipe(Effect.provide(NodePath.layer)),
 )
@@ -855,6 +860,7 @@ const startupAccent = makeStartupAccentStore({
 const desktopWindows = Effect.runSync(
   makeDesktopWindowService({
     preloadPath: desktopPaths.webPreloadPath,
+    browserPreviewGuestPreloadPath: desktopPaths.browserPreviewGuestPreloadPath,
     resolveAppUrl: resolveDesktopAppUrl,
     requestDataReset: () => {
       if ("request" in desktopDataReset) desktopDataReset.request()
@@ -901,7 +907,7 @@ function notifyServerProfilesChanged() {
 }
 
 const isDesktopAppFrame = (event: {
-  readonly sender: { readonly mainFrame: unknown }
+  readonly sender: { readonly id: number; readonly mainFrame: unknown }
   readonly senderFrame: { readonly url: string } | null
 }) => {
   const origin = desktopWindows.appOrigin()
@@ -909,6 +915,7 @@ const isDesktopAppFrame = (event: {
   return (
     origin !== null &&
     frame !== null &&
+    desktopWindows.isAppWebContents(event.sender) &&
     frame === event.sender.mainFrame &&
     URL.canParse(frame.url) &&
     new URL(frame.url).origin === origin
@@ -965,6 +972,10 @@ const desktopAppSettings = Effect.runSync(
     getLoginItem: () => app.getLoginItemSettings().openAtLogin,
     setLoginItem: (openAtLogin) => app.setLoginItemSettings({ openAtLogin }),
     menuBarSupported: isMac(),
+    restartGateway: () =>
+      OuterServer.restartForSettings().pipe(
+        Effect.andThen(desktopWindows.reloadApp()),
+      ),
     getMenuBar: DesktopSettings.getMenuBarBackgroundModeEnabled,
     setMenuBar: DesktopSettings.setMenuBarBackgroundModeEnabled,
     updateChannels: desktopUpdateChannels(app.getVersion()),
@@ -980,7 +991,7 @@ const desktopAppSettings = Effect.runSync(
             const saved = await OuterUpdater.setReleaseServerAddress(address)
             if (saved === previous) return
             await Effect.runPromise(
-              OuterServer.restartForReleaseServer().pipe(
+              OuterServer.restartForSettings().pipe(
                 Effect.andThen(desktopWindows.reloadApp()),
                 Effect.catch((error) =>
                   Effect.sync(() =>
@@ -1130,6 +1141,7 @@ Effect.runSync(
           localGateway: isThisComputersGateway,
         }),
         registerClientMediaMenu({ isAppFrame: isDesktopAppFrame }),
+        registerDesktopBrowserPreviewIpc({ isAppFrame: isDesktopAppFrame }),
         registerStartupAccent({
           isAppFrame: isDesktopAppFrame,
           store: startupAccent,

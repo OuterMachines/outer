@@ -155,6 +155,30 @@ function linesText(lines: ReadonlyArray<string | undefined>) {
     .join("\n")
 }
 
+const readPage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    firstLine: Schema.Int,
+    lastLine: Schema.Int,
+    lines: Schema.Int,
+    text: Schema.String,
+    path: Schema.String,
+  }),
+)
+
+function numberedRead(result: Json | undefined) {
+  const parsed = readPage(result)
+  if (Option.isNone(parsed)) return undefined
+  const { firstLine, lastLine, lines, text } = parsed.value
+  if (firstLine < 1 || lastLine < firstLine || lastLine > lines)
+    return undefined
+  const page = text.split("\n")
+  if (lastLine < lines && page.pop() !== "") return undefined
+  if (page.length !== lastLine - firstLine + 1) return undefined
+  return page
+    .map((line, index) => String(firstLine + index) + "\t" + line)
+    .join("\n")
+}
+
 function outerToolText(
   output: Schema.Schema.Type<typeof OuterToolOutputSchema>,
   fields: JsonFields,
@@ -168,14 +192,16 @@ function outerToolText(
   const rest: JsonFields = Object.fromEntries(
     Object.entries(fields).filter(([key]) => !ENVELOPE_FIELDS.has(key)),
   )
-  const result = Option.match(decodeCalledToolOutput(fields.output), {
-    onNone: () => fields.output,
-    onSome: (called) => called.result,
-  })
+  const called = decodeCalledToolOutput(fields.output)
+  const result = Option.isSome(called) ? called.value.result : fields.output
+  const numbered =
+    Option.isSome(called) && called.value.toolName === "task_files"
+      ? numberedRead(result)
+      : undefined
   return linesText([
     summary,
     body,
-    valueLine(result, stated),
+    numbered ?? valueLine(result, stated),
     valueLine(rest, stated),
   ])
 }

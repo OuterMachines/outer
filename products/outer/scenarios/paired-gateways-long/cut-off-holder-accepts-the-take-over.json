@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "paired-gateways-long",
-    "shows": "Second leads. First is the Space's preferred manager and starts a Task. When the link breaks, first keeps working and second takes over on a person's request. When the link returns, first sees the exact turn that ran on second. Second answers the isolated message from first and continues the conversation when the person writes on first again.",
+    "shows": "Second leads. First starts a Task. When the link breaks, first keeps working and second takes over on a person's request. When the link returns, first sees the exact turn that ran on second. Second answers the isolated message from first and continues the conversation when the person writes on first again.",
     "guards": "On 2026-11-14 a computer took a standing Task over from a view fifteen hours old while its holder was still running it. The computers that had followed the holder kept the revisions the take-over set aside, numbered their own revisions from them, and each refused the others' streams for the Task with \"Standing revisions form one ordered sequence.\" for good: the Task's seat could no longer be handed over and it ran nowhere"
   },
   "requires": [
@@ -118,84 +118,6 @@
       ]
     },
     {
-      "id": "cut-first-manages",
-      "gateway": "second",
-      "operation": "api.invoke",
-      "input": {
-        "operationId": "users.me.spaces.executionSettings.configure",
-        "input": {
-          "path": {
-            "spaceSlug": "scenarios"
-          },
-          "body": {
-            "kind": "set_manager_computers",
-            "managerComputers": [
-              {
-                "kind": "computer",
-                "computer": {
-                  "$binding": "paired-first-computer"
-                }
-              },
-              {
-                "kind": "lead"
-              }
-            ]
-          }
-        },
-        "select": "/status"
-      },
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "equals": 200
-          }
-        }
-      ]
-    },
-    {
-      "id": "cut-first-sees-order",
-      "gateway": "first",
-      "operation": "wait",
-      "input": {
-        "kind": "api",
-        "query": {
-          "operationId": "users.me.spaces.executionSettings.get",
-          "input": {
-            "path": {
-              "spaceSlug": "scenarios"
-            }
-          },
-          "select": "/data/managerComputers"
-        },
-        "pointer": "/0/computer/computerId",
-        "expect": {
-          "equals": {
-            "$binding": "paired-first-computer"
-          }
-        },
-        "timeoutMs": 60000,
-        "retryStatuses": [404, 409, 503],
-        "steadyForMs": 1000
-      },
-      "assert": [
-        {
-          "pointer": "/0/computer/computerId",
-          "expect": {
-            "equals": {
-              "$binding": "paired-first-computer"
-            }
-          }
-        },
-        {
-          "pointer": "/0/thinksHere",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
-    },
-    {
       "id": "cut-task",
       "operation": "api.invoke",
       "input": {
@@ -245,7 +167,7 @@
         },
         "match": {
           "messageIncludes": ["cut-goal: answer each message."],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -464,7 +386,7 @@
         },
         "match": {
           "messageIncludes": ["cut message sent on first while cut off."],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -572,7 +494,7 @@
         },
         "match": {
           "messageIncludes": ["cut message sent on second while cut off."],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 480000
       },
@@ -764,7 +686,7 @@
             "cut message sent on first while cut off.",
             "cut second answer after the take-over."
           ],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 60000
       },
@@ -843,7 +765,7 @@
             "cut message sent on first after the link returned.",
             "cut second answer after the take-over."
           ],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 60000
       },

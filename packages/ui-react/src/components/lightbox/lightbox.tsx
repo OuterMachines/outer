@@ -3,6 +3,14 @@ import {
   startLightboxMotion,
   type LightboxMotion,
 } from "#components/lightbox/lightbox-motion"
+import {
+  attachPinchZoom,
+  centerOf,
+  clampZoom,
+  ZOOM_BUTTON_FACTOR,
+  zoomKeepingPoint,
+  type ZoomRange,
+} from "#internal/pinch-zoom/pinch-zoom"
 import * as stylex from "@stylexjs/stylex"
 import { Effect } from "effect"
 import { createPortal } from "react-dom"
@@ -16,11 +24,15 @@ import {
 } from "react"
 import { Icon } from "#components/icon/icon"
 
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 3
-const ZOOM_STEP = 0.25
-const clampZoom = (value: number): number =>
-  Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value))
+const IMAGE_ZOOM: ZoomRange = { min: 0.5, max: 8 }
+const STAGE_PADDING = 48
+
+type NaturalImageSize = {
+  readonly src: string
+  readonly width: number
+  readonly height: number
+}
+
 const mediaTime = (value: number) => {
   const seconds = Math.floor(Number.isFinite(value) ? Math.max(0, value) : 0)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
@@ -218,6 +230,62 @@ export function Lightbox({
   const isVideo = current.kind === "video"
   const [openedSrc] = useState(current.src)
   const motion = useRef<LightboxMotion>(undefined)
+  const [natural, setNatural] = useState<NaturalImageSize>()
+  const [available, setAvailable] = useState({ width: 0, height: 0 })
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const imageRef = useRef<HTMLImageElement | null>(null)
+  const zoomAt = useCallback(
+    (factor: number, clientX: number, clientY: number) => {
+      const stage = stageRef.current
+      const image = imageRef.current
+      if (!stage || !image || motion.current?.isClosing()) return
+      zoomKeepingPoint(stage, image, clientX, clientY, () =>
+        setZoom((value) => clampZoom(value * factor, IMAGE_ZOOM)),
+      )
+    },
+    [],
+  )
+  const zoomAtCenter = (factor: number) => {
+    const stage = stageRef.current
+    if (!stage) return
+    const center = centerOf(stage)
+    zoomAt(factor, center.clientX, center.clientY)
+  }
+  const attachStage = useCallback(
+    (element: HTMLDivElement | null) => {
+      stageRef.current = element
+      if (!element) return undefined
+      const measure = () => {
+        const width = Math.max(0, element.clientWidth - STAGE_PADDING * 2)
+        const height = Math.max(0, element.clientHeight - STAGE_PADDING * 2)
+        setAvailable((previous) =>
+          previous.width === width && previous.height === height
+            ? previous
+            : { width, height },
+        )
+      }
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(element)
+      const detachPinch = attachPinchZoom(element, (gesture) =>
+        zoomAt(gesture.factor, gesture.clientX, gesture.clientY),
+      )
+      return () => {
+        observer.disconnect()
+        detachPinch()
+      }
+    },
+    [zoomAt],
+  )
+  const naturalSize = natural?.src === current.src ? natural : undefined
+  const fit =
+    naturalSize !== undefined && available.width > 0 && available.height > 0
+      ? Math.min(
+          1,
+          available.width / naturalSize.width,
+          available.height / naturalSize.height,
+        )
+      : undefined
   const move = (direction: number) => {
     if (motion.current?.isClosing()) return
     const next = Math.max(
@@ -346,18 +414,39 @@ export function Lightbox({
         />
       ) : (
         <div
-          {...stylex.props(s0.stage)}
+          ref={attachStage}
+          {...stylex.props(s0.stage, s0.imageStage)}
           data-outer-lightbox-stage=""
           onMouseDown={closeFromScrim}
         >
           <img
-            {...stylex.props(s0.image, s0.zoomed(zoom))}
+            ref={imageRef}
+            {...stylex.props(s0.image, s0.zoomableImage)}
             src={current.src}
             alt={current.alt}
             data-outer-media-kind="image"
             data-outer-media-name={current.label ?? current.alt}
             data-outer-media-src={current.src}
             draggable={false}
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget
+              if (naturalWidth > 0 && naturalHeight > 0)
+                setNatural({
+                  src: current.src,
+                  width: naturalWidth,
+                  height: naturalHeight,
+                })
+            }}
+            style={
+              naturalSize !== undefined && fit !== undefined
+                ? {
+                    width: naturalSize.width * fit * zoom,
+                    height: naturalSize.height * fit * zoom,
+                    maxWidth: "none",
+                    maxHeight: "none",
+                  }
+                : undefined
+            }
           />
         </div>
       )}
@@ -388,8 +477,8 @@ export function Lightbox({
             {...stylex.props(s0.chrome, s0.inset)}
             type="button"
             aria-label="Zoom out"
-            disabled={zoom <= MIN_ZOOM}
-            onClick={() => setZoom((value) => clampZoom(value - ZOOM_STEP))}
+            disabled={zoom <= IMAGE_ZOOM.min}
+            onClick={() => zoomAtCenter(1 / ZOOM_BUTTON_FACTOR)}
           >
             <Icon name="minus" size={16} tone="inherit" />
           </button>
@@ -400,8 +489,8 @@ export function Lightbox({
             {...stylex.props(s0.chrome, s0.inset)}
             type="button"
             aria-label="Zoom in"
-            disabled={zoom >= MAX_ZOOM}
-            onClick={() => setZoom((value) => clampZoom(value + ZOOM_STEP))}
+            disabled={zoom >= IMAGE_ZOOM.max}
+            onClick={() => zoomAtCenter(ZOOM_BUTTON_FACTOR)}
           >
             <Icon name="plus" size={16} tone="inherit" />
           </button>

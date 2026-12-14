@@ -225,4 +225,18 @@ export const CONTRACT_REVISIONS: ReadonlyArray<{
       "sha256:61b1f291b5af6346fcc553c635b2c6b54cd6653f8816d5cb2479ba1841c48d97",
     sealed: true,
   },
+  {
+    revision: 14,
+    rules: [
+      "space-make-takes-no-manager-computers",
+      "space-rules-update-takes-no-manager-computers",
+      "space-module-mutations-takes-no-manager-computers",
+      "space-execution-settings-takes-no-manager-computers",
+      "app-space-execution-settings-takes-no-manager-computers",
+      "folder-files-without-dates-read-as-epoch",
+    ],
+    contract:
+      "sha256:859eb12ce32d047e6748a1d953626d7aad199fbbdb5ea07fda393f0a6680c3bd",
+    sealed: true,
+  },
 ]

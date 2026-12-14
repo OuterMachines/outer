@@ -88,7 +88,10 @@
         },
         "match": {
           "messageIncludes": ["[mt-post]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 30000
       },
@@ -128,9 +131,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_post_note({\"text\":\"journey\"})))"
+              "source": "export default async function main() { return await tools.notes.post_note({\"text\":\"journey\"}) }",
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places",
-    "shows": "Task A starts in apple-virtualization-linux, which holds the VM it lands on for its life, checks out the Space's folder there and writes shared.txt in its working copy; places lists the VM by its own name, held by A. Task B finds the VM in places, makes it its place in use by that name, checks the folder out there and writes its own shared.txt; places lists both holders, and each Task's command in the VM reads its own shared.txt, so neither's files changed. A lets go of the VM and B keeps it, held by B alone and still answering B's commands; when B lets go too, nobody holds it, and a call naming it is refused because it is gone"
+    "shows": "Task A checks out a Folder and holds the resulting VM. Task B finds the VM, runs a command there by name and checks out its own branch. Both Tasks see their own files. A releases the VM and B keeps using it. After B releases it, a call that names the discarded VM is refused."
   },
   "requires": ["space", "harness", "pv-warm-result"],
   "setup": "places/attach-the-linux-vm",
@@ -85,10 +85,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -111,10 +118,7 @@
           "$binding": "vm-a"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-a]",
-            "Checked out folder/ in apple-virtualization-linux"
-          ]
+          "messageIncludes": ["[vm-a]"]
         },
         "timeoutMs": 60000
       },
@@ -124,6 +128,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-a"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
           }
         }
       ]
@@ -137,11 +179,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/shared.txt",
-              "text": "written-by-a\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/shared.txt",
+                "text": "written-by-a\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -164,10 +213,7 @@
           "$binding": "vm-a"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-a]",
-            "folder/shared.txt in your own working copy of folder/"
-          ]
+          "messageIncludes": ["[vm-a]"]
         },
         "timeoutMs": 10000
       },
@@ -177,6 +223,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-a"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"action\": \"write\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"path\": \"folder/shared.txt\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"checkedOut\": true"
           }
         }
       ]
@@ -190,9 +274,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo a-sees-$(cat folder/shared.txt)-in-$(uname -s)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo a-sees-$(cat folder/shared.txt)-in-$(uname -s)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -238,8 +326,17 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const { vms } = await tools.places.list({}); return vms.find(vm => vm.holders.some(holder => holder.label.startsWith(input.holder))) }",
+              "input": {
+                "holder": "vm-holder-a ("
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -261,13 +358,7 @@
           "$binding": "vm-a"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-a]",
-            "VMs:",
-            "apple-virtualization-linux:vm-",
-            "held by vm-holder-a (",
-            ") (its life)"
-          ]
+          "messageIncludes": ["[vm-a]"]
         },
         "timeoutMs": 20000
       },
@@ -278,6 +369,51 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"state\": \"running\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"placeId\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-a"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "matches": "\"holders\":\\s*\\[\\s*\\{(?=[^{}]*\"label\":\\s*\"vm-holder-a \\()(?=[^{}]*\"kind\":\\s*\"use\")[^{}]*\\}\\s*\\]"
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vm-name",
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "pattern": "\"name\":\\s*\"(apple-virtualization-linux:vm-[a-z0-9]+)\""
         }
       ]
     },
@@ -353,8 +489,17 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const { vms } = await tools.places.list({}); return vms.find(vm => vm.holders.some(holder => holder.label.startsWith(input.holder))) }",
+              "input": {
+                "holder": "vm-holder-a ("
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -376,7 +521,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": ["[vm-b]", "VMs:", "held by vm-holder-a ("]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 20000
       },
@@ -387,60 +532,111 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"state\": \"running\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"placeId\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-name"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-a"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "matches": "\"holders\":\\s*\\[\\s*\\{(?=[^{}]*\"label\":\\s*\"vm-holder-a \\()(?=[^{}]*\"kind\":\\s*\"use\")[^{}]*\\}\\s*\\]"
+          }
+        }
+      ],
+      "capture": [
+        {
+          "as": "vm-found",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "\"name\":\\s*\"(apple-virtualization-linux:vm-[a-z0-9]+)\""
         }
       ]
     },
     {
-      "id": "vm-b-use",
+      "id": "vm-b-join",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "vm-b-places-said"
-        },
+        "requestId": { "$binding": "vm-b-places-said" },
         "actions": [
           {
-            "tool": "places",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "use": {
-                "fromToolResult": "(apple-virtualization-linux:vm-[a-z0-9]+): running; held by vm-holder-a"
-              }
+              "source": "export default async function main(input) { const joined = await place(input.vm).run(\"uname -s\"); const { places } = await tools.places.list({}); return { joined, attempt: places.find(p=>p.inUse)?.placeId } }",
+              "input": { "vm": { "$binding": "vm-found" } },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
-      "id": "vm-b-use-said",
+      "id": "vm-b-joined",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "vm-b"
-        },
-        "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "apple-virtualization-linux:vm-",
-            "is now the place in use"
-          ]
-        },
+        "taskId": { "$binding": "vm-b" },
+        "match": { "messageIncludes": ["[vm-b]"] },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
         {
-          "pointer": "",
-          "expect": {
-            "length": 1
-          }
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": { "equals": "tool_result" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"stdout\": \"Linux\\n\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"attempt\": \"local-computer-sandboxed\"" }
         }
       ]
     },
@@ -448,27 +644,23 @@
       "id": "vm-b-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "vm-b-use-said"
-        },
+        "requestId": { "$binding": "vm-b-joined" },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "action": "checkout",
-              "folders": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"],
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "vm-b-checkout-said",
@@ -479,10 +671,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "Checked out folder/ in apple-virtualization-linux"
-          ]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 60000
       },
@@ -492,6 +681,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-b"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
           }
         }
       ]
@@ -505,11 +732,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/shared.txt",
-              "text": "written-by-b\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/shared.txt",
+                "text": "written-by-b\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -532,10 +766,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "folder/shared.txt in your own working copy of folder/"
-          ]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 10000
       },
@@ -546,6 +777,44 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-b"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"action\": \"write\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"path\": \"folder/shared.txt\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"checkedOut\": true"
+          }
         }
       ]
     },
@@ -553,26 +822,22 @@
       "id": "vm-b-look",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "vm-b-write-said"
-        },
+        "requestId": { "$binding": "vm-b-write-said" },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo b-sees-$(cat folder/shared.txt)-in-$(uname -s)"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo b-sees-$(cat folder/shared.txt)-in-$(uname -s)",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "vm-b-look-said",
@@ -606,8 +871,17 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const { vms } = await tools.places.list({}); return vms.find(vm => vm.holders.some(holder => holder.label.startsWith(input.holder))) }",
+              "input": {
+                "holder": "vm-holder-a ("
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -629,12 +903,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "held by vm-holder-a (",
-            ") (its life), vm-joiner-b (",
-            ") (its life)"
-          ]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 20000
       },
@@ -644,6 +913,60 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "\"state\": \"running\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "\"placeId\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-name"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-a"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-b"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "matches": "\"holders\":\\s*\\[\\s*\\{(?=[^{}]*\"label\":\\s*\"vm-holder-a \\()(?=[^{}]*\"kind\":\\s*\"use\")[^{}]*\\}\\s*,\\s*\\{(?=[^{}]*\"label\":\\s*\"vm-joiner-b \\()(?=[^{}]*\"kind\":\\s*\"use\")[^{}]*\\}\\s*\\]"
           }
         }
       ]
@@ -657,9 +980,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo a-still-sees-$(cat folder/shared.txt)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo a-still-sees-$(cat folder/shared.txt)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -705,11 +1032,18 @@
         },
         "actions": [
           {
-            "tool": "places",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "release": {
-                "fromToolResult": "(apple-virtualization-linux:vm-[a-z0-9]+): running; held by vm-holder-a"
-              }
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {
+                "release": {
+                  "$binding": "vm-name"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -732,10 +1066,7 @@
           "$binding": "vm-a"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-a]",
-            "This Task let go of apple-virtualization-linux:vm-"
-          ]
+          "messageIncludes": ["[vm-a]"]
         },
         "timeoutMs": 20000
       },
@@ -745,6 +1076,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "\"released\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-name"
+            }
           }
         }
       ]
@@ -758,8 +1115,17 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const { vms } = await tools.places.list({}); return vms.find(vm => vm.holders.some(holder => holder.label.startsWith(input.holder))) }",
+              "input": {
+                "holder": "vm-joiner-b ("
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -781,11 +1147,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "running; held by vm-joiner-b (",
-            ") (its life)"
-          ]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 20000
       },
@@ -796,6 +1158,52 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "\"state\": \"running\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "\"placeId\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-name"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-b"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "matches": "\"holders\":\\s*\\[\\s*\\{(?=[^{}]*\"label\":\\s*\"vm-joiner-b \\()(?=[^{}]*\"kind\":\\s*\"use\")[^{}]*\\}\\s*\\]"
+          }
         }
       ]
     },
@@ -803,26 +1211,22 @@
       "id": "vm-b-look-again",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "vm-b-kept-said"
-        },
+        "requestId": { "$binding": "vm-b-kept-said" },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo b-still-sees-$(cat folder/shared.txt)"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo b-still-sees-$(cat folder/shared.txt)",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "vm-b-look-again-said",
@@ -856,11 +1260,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "restore",
-              "to": "base",
-              "paths": ["all"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "restore",
+                "to": "base",
+                "paths": ["all"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -883,10 +1294,7 @@
           "$binding": "vm-a"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-a]",
-            "took back folder/shared.txt to the base."
-          ]
+          "messageIncludes": ["[vm-a]"]
         },
         "timeoutMs": 10000
       },
@@ -896,6 +1304,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-a"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "\"folders\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "\"paths\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "\"shared.txt\""
           }
         }
       ]
@@ -950,11 +1396,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "restore",
-              "to": "base",
-              "paths": ["all"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "restore",
+                "to": "base",
+                "paths": ["all"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -977,10 +1430,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "took back folder/shared.txt to the base."
-          ]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 10000
       },
@@ -990,6 +1440,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/18/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/18/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/18/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-b"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/18/parts/0/text",
+          "expect": {
+            "contains": "\"folders\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/18/parts/0/text",
+          "expect": {
+            "contains": "\"paths\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/18/parts/0/text",
+          "expect": {
+            "contains": "\"shared.txt\""
           }
         }
       ]
@@ -1003,11 +1491,18 @@
         },
         "actions": [
           {
-            "tool": "places",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "release": {
-                "fromToolResult": "(apple-virtualization-linux:vm-[a-z0-9]+): running; held by vm-joiner-b"
-              }
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {
+                "release": {
+                  "$binding": "vm-name"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1030,10 +1525,7 @@
           "$binding": "vm-b"
         },
         "match": {
-          "messageIncludes": [
-            "[vm-b]",
-            "This Task let go of apple-virtualization-linux:vm-"
-          ]
+          "messageIncludes": ["[vm-b]"]
         },
         "timeoutMs": 20000
       },
@@ -1043,6 +1535,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/20/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/20/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/20/parts/0/text",
+          "expect": {
+            "contains": "\"released\": ["
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/20/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-name"
+            }
           }
         }
       ]
@@ -1056,10 +1574,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "sleep 25; echo b-waited-for-the-sweep",
-              "place": "local-computer-sandboxed"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "sleep 25; echo b-waited-for-the-sweep",
+                "place": "local-computer-sandboxed"
+              },
+              "yield_time_ms": 180000
             }
           }
         ]
@@ -1105,12 +1627,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo should-not-run",
-              "place": {
-                "fromToolResult": "This Task let go of (apple-virtualization-linux:vm-[a-z0-9]+)"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo should-not-run",
+                "place": { "$binding": "vm-name" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1143,6 +1667,26 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/24/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/24/parts/0/text",
+          "expect": {
+            "contains": "is gone: nobody held it any more"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/24/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "vm-name"
+            }
           }
         }
       ]

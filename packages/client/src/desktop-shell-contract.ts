@@ -1,9 +1,12 @@
 export * from "#internal/desktop-appearance-environment-ipc"
+export * from "#internal/desktop-browser-preview-ipc"
 export * from "#internal/desktop-local-state-ipc"
 export * from "#internal/desktop-media-menu-ipc"
 export * from "#internal/desktop-window-environment-ipc"
 export {
   AppSettingsCommandSchema,
+  StoredDeveloperSettingsSchema,
+  type AppSettingsGeneralPatch,
   AppSettingsRecordSchema,
   AppSettingsResultSchema,
   appSettingsUnavailable,

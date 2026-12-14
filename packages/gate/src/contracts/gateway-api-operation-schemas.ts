@@ -1,3 +1,14 @@
+import {
+  VolumeResultSchema,
+  VolumeListSchema,
+} from "@outer/gate/contracts/volume"
+import { CommittedFolderFilesResultSchema } from "@outer/gate/contracts/committed-folder-files"
+import {
+  BoundFolderContentSchema,
+  SpaceResourceViewSchema,
+  SpaceTemplateSchema,
+  SpaceResourcePlanSchema,
+} from "@outer/gate/contracts/space-resources"
 import { GATEWAY_API_WORKSPACE_BODY_RESPONSE_COMPONENTS } from "@outer/gate/contracts/gateway-api-workspace-schemas"
 import {
   ComputerSetupChangeInputSchema,
@@ -10,7 +21,9 @@ import {
   AccountInviteCreatedSchema,
 } from "@outer/gate/contracts/account-invite"
 import {
+  AppAgentsSnapshotSchema,
   AppFoldersSnapshotSchema,
+  AppSpaceFoldersSnapshotSchema,
   AppFolderCommandResultSchema,
   AppComputerCommandResultSchema,
 } from "@outer/gate/contracts/app-management"
@@ -327,6 +340,10 @@ export const TaskTurnRequestSchema = Schema.Struct({
   key: Schema.optional(GatewayNonEmptyStringSchema).annotate({
     description:
       "Optional name for this turn: sending the same key again returns the turn already recorded.",
+  }),
+  clientMessageId: Schema.optional(GatewayNonEmptyStringSchema).annotate({
+    description:
+      "Optional client-assigned message identifier stored on the submitted turn so clients can reconcile optimistic sends.",
   }),
   whenBusy: Schema.optional(TaskWhenBusySchema),
   reopen: Schema.optional(Schema.Literal(true)).annotate({
@@ -790,6 +807,10 @@ export const GATEWAY_API_ENVELOPE_RESPONSE_COMPONENT_SCHEMAS =
     ProductPluginLifecycleMutationResponse: gatewayApiDataEnvelope(
       ProductPluginLifecycleMutationResultSchema,
     ),
+    AppSpaceFoldersResponse: gatewayApiDataEnvelope(
+      AppSpaceFoldersSnapshotSchema,
+    ),
+    AppAgentsSnapshotResponse: gatewayApiDataEnvelope(AppAgentsSnapshotSchema),
     AppFoldersSnapshotResponse: gatewayApiDataEnvelope(
       AppFoldersSnapshotSchema,
     ),
@@ -839,6 +860,16 @@ export const GATEWAY_API_ENVELOPE_RESPONSE_COMPONENT_SCHEMAS =
     InternalSpaceFolderKindListResponse: gatewayApiDataEnvelope(
       SpaceFolderKindListResultSchema,
     ),
+    InternalBoundFolderContentResponse: gatewayApiDataEnvelope(
+      BoundFolderContentSchema,
+    ),
+    InternalSpaceTemplateResponse: gatewayApiDataEnvelope(SpaceTemplateSchema),
+    InternalSpaceResourceViewResponse: gatewayApiDataEnvelope(
+      SpaceResourceViewSchema,
+    ),
+    InternalSpaceResourcePlanResponse: gatewayApiDataEnvelope(
+      SpaceResourcePlanSchema,
+    ),
     InternalSpaceFolderListResponse: gatewayApiDataEnvelope(
       SpaceFolderListResultSchema,
     ),
@@ -854,6 +885,11 @@ export const GATEWAY_API_ENVELOPE_RESPONSE_COMPONENT_SCHEMAS =
     ),
     InternalFolderMirrorsListResponse: gatewayApiDataEnvelope(
       FolderMirrorsListResultSchema,
+    ),
+    InternalVolumeListResponse: gatewayApiDataEnvelope(VolumeListSchema),
+    InternalVolumeResponse: gatewayApiDataEnvelope(VolumeResultSchema),
+    InternalCommittedFolderFilesResponse: gatewayApiDataEnvelope(
+      CommittedFolderFilesResultSchema,
     ),
     InternalFolderFilesListResponse: gatewayApiDataEnvelope(
       FolderFilesListResultSchema,

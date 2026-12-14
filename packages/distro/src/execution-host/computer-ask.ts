@@ -1,6 +1,10 @@
 import type { TaskPlaceChoice } from "@outer/gate/contracts/place"
 import type { TaskView } from "@outer/gate/contracts/task"
-import { TASK_ASK_COMMAND } from "@outer/gate/contracts/journal-command-kinds"
+import {
+  TASK_ASK_COMMAND,
+  TASK_ASK_AGENT_COMMAND,
+  TASK_ASK_AGENT_GATEWAY_COMMAND,
+} from "@outer/gate/contracts/journal-command-kinds"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { Context, Data, Effect, Layer, Option } from "effect"
 import { queuedOutboxCommands } from "#outer/journal/command-outbox"
@@ -65,11 +69,17 @@ const makeComputerAsk = Effect.gen(function* () {
     task: Pick<TaskView, "taskId" | "rootRef" | "spaceRef">,
   ) =>
     Effect.gen(function* () {
-      const queued = yield* queuedOutboxCommands(yield* SqliteGatewayDatabase, {
-        kind: TASK_ASK_COMMAND,
-        target: task.taskId,
-      })
-      if (queued.length === 0) return Option.none<string>()
+      const database = yield* SqliteGatewayDatabase
+      const queued = yield* Effect.forEach(
+        [
+          TASK_ASK_COMMAND,
+          TASK_ASK_AGENT_COMMAND,
+          TASK_ASK_AGENT_GATEWAY_COMMAND,
+        ],
+        (kind) => queuedOutboxCommands(database, { kind, target: task.taskId }),
+      )
+      if (queued.every((batch) => batch.length === 0))
+        return Option.none<string>()
       const route = yield* taskSeatRoute({
         taskId: task.rootRef.taskId,
         spaceId: task.spaceRef.spaceId,

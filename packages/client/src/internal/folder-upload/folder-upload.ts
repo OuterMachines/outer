@@ -14,13 +14,15 @@ import { Data, Effect, Option, Predicate } from "effect"
 import { useState } from "react"
 import * as Base64 from "effect/encoding/Base64"
 
-export type UploadEntry =
-  | { readonly kind: "directory"; readonly path: string }
-  | { readonly kind: "file"; readonly path: string; readonly file: File }
+type UploadFile = Pick<File, "size" | "text">
 
-export type FolderUploadSelection = {
+export type UploadEntry<F extends UploadFile = File> =
+  | { readonly kind: "directory"; readonly path: string }
+  | { readonly kind: "file"; readonly path: string; readonly file: F }
+
+export type FolderUploadSelection<F extends UploadFile = File> = {
   readonly key: string
-  readonly entries: ReadonlyArray<UploadEntry>
+  readonly entries: ReadonlyArray<UploadEntry<F>>
   readonly rootName: string | undefined
   readonly files: number
   readonly folders: number
@@ -58,7 +60,9 @@ const ancestorsOf = (path: string) => {
   return found.reverse()
 }
 
-const withoutRoot = (entries: ReadonlyArray<UploadEntry>) => {
+const withoutRoot = <F extends UploadFile>(
+  entries: ReadonlyArray<UploadEntry<F>>,
+) => {
   const roots = new Set(entries.map((entry) => entry.path.split("/")[0] ?? ""))
   const [root] = roots
   const nested =
@@ -77,7 +81,7 @@ const withoutRoot = (entries: ReadonlyArray<UploadEntry>) => {
     }
   return {
     rootName: root,
-    entries: entries.flatMap((entry): ReadonlyArray<UploadEntry> => {
+    entries: entries.flatMap((entry): ReadonlyArray<UploadEntry<F>> => {
       if (entry.path === root) return []
       const path = entry.path.slice(root.length + 1)
       return [entry.kind === "file" ? { ...entry, path } : { ...entry, path }]
@@ -88,7 +92,9 @@ const withoutRoot = (entries: ReadonlyArray<UploadEntry>) => {
 const isLeftOutFolder = (segment: string) =>
   FOLDER_PACK_LEFT_OUT_FOLDERS.includes(segment)
 
-const selected = (raw: ReadonlyArray<UploadEntry>) =>
+export const selectFolderUpload = <F extends UploadFile>(
+  raw: ReadonlyArray<UploadEntry<F>>,
+) =>
   Effect.gen(function* () {
     const { entries, rootName } = withoutRoot(raw)
     for (const entry of entries) {
@@ -107,7 +113,7 @@ const selected = (raw: ReadonlyArray<UploadEntry>) =>
     const rules = new Map<string, string>()
     yield* Effect.forEach(
       kept.filter(
-        (entry): entry is Extract<UploadEntry, { kind: "file" }> =>
+        (entry): entry is Extract<UploadEntry<F>, { kind: "file" }> =>
           entry.kind === "file" &&
           (entry.path === IGNORE_FILE ||
             entry.path.endsWith(`/${IGNORE_FILE}`)),
@@ -166,7 +172,7 @@ const selected = (raw: ReadonlyArray<UploadEntry>) =>
       if (entry.kind === "directory") directories.add(entry.path)
     }
     const files = included.filter(
-      (entry): entry is Extract<UploadEntry, { kind: "file" }> =>
+      (entry): entry is Extract<UploadEntry<F>, { kind: "file" }> =>
         entry.kind === "file",
     )
     if (files.length + directories.size > FOLDER_PACK_MAX_ENTRIES)
@@ -183,7 +189,7 @@ const selected = (raw: ReadonlyArray<UploadEntry>) =>
       entries: [
         ...[...directories]
           .sort()
-          .map((path): UploadEntry => ({ kind: "directory", path })),
+          .map((path): UploadEntry<F> => ({ kind: "directory", path })),
         ...files,
       ],
       rootName,
@@ -192,11 +198,11 @@ const selected = (raw: ReadonlyArray<UploadEntry>) =>
       bytes: files.reduce((total, entry) => total + entry.file.size, 0),
       leftOutFolders: [...leftOutFolders].sort(),
       leftOutIgnored: ignoredRoots.size,
-    } satisfies FolderUploadSelection
+    } satisfies FolderUploadSelection<F>
   })
 
 const selectionFromFiles = (files: ReadonlyArray<File>) =>
-  selected(
+  selectFolderUpload(
     files.map(
       (file): UploadEntry => ({
         kind: "file",
@@ -275,7 +281,7 @@ export const selectionFromDrop = (transfer: DataTransfer) => {
     ? selectionFromFiles(files)
     : Effect.forEach(dropped, (entry) => walk(entry, ""), {
         concurrency: READ_CONCURRENCY,
-      }).pipe(Effect.flatMap((walked) => selected(walked.flat())))
+      }).pipe(Effect.flatMap((walked) => selectFolderUpload(walked.flat())))
 }
 
 const GIGABYTE = 1_000_000_000
@@ -292,12 +298,16 @@ const readableBytes = (bytes: number) => {
 const counted = (count: number, one: string, many: string) =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
 
-const selectionSummary = (selection: FolderUploadSelection) =>
+export const selectionSummary = (
+  selection: FolderUploadSelection<UploadFile>,
+) =>
   selection.folders === 0
     ? `${counted(selection.files, "file", "files")} · ${readableBytes(selection.bytes)}`
     : `${counted(selection.files, "file", "files")} in ${counted(selection.folders, "folder", "folders")} · ${readableBytes(selection.bytes)}`
 
-const selectionLeftOut = (selection: FolderUploadSelection) => {
+export const selectionLeftOut = (
+  selection: FolderUploadSelection<UploadFile>,
+) => {
   const parts = [
     ...(selection.leftOutFolders.length === 0
       ? []
@@ -328,14 +338,17 @@ const executable = (file: File) =>
         }),
       )
 
-export const folderPackOf = (selection: FolderUploadSelection) =>
+export const folderPackPrefix = <F extends UploadFile>(
+  selection: FolderUploadSelection<F>,
+  runsAsScript: (file: F) => Effect.Effect<boolean, FolderUploadUnreadable>,
+) =>
   Effect.gen(function* () {
     const entries = yield* Effect.forEach(
       selection.entries,
       (entry): Effect.Effect<FolderPackEntry, FolderUploadUnreadable> =>
         entry.kind === "directory"
           ? Effect.succeed({ kind: "directory", path: entry.path })
-          : executable(entry.file).pipe(
+          : runsAsScript(entry.file).pipe(
               Effect.map((runs) => ({
                 kind: "file" as const,
                 path: entry.path,
@@ -346,9 +359,14 @@ export const folderPackOf = (selection: FolderUploadSelection) =>
       { concurrency: READ_CONCURRENCY },
     )
     const manifest = JSON.stringify({ entries })
+    return folderPackHeader(manifest) + manifest
+  })
+
+export const folderPackOf = (selection: FolderUploadSelection) =>
+  Effect.gen(function* () {
+    const header = yield* folderPackPrefix(selection, executable)
     const blob = new Blob([
-      folderPackHeader(manifest),
-      manifest,
+      header,
       ...selection.entries.flatMap((entry) =>
         entry.kind === "file" ? [entry.file] : [],
       ),

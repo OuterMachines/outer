@@ -1,3 +1,4 @@
+import type { BoundFolder } from "@outer/gate/contracts/space-resources"
 import { placeKey, placeFolderModeRefusal } from "@outer/gate/contracts/place"
 import {
   announceArrivedSpacePlacesChanged,
@@ -153,6 +154,7 @@ type SpaceRulesCommit = {
   }
   readonly offeredPlaces?: ReadonlyArray<OfferedPlaceDeclaration>
   readonly staged?: StagedSpaceRulesFiles
+  readonly reviewedBindings?: readonly BoundFolder[] | undefined
   readonly expectedVersionId?: string
 }
 
@@ -421,11 +423,7 @@ const makeSpaceRulesService = Effect.gen(function* () {
               owner: (yield* spaceOwnerLabel(input.spaceId)).name,
               refused: kept.refused,
             }),
-            path: kept.refused.managerComputers
-              ? "managerComputers"
-              : kept.refused.agent
-                ? "policies.executionDefaults"
-                : "plugins",
+            path: kept.refused.agent ? "policies.executionDefaults" : "plugins",
           },
         ],
       }
@@ -618,6 +616,7 @@ const makeSpaceRulesService = Effect.gen(function* () {
         files: [...(change.files ?? [])],
         base: change.base,
         operationId: change.operationId,
+        reviewedBindings: change.reviewedBindings,
         offeredPlaces: change.offeredPlaces,
         staged: change.staged,
         expectedVersionId:
@@ -1166,7 +1165,6 @@ function rulesDeclaringRoots(rules: SpaceRules) {
     folders: rules.folders ?? null,
     folderPrewarm: rules.folderPrewarm ?? null,
     folderPrewarmPlaces: rules.folderPrewarmPlaces ?? null,
-    managerComputers: rules.managerComputers ?? null,
   })
 }
 

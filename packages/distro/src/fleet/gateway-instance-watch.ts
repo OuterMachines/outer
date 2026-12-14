@@ -22,6 +22,7 @@ import {
 } from "#outer/fleet/gateway-instance"
 import { askInstance } from "#outer/fleet/gateway-instance-proof"
 import { PeerDial } from "#outer/fleet/peer-dial"
+import { makePeerRetries, type PeerRetries } from "#outer/fleet/peer-retry"
 import {
   atAgreedPeerProtocol,
   heardPeerProtocol,
@@ -107,37 +108,53 @@ const exchange = (pair: GatewayPairedComputer) =>
 
 const WITNESS_ROTATION_MS = 120_000
 
-const round = Effect.gen(function* () {
-  const pairs =
-    yield* (yield* OuterComputerPairingRepository).listActivePairedComputers()
-  const window = Math.floor(
-    (yield* Clock.currentTimeMillis) / WITNESS_ROTATION_MS,
-  )
-  const active = pairs.filter(
-    (pair) => pair.status === "active" && pair.revokedAt === null,
-  )
-  for (const personId of new Set(active.map((pair) => pair.personId))) {
-    const peers = active.filter((pair) => pair.personId === personId)
-    peers.sort((a, b) =>
-      a.peer.computerId < b.peer.computerId
-        ? -1
-        : a.peer.computerId > b.peer.computerId
-          ? 1
-          : 0,
+const round = (retries: PeerRetries) =>
+  Effect.gen(function* () {
+    const dial = yield* PeerDial
+    const pairs =
+      yield* (yield* OuterComputerPairingRepository).listActivePairedComputers()
+    const now = yield* Clock.currentTimeMillis
+    const window = Math.floor(now / WITNESS_ROTATION_MS)
+    const active = pairs.filter(
+      (pair) => pair.status === "active" && pair.revokedAt === null,
     )
-    const first = window % peers.length
-    for (const pair of [...peers.slice(first), ...peers.slice(0, first)]) {
-      if (Option.isSome(gatewayStoodDown())) return
-      if (yield* exchange(pair)) break
+    retries.keepOnly(new Set(active.map((pair) => pair.pairId)))
+    for (const personId of new Set(active.map((pair) => pair.personId))) {
+      const peers = active.filter((pair) => pair.personId === personId)
+      peers.sort((a, b) =>
+        a.peer.computerId < b.peer.computerId
+          ? -1
+          : a.peer.computerId > b.peer.computerId
+            ? 1
+            : 0,
+      )
+      const first = window % peers.length
+      for (const pair of [...peers.slice(first), ...peers.slice(0, first)]) {
+        if (Option.isSome(gatewayStoodDown())) return
+        const checkAt = yield* Clock.currentTimeMillis
+        if (
+          !retries.due(
+            pair.pairId,
+            checkAt,
+            dial.standing(pair.pairId).answeredAt,
+          )
+        )
+          continue
+        if (yield* exchange(pair)) {
+          retries.succeeded(pair.pairId)
+          break
+        }
+        retries.failed(pair.pairId, yield* Clock.currentTimeMillis)
+      }
     }
-  }
-})
+  })
 
 export const startGatewayInstanceWatch = Effect.gen(function* () {
   yield* ownGatewayInstance
+  const retries = makePeerRetries()
   yield* Effect.gen(function* () {
     while (Option.isNone(gatewayStoodDown())) {
-      yield* round.pipe(
+      yield* round(retries).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.failCause(cause)

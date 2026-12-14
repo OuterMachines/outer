@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[fw]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -80,68 +80,199 @@
       "id": "fw-write-there-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "fw-request" },
+        "requestId": {
+          "$binding": "fw-request"
+        },
         "actions": {
           "$binding": "harness",
           "pointer": "/outer/checkout/actions"
         }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "fw-write-there-checked-out",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "fw-task" },
-        "match": { "messageIncludes": ["[fw]"], "toolName": "bash" },
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["[fw]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
         "timeoutMs": 15000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "fw-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"local-computer-sandboxed\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
+          }
+        }
+      ]
     },
     {
       "id": "fw-vm-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "fw-write-there-checked-out" },
+        "requestId": {
+          "$binding": "fw-write-there-checked-out"
+        },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "fw-vm-checked-out",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "fw-task" },
-        "match": { "messageIncludes": ["[fw]"], "toolName": "bash" },
+        "taskId": {
+          "$binding": "fw-task"
+        },
+        "match": {
+          "messageIncludes": ["[fw]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "fw-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"made\": false"
+          }
+        }
+      ]
     },
     {
       "id": "fw-write-there",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "fw-vm-checked-out" },
+        "requestId": {
+          "$binding": "fw-vm-checked-out"
+        },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/places-from-vm.txt",
-              "content": "written-in-the-vm",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/places-from-vm.txt",
+                "content": "written-in-the-vm",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -187,9 +318,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "printf '%s-%s' \"$(cat folder/places-from-vm.txt)\" \"$(uname -s)\""
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "printf '%s-%s' \"$(cat folder/places-from-vm.txt)\" \"$(uname -s)\""
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -235,10 +370,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/places-from-sandbox.txt",
-              "content": "written-in-the-sandbox"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/places-from-sandbox.txt",
+                "content": "written-in-the-sandbox"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -284,10 +423,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "printf '%s-%s' \"$(cat folder/places-from-sandbox.txt)\" \"$(uname -s)\"",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "printf '%s-%s' \"$(cat folder/places-from-sandbox.txt)\" \"$(uname -s)\"",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

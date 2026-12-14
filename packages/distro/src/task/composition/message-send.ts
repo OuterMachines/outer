@@ -41,6 +41,12 @@ import {
   questionShownToPerson,
 } from "@outer/gate/contracts/question"
 import type { StoredTask } from "#outer/task/persistence/task-attempts"
+import {
+  explainedSchemaRefusal,
+  strictDecode,
+  taskVerbRefusal,
+} from "#outer/task/composition/schema-refusal"
+import { OuterTaskToolNames } from "@outer/gate/contracts/task-tools"
 import { personLineThread } from "#outer/conversation/person-line"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
@@ -328,7 +334,7 @@ function broughtHere(input: {
 }
 
 function refusal(message: string) {
-  return Effect.fail(new Error(message))
+  return taskVerbRefusal(message)
 }
 
 class ChannelSendWaitsForChannel extends Data.TaggedError(
@@ -1260,7 +1266,7 @@ function relayedMessageText(input: {
   return [
     `"${input.sender}" wrote a message for the person. It comes to you, since you decide what the person reads; they have not seen it.`,
     input.text,
-    `Tell them what they need from it in your own words, or forward it as written with send_message's forward {"task": "${input.senderTaskId}", "message": "${input.messageId}"} and a line of your own, or say nothing.`,
+    `Tell them what they need from it in your own words, or forward it as written with tools.tasks.sendMessage's forward {"task": "${input.senderTaskId}", "message": "${input.messageId}"} and a line of your own, or say nothing.`,
   ].join("\n\n")
 }
 
@@ -1292,7 +1298,9 @@ function askedWithMessage(input: {
   readonly commitWithRequest: (
     requestTaskId: string,
   ) => Effect.Effect<void, Error>
-  readonly commitBeforeWake: Effect.Effect<void, Error>
+  readonly commitBeforeWake: (
+    requestTaskId: string,
+  ) => Effect.Effect<void, Error>
 }): Effect.Effect<AskedWithMessage | null, Error, Crypto.Crypto> {
   return Effect.gen(function* () {
     if (input.question === undefined) return null
@@ -1814,8 +1822,8 @@ function messageAskedSentence(input: {
   if (asked.passedOn)
     return `${sentTo}. The question was passed on unchanged: ${reached}. Its answer goes straight to the Task that asked; do not relay it.`
   if (asked.route === "above")
-    return `${sentTo}. Your question did not go to the person: ${reached}. End your turn: the answer comes back to you as a turn with one value per field.`
-  return `${sentTo} and asked the question. End your turn: the answer comes back to you as a turn with one value per field.`
+    return `${sentTo}. Your question did not go to the person: ${reached}. End your turn without settling: the answer comes back to you as a turn with one value per field.`
+  return `${sentTo} and asked the question. End your turn without settling: the answer comes back to you as a turn with one value per field.`
 }
 
 export function sendMessage(
@@ -1831,9 +1839,15 @@ export function sendMessage(
       )?.question,
     )
     if (unsupported !== undefined) return yield* refusal(unsupported)
-    const args = yield* Schema.decodeUnknownEffect(MessageSendInputSchema)(
+    const args = yield* strictDecode(MessageSendInputSchema)(
       invocation.arguments,
-      { onExcessProperty: "error" },
+    ).pipe(
+      Effect.mapError(
+        explainedSchemaRefusal(
+          OuterTaskToolNames.sendMessage,
+          invocation.arguments,
+        ),
+      ),
     )
     return yield* sendDecodedMessage(deps, invocation, args)
   }).pipe(
@@ -1993,7 +2007,7 @@ export function sendDecodedMessage(
       : undefined
     if (lineChannel !== undefined && args.to !== undefined)
       return yield* refusal(
-        "channel_with_to: send_message takes a channel's name in channel or a destination in to, not both. Nothing was sent.",
+        "channel_with_to: tools.tasks.sendMessage takes a channel's name in channel or a destination in to, not both. Nothing was sent.",
       )
     const line =
       lineChannel === undefined
@@ -2141,7 +2155,7 @@ export function sendDecodedMessage(
       question: args.question,
       commitWithRequest: (request) =>
         commitMessage(request).pipe(Effect.asVoid),
-      commitBeforeWake: commitMessage(null).pipe(Effect.asVoid),
+      commitBeforeWake: (request) => commitMessage(request).pipe(Effect.asVoid),
     })
     if (
       asked?.route === "shown" &&
@@ -2172,7 +2186,7 @@ export function sendDecodedMessage(
         requestTaskId: asked.requestTaskId,
         byTaskId: sender.taskId,
         holderTaskId: asked.holderTaskId,
-        at: new Date(yield* Clock.currentTimeMillis).toISOString(),
+        at: entry.authoredAt,
       })
     const relayedTo =
       relayed && asked === null && contact !== undefined
@@ -2231,7 +2245,10 @@ export function sendDecodedMessage(
       replayed: false
       requestTaskId?: string
       woken?: true
-      asked?: { readonly interactionId: string }
+      asked?: {
+        readonly interactionId: string
+        readonly nextStep?: string
+      }
     }> = {
       kind: "message_sent",
       messageId: entry.entryId,
@@ -2240,7 +2257,15 @@ export function sendDecodedMessage(
     }
     if (asked !== null) output.requestTaskId = asked.requestTaskId
     if (asked !== null && !asked.passedOn)
-      output.asked = { interactionId: asked.interactionId }
+      output.asked = {
+        interactionId: asked.interactionId,
+        ...(asked.route === "shown"
+          ? {}
+          : {
+              nextStep:
+                'End your turn without calling tools.tasks.update({action:"settle"}): the answer comes back to you as a turn with one value per field and wakes this Task.',
+            }),
+      }
     if (woken) output.woken = true
     const sent = relayed
       ? relayedTo === undefined

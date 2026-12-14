@@ -3,6 +3,10 @@ import {
   AppSpaceProfilePatchSchema,
   AppSpaceExecutionSettingsInputSchema,
 } from "@outer/gate/contracts/app-management"
+import {
+  SpaceFolderService,
+  SpaceFolderSpaceIdSchema,
+} from "@outer/gate/contracts/space-folders"
 import { SpaceCommandService } from "@outer/gate/contracts/spaces"
 import { SpaceExecutionSetupResponseSchema } from "@outer/gate/contracts/space-messages"
 import { spaceExecutionModelScope } from "#outer/gateway/http/routes/space-execution-model-scope"
@@ -23,6 +27,9 @@ import { decodeRequest } from "#outer/gateway/http/request-decode"
 import { defaultRootFor } from "#outer/spaces/default-root"
 import { spaceDesignations } from "#outer/spaces/designations"
 import { taskTranscript } from "#outer/conversation/task-transcript"
+import { isPersonalDevice } from "#outer/gateway/http/paired-device-operations"
+import { sharedAppConversation } from "#outer/gateway/http/routes/public-apps/shared-room"
+import { spacesWithSharing } from "#outer/gateway/http/routes/space-projections"
 import { appRouteReachesSpace } from "#outer/apps/app-space-reach"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { personTaskListItem } from "@outer/gate/contracts/task"
@@ -163,6 +170,7 @@ function appSpaceInfo(
     | "profile"
     | "execution-settings"
     | "execution-settings-update"
+    | "folders"
     | "tasks",
 ) {
   const { options, request } = input
@@ -183,6 +191,30 @@ function appSpaceInfo(
     const catalog = yield* spaces.list(actor)
     const space = catalog.spaces.find((item) => item.slug === slug)
     if (!space) return notFound(request, options)
+    if (route === "folders") {
+      const listed = yield* (yield* SpaceFolderService).list(
+        personRef(input.auth.personId),
+        {
+          spaceId: SpaceFolderSpaceIdSchema.make(space.id),
+        },
+      )
+      const prewarmed = listed.prewarmed && new Set(listed.prewarmed)
+      const places = new Map(
+        listed.prewarmPlaces?.map((entry) => [entry.folderId, entry.places]),
+      )
+      return ok(request, options, {
+        folders: listed.folders.map((folder) => ({
+          folderId: folder.folderId,
+          displayName: folder.displayName,
+          mentionHandle: folder.mentionHandle,
+          kindId: folder.kindId,
+          family: folder.family,
+          ownFolder: folder.spaceId === space.id && folder.role !== null,
+          prewarm: prewarmed?.has(folder.folderId),
+          prewarmPlaces: places.get(folder.folderId),
+        })),
+      })
+    }
     if (route === "profile") {
       const patch = yield* decodeRequest(AppSpaceProfilePatchSchema, {
         onExcessProperty: "error",
@@ -344,7 +376,7 @@ function appSpaceConversation(input: GatewayRouteInput) {
         making: false,
       }))
     )
-      return notFound(request, options)
+      return yield* sharedAppConversation(input, slug)
     const catalog = yield* spaces.list(operationContext)
     const space = catalog.spaces.find(
       (item) => item.slug === slug || item.id === slug,
@@ -416,7 +448,10 @@ function listAppSpaces(input: GatewayRouteInput) {
         : undefined
     return ok(request, options, {
       ...result,
-      spaces: approvedSpaces,
+      spaces:
+        input.auth && isPersonalDevice(input.auth)
+          ? yield* spacesWithSharing(input.auth.personId, approvedSpaces)
+          : approvedSpaces,
       defaultSpace,
       frontier,
     })
@@ -620,6 +655,7 @@ export const publicAppSpaceOperations = {
     appSpaceInfo(input, "execution-settings"),
   "apps.spaces.executionSettings.update": (input) =>
     appSpaceInfo(input, "execution-settings-update"),
+  "apps.spaces.folders": (input) => appSpaceInfo(input, "folders"),
   "apps.spaces.tasks": (input) => appSpaceInfo(input, "tasks"),
   "apps.spaces.documents": (input) => appSpaceDocuments(input, false),
   "apps.spaces.documentAsset": (input) => appSpaceDocuments(input, true),

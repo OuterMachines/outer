@@ -44,6 +44,7 @@ import {
 } from "@outer/services/sandbox"
 import {
   Clock,
+  Data,
   Deferred,
   Duration,
   Effect,
@@ -196,18 +197,27 @@ export function forgetRunnerWait(attemptId: string): Effect.Effect<void> {
   })
 }
 
+export class RunnerPlaceInactiveError extends Data.TaggedError(
+  "RunnerPlaceInactiveError",
+)<{
+  readonly message: string
+}> {}
+
 function activeFilePort(attemptId: string) {
   return Effect.gen(function* () {
     const active = activeRunners.get(attemptId)
     if (active === undefined)
       return yield* Effect.fail(
-        new Error("The Task's folder copy is not held by an active place."),
+        new RunnerPlaceInactiveError({
+          message: "The Task's folder copy is not held by an active place.",
+        }),
       )
     if (!active.ready)
       return yield* Effect.fail(
-        new Error(
-          "The Attempt's runner has not started its turn, so no file can pass through it yet.",
-        ),
+        new RunnerPlaceInactiveError({
+          message:
+            "The Attempt's runner has not started its turn, so no file can pass through it yet.",
+        }),
       )
     return active.file
   })
@@ -686,7 +696,15 @@ type PendingHostRpcOperation = {
   readonly cancellation: Deferred.Deferred<void>
   readonly completed: Deferred.Deferred<void>
   readonly transportReservation: RunnerTransportReservation
+  readonly contextPlaceCall: boolean
 }
+
+const isContextPlaceCall = (request: RunnerHostRpcRequest) =>
+  request.method === "host.place.call" &&
+  typeof request.payload === "object" &&
+  request.payload !== null &&
+  "context" in request.payload &&
+  request.payload.context === true
 
 function transportCapacityError(cause: unknown): RunnerError {
   return runnerProtocolError({
@@ -940,18 +958,15 @@ export const runnerLifecycleServiceLive = Layer.effect(
           )
         }
         return decision.disposition === "terminal_no_mutation"
-          ? Effect.void
-          : input.channel
-              .send(input.envelope)
-              .pipe(
-                Effect.onExit((exit) =>
-                  Exit.isFailure(exit)
-                    ? Effect.sync(() =>
-                        input.dispatcher.abandon(input.envelope),
-                      )
-                    : Effect.void,
-                ),
-              )
+          ? Effect.succeed(false)
+          : input.channel.send(input.envelope).pipe(
+              Effect.as(true),
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit)
+                  ? Effect.sync(() => input.dispatcher.abandon(input.envelope))
+                  : Effect.void,
+              ),
+            )
       })
 
     const sayStillWorking = (input: {
@@ -1107,6 +1122,7 @@ export const runnerLifecycleServiceLive = Layer.effect(
       readonly transportAdmission: RunnerTransportAdmission
       readonly dispatcher: RunnerTransportDispatcher
       readonly steers: RunnerSteers
+      readonly onFinal: Effect.Effect<void>
       readonly fileRequests: Map<
         string,
         Deferred.Deferred<RunnerWorkspaceFileAnswer, Error>
@@ -1402,6 +1418,7 @@ export const runnerLifecycleServiceLive = Layer.effect(
               cancellation,
               completed,
               transportReservation,
+              contextPlaceCall: isContextPlaceCall(request),
             })
             const answered = respondToHostRpc({
               channel: input.channel,
@@ -1508,6 +1525,11 @@ export const runnerLifecycleServiceLive = Layer.effect(
             return continueReading()
           }
           case "runner.final":
+            yield* input.onFinal
+            for (const pending of input.pendingHostRpcOperations.values()) {
+              if (pending.contextPlaceCall)
+                yield* Deferred.succeed(pending.cancellation, undefined)
+            }
             yield* Effect.all(
               [...input.pendingHostRpcResponses].map(Deferred.await),
               {
@@ -1703,10 +1725,34 @@ export const runnerLifecycleServiceLive = Layer.effect(
           }).pipe(
             Effect.andThen(announceToolResultRecorded(toolResultRecorded)),
           )
+          let filePortEnded = false
+          const failFileRequests = Effect.gen(function* () {
+            filePortEnded = true
+            const pending = [...fileRequests.values()]
+            fileRequests.clear()
+            for (const waiting of pending)
+              yield* Deferred.fail(
+                waiting,
+                new RunnerPlaceInactiveError({
+                  message:
+                    "The Attempt ended before its named file transfer completed.",
+                }),
+              )
+          })
           const liveCall = policy.liveCall
           if (liveCall) yield* openLiveCall(turn.attemptId)
           const file: RunnerFilePort = (operation) =>
             Effect.gen(function* () {
+              if (
+                filePortEnded ||
+                activeRunners.get(turn.attemptId)?.steers !== steers
+              )
+                return yield* Effect.fail(
+                  new RunnerPlaceInactiveError({
+                    message:
+                      "The Task's folder copy is not held by an active place.",
+                  }),
+                )
               const requestId = `file:${turn.attemptId}:${++fileRequestSequence}`
               const waiting = yield* Deferred.make<
                 RunnerWorkspaceFileAnswer,
@@ -1727,7 +1773,16 @@ export const runnerLifecycleServiceLive = Layer.effect(
                 }),
               }).pipe(
                 Effect.mapError((error) => new Error(error.message)),
-                Effect.andThen(Deferred.await(waiting)),
+                Effect.flatMap((sent) =>
+                  sent
+                    ? Deferred.await(waiting)
+                    : Effect.fail(
+                        new RunnerPlaceInactiveError({
+                          message:
+                            "The Attempt ended before its named file transfer completed.",
+                        }),
+                      ),
+                ),
                 Effect.timeout("30 seconds"),
                 Effect.ensuring(
                   Effect.sync(() => fileRequests.delete(requestId)),
@@ -1810,6 +1865,7 @@ export const runnerLifecycleServiceLive = Layer.effect(
               transportAdmission,
               dispatcher,
               steers,
+              onFinal: releaseSteering.pipe(Effect.andThen(failFileRequests)),
               fileRequests,
             }).pipe(
               Effect.tapError((error) =>
@@ -1819,8 +1875,8 @@ export const runnerLifecycleServiceLive = Layer.effect(
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
-                yield* forgetRunnerWait(turn.attemptId)
                 yield* releaseSteering
+                yield* forgetRunnerWait(turn.attemptId)
                 if (liveCall) yield* closeLiveCall(turn.attemptId)
                 if (steers.interrupted && !turnDispatchStarted)
                   yield* input.unshown
@@ -1833,14 +1889,7 @@ export const runnerLifecycleServiceLive = Layer.effect(
                     concurrency: "unbounded",
                     discard: true,
                   })
-                for (const waiting of fileRequests.values())
-                  yield* Deferred.fail(
-                    waiting,
-                    new Error(
-                      "The Attempt ended before its named file transfer completed.",
-                    ),
-                  )
-                fileRequests.clear()
+                yield* failFileRequests
                 const responseCompletions = [...pendingHostRpcResponses]
                 for (const cancellation of pendingResponseCancellations) {
                   yield* Deferred.succeed(cancellation, undefined)

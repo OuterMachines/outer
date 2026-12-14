@@ -1,7 +1,7 @@
 {
   "id": "one-google-sign-in-serves-gmail-and-calendar",
-  "lane": "L1",
-  "budgetMs": 30000,
+  "lane": "L2",
+  "budgetMs": 140000,
   "prerequisites": [
     "The harness's configure unit has completed in this environment",
     "The environment serves the Google stand-ins accounts.google.com, oauth2.googleapis.com, gmailmcp.googleapis.com and calendarmcp.googleapis.com"
@@ -370,6 +370,40 @@
       ]
     },
     {
+      "id": "ga-gmail-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "gateway.internal.mcp.capabilities",
+          "input": {
+            "body": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/servers",
+          "filter": {
+            "pointer": "/runtimeState",
+            "equals": "ready"
+          }
+        },
+        "pointer": "/*/serverId",
+        "expect": {
+          "contains": "gmail"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/serverId",
+      "assert": [
+        {
+          "pointer": "/*/serverId",
+          "expect": {
+            "contains": "gmail"
+          }
+        }
+      ]
+    },
+    {
       "id": "ga-ready",
       "operation": "wait",
       "input": {
@@ -381,13 +415,17 @@
               "spaceSlug": "scenarios"
             }
           },
-          "select": "/data/servers"
+          "select": "/data/servers",
+          "filter": {
+            "pointer": "/runtimeState",
+            "equals": "ready"
+          }
         },
         "pointer": "/*/serverId",
         "expect": {
           "contains": "calendar"
         },
-        "timeoutMs": 10000
+        "timeoutMs": 20000
       },
       "retain": "/0/serverId",
       "assert": [

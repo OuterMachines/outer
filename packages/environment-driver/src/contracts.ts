@@ -146,7 +146,12 @@ export const StartSchema = Schema.Struct({
   ),
   timeoutMs: Schema.optional(DeadlineSchema),
   logLevel: Schema.optional(Schema.Literals(["debug", "info"])),
-  spans: Schema.optional(Schema.Boolean),
+  spans: Schema.optional(
+    Schema.Union([Schema.Boolean, Schema.Literal("agents")]),
+  ).annotate({
+    description:
+      "Collect all Gateway spans with true, or only agent, model and tool spans with agents.",
+  }),
   profile: Schema.optional(Schema.Literals(["cpu", "heap"])).annotate({
     description:
       "Each Gateway of the environment runs under Bun's CPU or heap profiler and writes one .cpuprofile or .heapprofile into profiles in its root each time it exits, as env.restart, env.gateway-stop and env.stop end it.",

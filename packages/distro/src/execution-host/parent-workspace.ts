@@ -118,7 +118,7 @@ export function workspaceChildrenNotice(
           ...here.map(childLine),
         ]),
     ...away.flatMap((group) => [
-      `Still running in your working copy on ${group.computer}, where you ran before (its edits are in your working copy there, not in your working copy here; task_files merge merges them there):`,
+      `Still running in your working copy on ${group.computer}, where you ran before (its edits are in your working copy there, not in your working copy here; tools.files.task action merge merges them there):`,
       ...group.children.map(childLine),
     ]),
   ].join("\n")

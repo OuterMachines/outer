@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "A child asks a question with send_message and ends its turn while the question is still open; the question goes to its parent, which is woken at once with the question and told it may answer it; the parent answers it, the person is never asked, the child goes on with the parent's answer, and its result wakes the parent again"
+    "shows": "A child asks a question with tools.tasks.sendMessage and ends its turn while the question is still open; the question goes to its parent, which is woken at once with the question and told it may answer it; the parent answers it, the person is never asked, the child goes on with the parent's answer, and its result wakes the parent again"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -83,22 +83,26 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "child",
-                  "goal": {
-                    "statement": "Ask the person for the color.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "child",
+                    "goal": {
+                      "statement": "Ask the person for the color.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -215,29 +219,27 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "question": {
-                "prompt": "Choose the proof color.",
-                "fields": [
-                  {
-                    "kind": "choice",
-                    "id": "color",
-                    "label": "Color",
-                    "options": [
-                      {
-                        "id": "blue",
-                        "label": "Baby blue"
-                      },
-                      {
-                        "id": "green",
-                        "label": "Green"
-                      }
-                    ]
-                  }
-                ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "question": {
+                  "prompt": "Choose the proof color.",
+                  "fields": [
+                    {
+                      "kind": "choice",
+                      "id": "color",
+                      "label": "Color",
+                      "options": [
+                        { "id": "blue", "label": "Baby blue" },
+                        { "id": "green", "label": "Green" }
+                      ]
+                    }
+                  ]
+                },
+                "text": "Please choose the proof color."
               },
-              "text": "Please choose the proof color."
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -382,17 +384,15 @@
         },
         "actions": [
           {
-            "tool": "update_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "settle",
-              "taskId": {
-                "$binding": "qa-question"
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": {
+                "action": "settle",
+                "taskId": { "$binding": "qa-question" },
+                "answer": { "values": { "color": ["green"] } }
               },
-              "answer": {
-                "values": {
-                  "color": ["green"]
-                }
-              }
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -447,7 +447,12 @@
           "$binding": "qa-parent"
         },
         "match": {
-          "messageIncludes": ["Answered the question"],
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"question_answered\"",
+            "\"requestTaskId\":",
+            "\"askingTaskId\":"
+          ],
           "toolName": {
             "$binding": "harness",
             "pointer": "/turn/toolName"

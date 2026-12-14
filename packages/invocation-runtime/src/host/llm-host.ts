@@ -248,7 +248,7 @@ function retryPrompt(prompt: string, previous: string, issue: string) {
   ].join("\n\n")
 }
 
-function executorKey(executor: LlmAdmission) {
+function executorKey(executor: LlmAdmission, identity: readonly string[]) {
   return JSON.stringify([
     executor.harness,
     executor.model,
@@ -256,6 +256,8 @@ function executorKey(executor: LlmAdmission) {
     executor.speed,
     executor.maxTokens,
     executor.via,
+    executor.egress,
+    identity,
   ])
 }
 
@@ -274,19 +276,20 @@ export function createAttemptLlmHost(
   const session = async (
     harness: LlmHarness,
     executor: LlmAdmission,
+    identity: readonly string[],
   ): Promise<ProcessorLlmSession> => {
     if (closed)
       throw new Error(
         llmRefusalMessage("llm_canceled", "The Attempt has ended."),
       )
-    const key = executorKey(executor)
+    const key = executorKey(executor, identity)
     const existing = sessions.get(key)
     if (existing) {
       const current = await existing.catch(() => undefined)
       if (current && !current.ended()) return current
       if (sessions.get(key) === existing) sessions.delete(key)
       if (current) await current.close().catch(() => undefined)
-      return session(harness, executor)
+      return session(harness, executor, identity)
     }
     const sessionIndex = nextSessionIndex
     nextSessionIndex += 1
@@ -321,7 +324,7 @@ export function createAttemptLlmHost(
 
   const invoke = (
     request: LlmProgramRequest,
-    context: { readonly signal: AbortSignal },
+    context: { readonly signal: AbortSignal; readonly executionId?: string },
   ) =>
     Effect.gen(function* () {
       if (closed)
@@ -341,8 +344,30 @@ export function createAttemptLlmHost(
         schema: _schema,
         ...executorRequest
       } = request
+      const selected =
+        request.modelAlias !== undefined || request.accountAlias !== undefined
+      if (
+        selected &&
+        (!context.executionId ||
+          (request.model !== undefined && request.modelAlias !== undefined))
+      )
+        return yield* refusal(
+          "llm_executor_not_allowed",
+          "Use one model from this program's authorized resources.",
+        )
+      const selection =
+        selected && context.executionId
+          ? { ...executorRequest, executionId: context.executionId }
+          : executorRequest
+      const identity = selected
+        ? [
+            context.executionId ?? "",
+            request.modelAlias ?? "",
+            request.accountAlias ?? "",
+          ]
+        : []
       const admitted = yield* Effect.tryPromise({
-        try: () => input.admit(executorRequest, { signal }),
+        try: () => input.admit(selection, { signal }),
         catch: (cause) => typedRefusal(cause, "llm_unavailable"),
       })
       const harness = input.harness(admitted)
@@ -352,7 +377,7 @@ export function createAttemptLlmHost(
           `This program cannot open ${admitted.harness} for llm().`,
         )
       const opened = yield* Effect.tryPromise({
-        try: () => session(harness, admitted),
+        try: () => session(harness, admitted, identity),
         catch: (cause) => typedRefusal(cause, "llm_harness_refused"),
       })
       const prompt = renderPrompt(request)
@@ -383,7 +408,7 @@ export function createAttemptLlmHost(
 
   const hookedInvoke = (
     request: LlmProgramRequest,
-    context: { readonly signal: AbortSignal },
+    context: { readonly signal: AbortSignal; readonly executionId?: string },
   ) =>
     Effect.gen(function* () {
       const before = yield* beforeHooks({
@@ -406,6 +431,17 @@ export function createAttemptLlmHost(
             ),
           )
         : request
+      if (
+        asked.modelAlias !== request.modelAlias ||
+        asked.accountAlias !== request.accountAlias ||
+        ((request.modelAlias !== undefined ||
+          request.accountAlias !== undefined) &&
+          (asked.model !== request.model || asked.harness !== request.harness))
+      )
+        return yield* refusal(
+          "llm_executor_not_allowed",
+          "A tool-call hook changed the selected model or account.",
+        )
       const answer = yield* invoke(asked, context)
       if (!before.afterHooks) return answer
       const after = yield* afterHooks({

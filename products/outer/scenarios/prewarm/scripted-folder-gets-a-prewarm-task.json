@@ -139,27 +139,48 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "pw-shelf/.gitignore",
-              "text": "node_modules/\n.cache/\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pw-shelf/.gitignore",
+                "text": "node_modules/\n.cache/\n"
+              },
+              "yield_time_ms": 15000
             }
           },
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "pw-shelf/README.md",
-              "text": "shelf\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pw-shelf/README.md",
+                "text": "shelf\n"
+              },
+              "yield_time_ms": 15000
             }
           },
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "pw-shelf/.outer/prewarm.sh",
-              "text": "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p node_modules/dep .cache\nprintf 'module.exports = \"prewarmed\"\\n' > node_modules/dep/index.js\necho run >> .cache/runs\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pw-shelf/.outer/prewarm.sh",
+                "text": "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p node_modules/dep .cache\nprintf 'module.exports = \"prewarmed\"\\n' > node_modules/dep/index.js\necho run >> .cache/runs\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -184,8 +205,10 @@
         "match": {
           "messageIncludes": [
             "[pf-seed]",
-            "pw-shelf/.outer/prewarm.sh",
-            "merge lands it"
+            "status: completed",
+            "\"action\": \"write\"",
+            "\"path\": \"pw-shelf/.outer/prewarm.sh\"",
+            "\"checkedOut\": false"
           ]
         },
         "timeoutMs": 5000
@@ -209,9 +232,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -234,7 +264,12 @@
           "$binding": "pf-seed"
         },
         "match": {
-          "messageIncludes": ["[pf-seed]", "Merged your changes into pw-shelf"]
+          "messageIncludes": [
+            "[pf-seed]",
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"pw-shelf\""
+          ]
         },
         "timeoutMs": 5000
       },

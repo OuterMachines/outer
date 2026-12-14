@@ -1,3 +1,4 @@
+import { requestAddresses } from "#outer/egress/address-fallback"
 import http from "node:http"
 import https from "node:https"
 import { isIP } from "node:net"
@@ -226,15 +227,7 @@ function isRedirect(status: number) {
   return [301, 302, 303, 307, 308].includes(status)
 }
 
-function selectedResolvedAddress(decision: ExecutionDestinationDecision) {
-  const selected = decision.destination.resolvedAddresses[0]
-  if (!selected) throw new Error("Authorized destination resolved no address.")
-  return {
-    address: selected.address,
-  }
-}
-
-function requestOne(input: {
+type HopRequest = {
   readonly decision: ExecutionDestinationDecision
   readonly url: string
   readonly method: string
@@ -251,13 +244,17 @@ function requestOne(input: {
   readonly route: (
     destination: CellEgressPublicDestination,
   ) => CellEgressPublicRoute
-}) {
-  return new Promise<{
-    readonly status: number
-    readonly headers: Readonly<Record<string, string>>
-    readonly body: Uint8Array
-    readonly peerValidation: ExecutionPeerValidation
-  }>((resolve, reject) => {
+}
+
+type HopResponse = {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: Uint8Array
+  readonly peerValidation: ExecutionPeerValidation
+}
+
+function requestOne(input: HopRequest) {
+  return requestAddresses<HopResponse>(input, (attempt, resolve, reject) => {
     if (input.signal?.aborted) {
       reject(
         clientError({
@@ -270,7 +267,6 @@ function requestOne(input: {
       return
     }
     const parsed = new URL(input.url)
-    const selected = selectedResolvedAddress(input.decision)
     let settled = false
     let peerValidation: ExecutionPeerValidation | null = null
     let peerValidationPromise: Promise<ExecutionPeerValidation> | null = null
@@ -281,7 +277,7 @@ function requestOne(input: {
         ? 443
         : 80
     const routed = input.route({
-      address: selected.address,
+      address: attempt.address,
       port,
       resolvedFrom: input.decision.destination.hostname,
     })
@@ -486,12 +482,12 @@ function requestOne(input: {
           peerValidations: peerValidation ? [peerValidation] : [],
         }),
       )
-    }, input.timeoutMilliseconds)
+    }, attempt.timeoutMilliseconds)
     request.once("close", () => {
       clearTimeout(deadline)
       input.signal?.removeEventListener("abort", abort)
     })
-    request.on("error", (cause) => {
+    attempt.watch(request, (cause) => {
       if (settled) return
       settled = true
       reject(cause)
@@ -535,8 +531,9 @@ function requestOne(input: {
       }
       if (parsed.protocol === "https:")
         socket.once("secureConnect", authorizeConnectedPeer)
-      else if (socket.connecting) socket.once("connect", authorizeConnectedPeer)
-      else authorizeConnectedPeer()
+      else if (!socket.connecting && socket.remoteAddress)
+        authorizeConnectedPeer()
+      else socket.once("connect", authorizeConnectedPeer)
     })
   })
 }

@@ -74,6 +74,9 @@ type FleetLocalSessionRepositoryApi = {
     FleetLocalSessionReservation,
     FleetLocalSessionRepositoryError
   >
+  readonly maxSourceGeneration: (input: {
+    readonly slotKeys: ReadonlyArray<string>
+  }) => Effect.Effect<number, FleetLocalSessionRepositoryError>
   readonly reserveManagedAdmission: (input: {
     readonly slotKey: string
     readonly reservedAt: string
@@ -233,7 +236,39 @@ function makeFleetLocalSessionRepository(
       return generation
     })
 
+  const highestSourceGeneration = (slotKeys: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      if (slotKeys.length === 0) return 0
+      const slot = yield* db
+        .select({
+          sourceGeneration: outerFleetLocalSessionSlots.sourceGeneration,
+        })
+        .from(outerFleetLocalSessionSlots)
+        .where(inArray(outerFleetLocalSessionSlots.slotKey, slotKeys))
+        .orderBy(desc(outerFleetLocalSessionSlots.sourceGeneration))
+        .limit(1)
+        .get()
+      const retained = yield* db
+        .select({
+          sourceGeneration: outerFleetLocalSessions.sourceGeneration,
+        })
+        .from(outerFleetLocalSessions)
+        .where(inArray(outerFleetLocalSessions.slotKey, slotKeys))
+        .orderBy(desc(outerFleetLocalSessions.sourceGeneration))
+        .limit(1)
+        .get()
+      return Math.max(
+        slot?.sourceGeneration ?? 0,
+        retained?.sourceGeneration ?? 0,
+      )
+    })
+
   return FleetLocalSessionRepository.of({
+    maxSourceGeneration: (input) =>
+      boundary(
+        "read max source generation",
+        highestSourceGeneration(input.slotKeys),
+      ),
     reserveDeviceAdmission: (input) =>
       boundary(
         "reserve device admission",
@@ -244,28 +279,8 @@ function makeFleetLocalSessionRepository(
               : input.slotKey.endsWith(":socket")
                 ? [input.slotKey, `${input.slotKey.slice(0, -7)}:http`]
                 : [input.slotKey]
-            const slot = yield* db
-              .select({
-                sourceGeneration: outerFleetLocalSessionSlots.sourceGeneration,
-              })
-              .from(outerFleetLocalSessionSlots)
-              .where(inArray(outerFleetLocalSessionSlots.slotKey, slotKeys))
-              .orderBy(desc(outerFleetLocalSessionSlots.sourceGeneration))
-              .limit(1)
-              .get()
-            const retained = yield* db
-              .select({
-                sourceGeneration: outerFleetLocalSessions.sourceGeneration,
-              })
-              .from(outerFleetLocalSessions)
-              .where(inArray(outerFleetLocalSessions.slotKey, slotKeys))
-              .orderBy(desc(outerFleetLocalSessions.sourceGeneration))
-              .limit(1)
-              .get()
-            const minimumSourceGeneration = Math.max(
-              slot?.sourceGeneration ?? 0,
-              retained?.sourceGeneration ?? 0,
-            )
+            const minimumSourceGeneration =
+              yield* highestSourceGeneration(slotKeys)
             if (input.grantGeneration < minimumSourceGeneration)
               return { kind: "grant_generation_downgrade" as const }
             const inserted = yield* db

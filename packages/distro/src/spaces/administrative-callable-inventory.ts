@@ -1,3 +1,4 @@
+import { renamedDynamicAddress } from "#outer/apps/dynamic-tool-identity"
 import {
   SpaceCallableInventorySchema,
   type AdvertisedCallable,
@@ -129,6 +130,8 @@ export function projectAdministrativeCallableInventory(input: {
     for (const address of addresses) {
       const advertisement = advertisements.get(address)
       const admitted = admissionByAddress.get(address)
+      if (!advertisement && admitted && renamedDynamicAddress(admitted))
+        continue
       const callable = advertisement?.callable ?? admitted
       if (!callable) continue
       const source = sources.get(sourceKey(callable.source))

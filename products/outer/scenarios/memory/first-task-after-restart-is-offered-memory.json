@@ -99,9 +99,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "text((await searchTools('remember a memory note', { limit: 8 })).map((found) => found.name).join(','))"
+              "source": "export default async function main() { return (await tools.search({ query: 'remember a memory note', limit: 8 })).items.map(item => item.path) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -124,7 +128,7 @@
           "$binding": "rs-task"
         },
         "match": {
-          "messageIncludes": ["[rs-task]", "mcp__outer__mcp_memory_remember"]
+          "messageIncludes": ["[rs-task]", "tools.memory.remember"]
         },
         "timeoutMs": 30000
       },

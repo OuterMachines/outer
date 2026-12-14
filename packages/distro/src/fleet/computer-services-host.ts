@@ -1,3 +1,24 @@
+import { cancelAtTaskHolder } from "#outer/execution-host/task-job-control"
+import { answerAgentChild } from "#outer/task/core/agent-child-host"
+import {
+  answerVolumeOwner,
+  answerVolumeControl,
+  answerVolumeMove,
+} from "#outer/folders/volume-owner"
+import {
+  DeclaredJobWorkReplySchema,
+  DeclaredJobHandoffReplySchema,
+  DeclaredJobResultReplySchema,
+} from "@outer/gate/contracts/space-resources/job-peer"
+import { answerVolumeProvider } from "#outer/folders/volume-provider"
+import { answerJobFolder } from "#outer/folders/job-folder-peer"
+import {
+  answerDeclaredJob,
+  answerTaskVolumePiece,
+  answerTaskFile,
+} from "#outer/execution-host/declared-job-peer"
+import { answerResourceReader } from "#outer/spaces/resource-authority"
+import { answerVolumePiece } from "#outer/folders/volume-storage"
 import { answerServedPort } from "#outer/network-options/served-port-answer"
 import { answerFolderBundle } from "#outer/folders/folder-bundle-answer"
 import { answerFolderCommits } from "#outer/commits/folder-commits"
@@ -24,7 +45,7 @@ import type {
   PlaceAdministratorPeerReplySchema,
   PlaceAdministratorPeerRequestSchema,
 } from "@outer/gate/contracts/space-messages"
-import { Effect, Redacted } from "effect"
+import { Effect, Redacted, Schema } from "effect"
 import { answerComputerTranscription } from "#outer/apps/services/transcription-service"
 import { SpacePlaceAttachments } from "#outer/execution-host/space-place-attachments"
 import { ComputerSetup } from "#outer/fleet/computer-setup"
@@ -58,14 +79,29 @@ export const COMPUTER_SERVICE_CALL_NAMES: ReadonlySet<PlacesChannelCallName> =
     "place-administrator.request",
     "space-vm-rebuild.request",
     "computer-storage.request",
+    "volume-piece.request",
+    "volume-provider.request",
+    "volume-owner.request",
+    "volume-control.request",
+    "volume-move.request",
+    "folder-stage.request",
     "folder-bundle.request",
     "folder-commits.request",
+    "declared-job-handoff.request",
+    "declared-job-result.request",
+    "task-job-cancel.request",
+    "declared-job-capacity.request",
+    "agent-child.request",
+    "declared-job.request",
     "folder-mirror.request",
     "served-port.request",
     "computer-call-media.request",
     "computer-command.request",
     "computer-update.request",
     "computer-resync.request",
+    "resource-file-piece.request",
+    "resource-file.request",
+    "resource-bindings.request",
   ])
 
 const ownerAsks = (input: {
@@ -279,6 +315,48 @@ export const answerComputerServiceCall = (input: {
           agreed,
         )
       }
+      case "volume-piece.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("volume-piece.reply")(
+          yield* answerVolumePiece(personId, input.peer, request),
+          agreed,
+        )
+      }
+      case "volume-provider.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("volume-provider.reply")(
+          yield* answerVolumeProvider(personId, input.peer, request),
+          agreed,
+        )
+      }
+      case "volume-owner.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("volume-owner.reply")(
+          yield* answerVolumeOwner(personId, input.peer, request),
+          agreed,
+        )
+      }
+      case "volume-control.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("volume-control.reply")(
+          yield* answerVolumeControl(personId, input.peer, request),
+          agreed,
+        )
+      }
+      case "volume-move.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("volume-move.reply")(
+          yield* answerVolumeMove(personId, input.peer, request),
+          agreed,
+        )
+      }
+      case "folder-stage.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("folder-stage.reply")(
+          yield* answerJobFolder(personId, input.peer, request),
+          agreed,
+        )
+      }
       case "folder-bundle.request": {
         const request = yield* decodePeerMessage(input.name)(body, agreed)
         return yield* encodePeerMessage("folder-bundle.reply")(
@@ -292,6 +370,68 @@ export const answerComputerServiceCall = (input: {
           yield* answerFolderCommits({ personId, folderId: request.folderId }),
           agreed,
         )
+      }
+      case "task-job-cancel.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("task-job-cancel.reply")(
+          yield* cancelAtTaskHolder(personId, request),
+          agreed,
+        )
+      }
+      case "declared-job-result.request": {
+        const message = yield* decodePeerMessage(input.name)(body, agreed)
+        const response = yield* answerDeclaredJob({
+          personId,
+          fromComputer: input.peer,
+          message,
+        })
+        const checked = yield* Schema.decodeUnknownEffect(
+          DeclaredJobResultReplySchema,
+          { onExcessProperty: "error" },
+        )(response)
+        return yield* encodePeerMessage("declared-job-result.reply")(
+          checked,
+          agreed,
+        )
+      }
+      case "declared-job-handoff.request": {
+        const message = yield* decodePeerMessage(input.name)(body, agreed)
+        const response = yield* answerDeclaredJob({
+          personId,
+          fromComputer: input.peer,
+          message,
+        })
+        const checked = yield* Schema.decodeUnknownEffect(
+          DeclaredJobHandoffReplySchema,
+        )(response)
+        return yield* encodePeerMessage("declared-job-handoff.reply")(
+          checked,
+          agreed,
+        )
+      }
+      case "agent-child.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("agent-child.reply")(
+          yield* answerAgentChild(personId, input.peer, request),
+          agreed,
+        )
+      }
+      case "declared-job-capacity.request":
+      case "declared-job.request": {
+        const message = yield* decodePeerMessage(input.name)(body, agreed)
+        const response = yield* answerDeclaredJob({
+          personId,
+          fromComputer: input.peer,
+          message,
+        })
+        const checked = yield* Schema.decodeUnknownEffect(
+          DeclaredJobWorkReplySchema,
+        )(response)
+        return yield* encodePeerMessage(
+          input.name === "declared-job-capacity.request"
+            ? "declared-job-capacity.reply"
+            : "declared-job.reply",
+        )(checked, agreed)
       }
       case "folder-mirror.request": {
         const request = yield* decodePeerMessage(input.name)(body, agreed)
@@ -334,6 +474,34 @@ export const answerComputerServiceCall = (input: {
         const request = yield* decodePeerMessage(input.name)(body, agreed)
         return yield* encodePeerMessage("computer-update.reply")(
           yield* answerUpdate({ personId, request }),
+          agreed,
+        )
+      }
+      case "resource-file-piece.request": {
+        const message = yield* decodePeerMessage(input.name)(body, agreed)
+        const response = yield* answerTaskVolumePiece({
+          personId,
+          fromComputer: input.peer,
+          message,
+        })
+        return yield* encodePeerMessage("resource-file-piece.reply")(
+          response,
+          agreed,
+        )
+      }
+      case "resource-file.request": {
+        const message = yield* decodePeerMessage(input.name)(body, agreed)
+        const response = yield* answerTaskFile({
+          personId,
+          fromComputer: input.peer,
+          message,
+        })
+        return yield* encodePeerMessage("resource-file.reply")(response, agreed)
+      }
+      case "resource-bindings.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("resource-bindings.reply")(
+          yield* answerResourceReader(personId, input.peer, request),
           agreed,
         )
       }

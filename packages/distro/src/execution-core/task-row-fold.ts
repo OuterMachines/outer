@@ -511,7 +511,7 @@ function letGoRemoteOpenAttempts(
           ),
         ),
       )
-    if (open.length === 0) return
+    if (open.length === 0) return false
     const remote: Array<string> = []
     for (const row of open) {
       if (
@@ -523,7 +523,8 @@ function letGoRemoteOpenAttempts(
       )
         remote.push(row.attemptId)
     }
-    if (remote.length === 0) return
+    const runsHere = remote.length < open.length
+    if (remote.length === 0) return runsHere
     const before = yield* keptTaskRowNow(database, entry.subject)
     const written = yield* database.db
       .update(executionAttempts)
@@ -547,7 +548,7 @@ function letGoRemoteOpenAttempts(
           ),
         ),
       )
-    if (written.length === 0) return
+    if (written.length === 0) return runsHere
     yield* attemptRowsWritten(database, before, entry.subject, written)
     yield* Effect.logInfo(
       "Another computer's open Attempt row stood in the way of folding an Attempt start, so it was cleared until its own end arrives.",
@@ -557,6 +558,7 @@ function letGoRemoteOpenAttempts(
         cleared: written.map((row) => row.attemptId),
       },
     )
+    return runsHere
   })
 }
 
@@ -677,6 +679,9 @@ export function foldAttemptRow(input: {
         (folded.view !== null && folded.view.output !== undefined))
     if (alreadyEnded && !replacesCutOff && !stopsExisting && !pausesExisting)
       return { kind: "kept" } satisfies FoldedAttempt
+    const keepWaitEnd =
+      endsItsWait || (stopsExisting && existing?.outcome === "waiting")
+    const attemptEndedAt = attempt?.metrics.time.completedAt ?? entry.authoredAt
     const replaceOutcome =
       value.outcome !== null &&
       (input.replayEnded !== undefined ||
@@ -684,8 +689,6 @@ export function foldAttemptRow(input: {
         replacesCutOff ||
         stopsExisting ||
         (existing !== undefined && existing.outcome !== null && !endRecorded))
-    const reopenOnReplay =
-      input.replayEnded !== undefined && value.outcome === null && !endRecorded
     if (value.outcome !== null) input.replayEnded?.add(value.attemptId)
     const consumedAt = attempt?.metrics.time.startedAt ?? entry.authoredAt
     const recordTurnsTaken = recordConsumedInputs({
@@ -714,9 +717,11 @@ export function foldAttemptRow(input: {
         .update(executionAttempts)
         .set({
           viewJson: viewJson ?? sql`${executionAttempts.viewJson}`,
-          endedAt: replaceOutcome
-            ? entry.authoredAt
-            : sql`coalesce(${executionAttempts.endedAt}, ${entry.authoredAt})`,
+          endedAt: keepWaitEnd
+            ? sql`coalesce(${executionAttempts.endedAt}, ${attemptEndedAt})`
+            : replaceOutcome
+              ? attemptEndedAt
+              : sql`coalesce(${executionAttempts.endedAt}, ${attemptEndedAt})`,
           outcome: replaceOutcome
             ? value.outcome
             : sql`coalesce(${executionAttempts.outcome}, ${value.outcome})`,
@@ -733,10 +738,16 @@ export function foldAttemptRow(input: {
       yield* recordTurnsTaken
       return folded
     }
-    if (value.outcome === null) {
+    if (value.outcome === null)
       yield* letGoAttemptsLeftHere(database, entry, value.attemptId)
-      yield* letGoRemoteOpenAttempts(database, entry, value.attemptId)
-    }
+    const anotherRunsHere =
+      value.outcome === null &&
+      (yield* letGoRemoteOpenAttempts(database, entry, value.attemptId))
+    const replaysStart =
+      input.replayEnded !== undefined && value.outcome === null
+    const endsUntilItsEndArrives = replaysStart && anotherRunsHere
+    const reopenOnReplay = replaysStart && !anotherRunsHere && !endRecorded
+    const startedAt = attempt?.metrics.time.startedAt ?? entry.authoredAt
     const host = attempt?.place?.host?.computerId ?? null
     yield* database.db
       .insert(executionAttempts)
@@ -748,9 +759,13 @@ export function foldAttemptRow(input: {
         executorId: executorIdOf(attempt),
         computerId: host ?? entry.writtenBy.computer.computerId,
         grantId: attempt?.execution.attemptGrant.grantId ?? null,
-        startedAt: attempt?.metrics.time.startedAt ?? entry.authoredAt,
-        endedAt: value.outcome === null ? null : entry.authoredAt,
-        outcome: value.outcome,
+        startedAt,
+        endedAt: endsUntilItsEndArrives
+          ? startedAt
+          : value.outcome === null
+            ? null
+            : attemptEndedAt,
+        outcome: endsUntilItsEndArrives ? "crashed" : value.outcome,
         viewJson,
       })
       .onConflictDoUpdate({
@@ -762,9 +777,11 @@ export function foldAttemptRow(input: {
           grantId: sql`coalesce(excluded.grant_id, ${executionAttempts.grantId})`,
           endedAt: reopenOnReplay
             ? null
-            : replaceOutcome
-              ? sql`excluded.ended_at`
-              : sql`coalesce(${executionAttempts.endedAt}, excluded.ended_at)`,
+            : keepWaitEnd
+              ? sql`coalesce(${executionAttempts.endedAt}, excluded.ended_at)`
+              : replaceOutcome
+                ? sql`excluded.ended_at`
+                : sql`coalesce(${executionAttempts.endedAt}, excluded.ended_at)`,
           outcome: reopenOnReplay
             ? null
             : replaceOutcome

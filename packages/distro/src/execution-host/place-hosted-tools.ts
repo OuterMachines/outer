@@ -99,7 +99,7 @@ function runsIn(tool: string, group: boolean, hosts: ReadonlyArray<string>) {
   return `${tool} ${group ? "run" : "runs"} in ${listed}.`
 }
 
-function notHostedSentence(input: {
+export function notHostedSentence(input: {
   readonly tool: string
   readonly group: boolean
   readonly place: string

@@ -83,9 +83,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "for i in $(seq 1 400); do echo stalled-line-$i; sleep 0.25; done; echo stalled-done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "for i in $(seq 1 400); do echo stalled-line-$i; sleep 0.25; done; echo stalled-done"
+              },
+              "yield_time_ms": 180000
             }
           }
         ]
@@ -278,7 +282,7 @@
           "$binding": "sp-task"
         },
         "match": {
-          "messageIncludes": ["stalled-done\n"]
+          "messageIncludes": ["stalled-done\\n"]
         },
         "timeoutMs": 90000
       },
@@ -300,10 +304,10 @@
           "$binding": "sp-task"
         },
         "occurrencesOf": [
-          "stalled-line-1\n",
-          "stalled-line-200\n",
-          "stalled-line-400\n",
-          "stalled-done\n",
+          "stalled-line-1\\n",
+          "stalled-line-200\\n",
+          "stalled-line-400\\n",
+          "stalled-done\\n",
           "cut off"
         ]
       },

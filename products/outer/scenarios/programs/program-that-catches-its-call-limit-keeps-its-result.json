@@ -33,7 +33,7 @@
                 "executor": {
                   "kind": "program",
                   "language": "code_mode",
-                  "source": "const calls = await Promise.allSettled(Array.from({ length: 140 }, () => tools.tool.tool.places({})));\nconst refused = calls.filter((call) => call.status === 'rejected');\nreturn { answered: calls.length - refused.length, refused: refused.length, why: [...new Set(refused.map((call) => String(call.reason?.message ?? call.reason)))] };\n"
+                  "source": "export default async function main(){\nconst calls = await Promise.allSettled(Array.from({ length: 140 }, () => tools.places.list({})));\nconst refused = calls.filter((call) => call.status === 'rejected');\nreturn { answered: calls.length - refused.length, refused: refused.length, why: [...new Set(refused.map((call) => String(call.reason?.message ?? call.reason)))] };\n\n}"
                 },
                 "place": "local-computer-sandboxed"
               }

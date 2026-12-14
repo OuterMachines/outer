@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places-paired",
-    "shows": "A Pi Task on first whose Space works in a Jujutsu folder whose .gitignore names .jj/, as Outer's own repository does, checks the folder out in second's sandbox and runs a command that writes a file there. The Task's copy on first keeps its .jj, so task_files merge lands, the file reads back from the copy and the Task ends done (until 2026-12-05 second's sync of the place left .jj out of its listing as ignored and named it removed, first read the removal as a file the .gitignore does not ignore and took .jj out of the Task's copy, so the merge failed with \"The copy's .jj is missing, so Outer does not run Jujutsu on it.\")"
+    "shows": "A Pi Task on first whose Space works in a Jujutsu folder whose .gitignore names .jj/, as Outer's own repository does, checks the folder out in second's sandbox and runs a command that writes a file there. The Task's copy on first keeps its .jj, so tools.files.task merge lands, the file reads back from the copy and the Task ends done (until 2026-12-05 second's sync of the place left .jj out of its listing as ignored and named it removed, first read the removal as a file the .gitignore does not ignore and took .jj out of the Task's copy, so the merge failed with \"The copy's .jj is missing, so Outer does not run Jujutsu on it.\")"
   },
   "requires": [
     "paired-space-id",
@@ -153,9 +153,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/ji-repo && cd temporary/ji-repo && printf '.jj/\\n' > .gitignore && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/ji-repo && cd temporary/ji-repo && printf '.jj/\\n' > .gitignore && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -356,10 +360,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["ji-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": ["ji-repo"] },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -383,8 +388,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Checked out ji-repo/ in ",
-            "is not on the disk your working copy is kept on"
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"ji-repo/\"",
+            "\"path\": \"",
+            "\"made\": true",
+            "/gateways/second/"
           ]
         },
         "timeoutMs": 20000
@@ -408,9 +417,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo place > ji-repo/place.txt && echo ji-edit-$((40+2))"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo place > ji-repo/place.txt && echo ji-edit-$((40+2))"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -456,9 +469,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -481,7 +496,12 @@
           "$binding": "ji-task"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into ji-repo as "]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"ji-repo\"",
+            "\"revision\": \""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -504,10 +524,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "ji-repo/place.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "read", "path": "ji-repo/place.txt" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -530,7 +551,12 @@
           "$binding": "ji-task"
         },
         "match": {
-          "messageIncludes": ["ji-repo/place.txt", "1\tplace"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"ji-repo/place.txt\"",
+            "\"firstLine\": 1",
+            "\"text\": \"place"
+          ]
         },
         "timeoutMs": 20000
       },

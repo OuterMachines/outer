@@ -192,7 +192,38 @@ export function buildStaticPrelude(allowEval: boolean): string {
     allowEval
       ? ""
       : `
-  try { delete globalThis.eval; } catch {}
+${disableDynamicCode()}
+  `
+  }
+
+  return "ready";
+})()
+`
+}
+
+export interface BuildProgramScriptInput {
+  readonly jsCode: string
+  readonly catalog: FlattenedHostCatalog
+  readonly initialStore?: Readonly<Record<string, CryoJsonValue>>
+}
+
+export function buildWrappedProgramScript(
+  input: BuildProgramScriptInput,
+): string {
+  const descriptorsJson = JSON.stringify(
+    input.catalog.descriptors satisfies ReadonlyArray<SerializedToolDescriptor>,
+  )
+  const namespacesJson = JSON.stringify(
+    input.catalog
+      .namespaces satisfies ReadonlyArray<SerializedNamespaceDescriptor>,
+  )
+  const initialStoreJson = JSON.stringify(input.initialStore ?? {})
+
+  return `__cryoExec(${descriptorsJson}, ${namespacesJson}, ${initialStoreJson}, async () => {\n${input.jsCode}\n})`
+}
+
+export function disableDynamicCode() {
+  return `  try { delete globalThis.eval; } catch {}
   const __denyDynamicCode = () => {
     throw new EvalError("Dynamic code evaluation (eval / Function) is disabled in Cryo");
   };
@@ -221,32 +252,5 @@ export function buildStaticPrelude(allowEval: boolean): string {
       writable: false,
     });
     globalThis.Function = __denyDynamicCode;
-  } catch {}
-  `
-  }
-
-  return "ready";
-})()
-`
-}
-
-export interface BuildProgramScriptInput {
-  readonly jsCode: string
-  readonly catalog: FlattenedHostCatalog
-  readonly initialStore?: Readonly<Record<string, CryoJsonValue>>
-}
-
-export function buildWrappedProgramScript(
-  input: BuildProgramScriptInput,
-): string {
-  const descriptorsJson = JSON.stringify(
-    input.catalog.descriptors satisfies ReadonlyArray<SerializedToolDescriptor>,
-  )
-  const namespacesJson = JSON.stringify(
-    input.catalog
-      .namespaces satisfies ReadonlyArray<SerializedNamespaceDescriptor>,
-  )
-  const initialStoreJson = JSON.stringify(input.initialStore ?? {})
-
-  return `__cryoExec(${descriptorsJson}, ${namespacesJson}, ${initialStoreJson}, async () => {\n${input.jsCode}\n})`
+  } catch {}`
 }

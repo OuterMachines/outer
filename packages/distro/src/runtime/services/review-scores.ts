@@ -48,6 +48,18 @@ function forgetIdle(now: number) {
       scored.delete(key)
 }
 
+function reuseStride(lag: number) {
+  return Math.max(1, Math.ceil(lag / 2))
+}
+
+function reusableJudgement(judgement: ReviewJudgement) {
+  return (
+    judgement.kind === "allow" &&
+    (judgement.risk === "low" ||
+      (judgement.risk === "medium" && judgement.authorization === "high"))
+  )
+}
+
 export function reviewedCall(input: {
   readonly scope: ReviewScoreScope
   readonly rootId: string
@@ -69,13 +81,19 @@ export function reviewedCall(input: {
     server.calls += 1
     server.lastCallAt = now
     const score = server.score
+    const lag = input.lag ?? MAX_CALL_LAG
     const approved =
       score !== undefined &&
       score.attemptId === input.attemptId &&
       now - score.scoredAt <= MAX_SCORE_AGE_MS &&
-      server.calls - score.call <= (input.lag ?? MAX_CALL_LAG)
+      server.calls - score.call <= lag
     if (!approved) server.score = undefined
-    const startScore = approved && !server.scoring
+    const startScore =
+      score !== undefined &&
+      approved &&
+      !server.scoring &&
+      (server.calls - score.call >= reuseStride(lag) ||
+        now - score.scoredAt >= MAX_SCORE_AGE_MS / 2)
     if (startScore) server.scoring = true
     return { call: server.calls, approved, startScore }
   })
@@ -92,7 +110,7 @@ function recordScore(input: {
     const server = scored.get(keyOf(input.scope))
     if (server === undefined) return
     if (input.background) server.scoring = false
-    if (input.judgement.kind !== "allow" || input.judgement.risk !== "low") {
+    if (!reusableJudgement(input.judgement)) {
       server.score = undefined
       return
     }

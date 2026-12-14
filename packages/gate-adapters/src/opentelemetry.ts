@@ -1,12 +1,13 @@
-import {
-  type GatewayObservability,
-  type GatewayObservabilitySpanOptions,
-  Observability,
-} from "@outer/gate"
+import { type GatewayObservability, Observability } from "@outer/gate"
 import * as NodeSdk from "@effect/opentelemetry/NodeSdk"
-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http"
-import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base"
-import { Effect, Layer } from "effect"
+import { ExportResultCode } from "@opentelemetry/core"
+import { OTLPTraceExporter as JsonExporter } from "@opentelemetry/exporter-trace-otlp-http"
+import { OTLPTraceExporter as ProtobufExporter } from "@opentelemetry/exporter-trace-otlp-proto"
+import {
+  BatchSpanProcessor,
+  type SpanExporter,
+} from "@opentelemetry/sdk-trace-base"
+import { Context, Effect, Layer, Option, Schema, Tracer } from "effect"
 
 export type OpenTelemetryInput = {
   id: string
@@ -29,68 +30,111 @@ function readEnv(name: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined
 }
 
-function normalizeOtlpTraceEndpoint(endpoint: string): string {
-  const trimmed = endpoint.trim()
-  if (URL.canParse(trimmed)) {
-    const parsed = new URL(trimmed)
-    const stripped = parsed.pathname.replace(/\/+$/u, "")
-    parsed.pathname = stripped.endsWith("/v1/traces")
-      ? stripped
-      : `${stripped}/v1/traces`
-    return parsed.toString()
+function traceDestination(input: OpenTelemetryInput) {
+  if (
+    readEnv("OTEL_SDK_DISABLED")?.toLowerCase() === "true" ||
+    readEnv("OTEL_TRACES_EXPORTER") === "none"
+  )
+    return undefined
+  const explicit = input.endpoint?.trim()
+  const traces =
+    !explicit && input.endpointEnv === "OTEL_EXPORTER_OTLP_ENDPOINT"
+      ? readEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+      : undefined
+  const endpoint = explicit || traces || readEnv(input.endpointEnv)
+  if (!endpoint || !URL.canParse(endpoint)) return undefined
+  const url = new URL(endpoint)
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined
+  if (!traces) {
+    const path = url.pathname.replace(/\/+$/u, "")
+    url.pathname = path.endsWith("/v1/traces") ? path : `${path}/v1/traces`
   }
-  const stripped = trimmed.replace(/\/+$/u, "")
-  if (stripped.endsWith("/v1/traces")) return stripped
-  return `${stripped}/v1/traces`
+  const protocol =
+    readEnv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL") ??
+    readEnv("OTEL_EXPORTER_OTLP_PROTOCOL") ??
+    "http/json"
+  if (protocol !== "http/json" && protocol !== "http/protobuf") return undefined
+  return {
+    url: url.toString(),
+    Exporter: protocol === "http/protobuf" ? ProtobufExporter : JsonExporter,
+  }
+}
+
+function deferredExporter(exporter: SpanExporter): SpanExporter {
+  return {
+    export(spans, done) {
+      setImmediate(() => {
+        try {
+          exporter.export(spans, done)
+        } catch {
+          done({ code: ExportResultCode.FAILED })
+        }
+      })
+    },
+    shutdown: () => exporter.shutdown(),
+  }
+}
+
+export const AgentTracer = Context.Reference<Tracer.Tracer>(
+  "@outer/gate-adapters/AgentTracer",
+  { defaultValue: () => Tracer.nativeTracer },
+)
+
+const positiveInteger = Schema.decodeUnknownOption(
+  Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
+)
+
+function batchSetting(name: string, fallback: number) {
+  return Option.getOrElse(positiveInteger(readEnv(name)), () => fallback)
 }
 
 export function openTelemetry(input: OpenTelemetryInput) {
-  const explicit = input.endpoint?.trim()
-  const endpoint =
-    explicit && explicit.length > 0 ? explicit : readEnv(input.endpointEnv)
-  const layer = endpoint
-    ? Layer.mergeAll(
-        NodeSdk.layer(() => ({
-          resource: {
-            serviceName: input.serviceName,
-            ...(input.serviceVersion
-              ? { serviceVersion: input.serviceVersion }
-              : {}),
-            attributes: {
-              "gateway.observability.id": input.id,
-              "gateway.observability.provider": "opentelemetry",
-            },
+  const destination = traceDestination(input)
+  const full = readEnv("OUTER_TRACE_SCOPE") === "all"
+  const sdk = destination
+    ? NodeSdk.layer(() => ({
+        resource: {
+          serviceName: input.serviceName,
+          ...(input.serviceVersion
+            ? { serviceVersion: input.serviceVersion }
+            : {}),
+          attributes: {
+            "gateway.observability.id": input.id,
+            "gateway.observability.provider": "opentelemetry",
           },
-          spanProcessor: new BatchSpanProcessor(
-            new OTLPTraceExporter({
-              url: normalizeOtlpTraceEndpoint(endpoint),
-            }),
-          ),
-        })),
-        Layer.succeed(
-          Observability,
-          Observability.of({
-            span: <A, E, R>(
-              name: string,
-              effect: Effect.Effect<A, E, R>,
-              options?: GatewayObservabilitySpanOptions,
-            ) => {
-              // SAFETY: This Observability layer installs the Tracer service
-              // consumed by withSpan, so it does not escape as a caller
-              // requirement through the GatewayObservability contract.
-              return Effect.withSpan(effect, name, {
-                attributes: options?.attributes,
-              }) as Effect.Effect<A, E, R>
-            },
-          }),
+        },
+        shutdownTimeout: 1000,
+        spanProcessor: new BatchSpanProcessor(
+          deferredExporter(new destination.Exporter({ url: destination.url })),
+          {
+            maxQueueSize: batchSetting("OTEL_BSP_MAX_QUEUE_SIZE", 2048),
+            maxExportBatchSize: batchSetting(
+              "OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+              512,
+            ),
+          },
         ),
-      )
-    : Layer.succeed(
-        Observability,
-        Observability.of({
-          span: (_name, effect) => effect,
-        }),
-      )
+      }))
+    : Layer.empty
+  const agent = Layer.effect(AgentTracer, Effect.tracer)
+  const layer = Layer.merge(
+    !destination
+      ? Layer.empty
+      : full
+        ? Layer.provideMerge(agent, sdk)
+        : Layer.provide(agent, sdk),
+    Layer.succeed(
+      Observability,
+      Observability.of({
+        span: (name, effect, options) =>
+          full && destination
+            ? Effect.withSpan(effect, name, {
+                attributes: options?.attributes,
+              })
+            : effect,
+      }),
+    ),
+  )
 
   return {
     id: `observability:${input.id}`,

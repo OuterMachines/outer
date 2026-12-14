@@ -4,6 +4,8 @@ import type {
   SpaceThreadRoot,
 } from "#internal/space-thread-contract"
 
+const TASK_QUESTION_SENT_WITHIN_MS = 10_000
+
 export const projectSpaceThreadTaskThread = (input: {
   readonly space: OuterSpaceThreadSurfaceInput["space"]
   readonly spaceName: string
@@ -27,11 +29,38 @@ export const projectSpaceThreadTaskThread = (input: {
   const askedCopies = (root.messages ?? []).filter((message) =>
     askedBodies.has(message.body.trim()),
   )
-  const sentWith = (asked: SpaceThreadMessage) =>
-    (root.messages ?? [])
-      .map((message) => message.sentAt)
-      .filter((sentAt) => sentAt >= asked.sentAt)
-      .sort()[0] ?? asked.sentAt
+  const sentWith = (asked: SpaceThreadMessage) => {
+    const messages = root.messages ?? []
+    if (asked.requestTaskId !== undefined) {
+      const exact = messages.find(
+        (message) => message.requestTaskId === asked.requestTaskId,
+      )
+      if (exact !== undefined) return exact.sentAt
+    }
+    if (asked.ask?.request !== undefined) return asked.sentAt
+    const askedMs = Date.parse(asked.sentAt)
+    return (
+      messages
+        .filter((message) => {
+          if (message.carriesRequest === false) return false
+          if (
+            message.requestTaskId !== undefined &&
+            asked.requestTaskId !== undefined &&
+            message.requestTaskId !== asked.requestTaskId
+          )
+            return false
+          const messageMs = Date.parse(message.sentAt)
+          return (
+            Number.isFinite(askedMs) &&
+            Number.isFinite(messageMs) &&
+            messageMs >= askedMs &&
+            messageMs - askedMs <= TASK_QUESTION_SENT_WITHIN_MS
+          )
+        })
+        .map((message) => message.sentAt)
+        .sort()[0] ?? asked.sentAt
+    )
+  }
   const copiedAttachments = (asked: SpaceThreadMessage) =>
     askedCopies.find(
       (message) =>

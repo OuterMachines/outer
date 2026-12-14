@@ -119,30 +119,50 @@
       "id": "apv-child-edit-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "apv-child-request" },
+        "requestId": {
+          "$binding": "apv-child-request"
+        },
         "actions": {
           "$binding": "harness",
           "pointer": "/outer/checkout/actions"
         }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "apv-child-edit-checked-out",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "match": { "messageIncludes": ["[apv-child]"] },
+        "match": {
+          "messageIncludes": ["[apv-child]"]
+        },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "apv-child-edit",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "apv-child-edit-checked-out" },
+        "requestId": {
+          "$binding": "apv-child-edit-checked-out"
+        },
         "actions": {
           "$binding": "harness",
           "pointer": "/native/writeA/actions"
@@ -217,16 +237,26 @@
         },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "cd '",
-                {
-                  "$binding": "apv-child-running",
-                  "pointer": "/place/folder"
-                },
-                "/folder' && rm -f ask-check.old && uname -s > ",
-                "apv-child.txt"
-              ]
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "cd '",
+                    {
+                      "$binding": "apv-child-running",
+                      "pointer": "/place/folder"
+                    },
+                    "/folder' && rm -f ask-check.old && uname -s > ",
+                    "apv-child.txt"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -308,15 +338,22 @@
         },
         "actions": [
           {
-            "tool": "update_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "settle",
-              "taskId": {
-                "$binding": "apv-card"
+              "source": "export default async function main(input) { try { return await tools.tasks.update(input) } catch (error) { return error.message } }",
+              "input": {
+                "action": "settle",
+                "taskId": {
+                  "$binding": "apv-card"
+                },
+                "answer": {
+                  "optionId": "approve"
+                }
               },
-              "answer": {
-                "optionId": "approve"
-              }
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -336,7 +373,10 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["\"Approval check child\", asks the person:"]
+          "messageIncludes": [
+            "\"Approval check child\", asks the person:",
+            "result: \"person_answer_required: An approval is answered by the person"
+          ]
         },
         "timeoutMs": 30000,
         "taskId": {
@@ -402,7 +442,8 @@
             }
           }
         }
-      ]
+      ],
+      "retain": "/0/escalation/requestTaskId"
     },
     {
       "id": "apv-not-run",
@@ -423,6 +464,93 @@
           }
         }
       ]
+    },
+    {
+      "id": "apv-conversation-shows-request",
+      "operation": "wait",
+      "input": {
+        "kind": "log",
+        "match": {
+          "$concat": [
+            "Request Task ",
+            {
+              "$binding": "apv-still-held"
+            },
+            " is shown to its person by Task ",
+            {
+              "$binding": "rcv-message"
+            },
+            "."
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/lines",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apv-visible-to-person",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.snapshot",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "rcv-message"
+                }
+              }
+            }
+          }
+        },
+        "select": "/data/rows",
+        "filter": {
+          "pointer": "/askLineage/interactionRequestId",
+          "equals": {
+            "$binding": "apv-card"
+          }
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/classification",
+          "expect": {
+            "equals": "ask"
+          }
+        },
+        {
+          "pointer": "/0/askLineage/requestTaskId",
+          "expect": {
+            "equals": {
+              "$binding": "apv-still-held"
+            }
+          }
+        },
+        {
+          "pointer": "/0/taskRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "apv-child"
+            }
+          }
+        }
+      ],
+      "retain": "/0/askLineage/interactionRequestId"
     },
     {
       "id": "apv-person-approves",
@@ -731,24 +859,42 @@
       "id": "apv-root-edit-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "apv-root-request" },
+        "requestId": {
+          "$binding": "apv-root-request"
+        },
         "actions": {
           "$binding": "harness",
           "pointer": "/outer/checkout/actions"
         }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "apv-root-edit-checked-out",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "match": { "messageIncludes": ["[apv-review]"] },
+        "match": {
+          "messageIncludes": ["[apv-review]"]
+        },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "apv-root-edit",
@@ -831,16 +977,26 @@
         },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "cd '",
-                {
-                  "$binding": "apv-root-running",
-                  "pointer": "/place/folder"
-                },
-                "/folder' && rm -f ask-check.old && uname -s > ",
-                "apv-review.txt"
-              ]
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "cd '",
+                    {
+                      "$binding": "apv-root-running",
+                      "pointer": "/place/folder"
+                    },
+                    "/folder' && rm -f ask-check.old && uname -s > ",
+                    "apv-review.txt"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

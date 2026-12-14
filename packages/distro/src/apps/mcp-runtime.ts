@@ -145,6 +145,7 @@ export const McpServerConfigSchema = Schema.Struct({
   name: Schema.String,
   transport: McpTransportSchema,
   url: Schema.optional(Schema.NullOr(Schema.String)),
+  commandRevision: Schema.optional(Schema.String),
   env: StringRecordSchema,
   oauthRedirectBaseUrl: Schema.optional(Schema.String),
   oauthClient: Schema.optional(
@@ -590,6 +591,23 @@ export class OuterMcpRuntime extends EffectContext.Service<
   OuterMcpRuntimeApi
 >()("@outer/distro/OuterMcpRuntime") {}
 
+export function mcpInventoryRevision(personId: string, spaceId: string) {
+  return Effect.gen(function* () {
+    const runtime = yield* Effect.serviceOption(OuterMcpRuntime)
+    if (Option.isNone(runtime)) return null
+    const statuses = yield* runtime.value.listStatuses({ personId, spaceId })
+    return statuses.map(
+      ({ serverId, state, sourceRevision, sourceVersion }) =>
+        [
+          serverId,
+          state,
+          sourceRevision ?? null,
+          sourceVersion ?? null,
+        ] as const,
+    )
+  })
+}
+
 type SpaceScopeInput = {
   readonly personId: string
   readonly spaceId: string
@@ -675,6 +693,7 @@ function serializeConfig(config: McpServerConfig) {
     name: config.name,
     transport: config.transport,
     url: config.url ?? null,
+    commandRevision: config.commandRevision,
     env: Object.fromEntries(
       Object.entries(config.env).sort(([leftKey], [rightKey]) =>
         leftKey.localeCompare(rightKey),
@@ -2148,6 +2167,13 @@ function createRuntimeApi(input: {
     serviceScope,
     stateRef,
   } = input
+  const published = new WeakMap<
+    McpServerCapabilities,
+    {
+      readonly scope: string
+      readonly callables: ReadonlyArray<PublishedCallable>
+    }
+  >()
   const remoteCredential: OuterMcpRuntimeApi["remoteCredential"] = (config) =>
     Effect.gen(function* () {
       const headers = { ...config.env }
@@ -2624,7 +2650,18 @@ function createRuntimeApi(input: {
               binding,
             })
             if (status.state !== "ready") return []
-            return publishedCallablesForDynamicToolSource({
+            const scope = JSON.stringify([
+              input.personId,
+              input.spaceId,
+              input.spaceSlug,
+              status.serverId,
+              status.serverName,
+              status.sourceRevision,
+              status.sourceVersion,
+            ])
+            const previous = published.get(status.capabilities)
+            if (previous?.scope === scope) return previous.callables
+            const callables = publishedCallablesForDynamicToolSource({
               personId: input.personId,
               spaceSlug: input.spaceSlug,
               sourceKind: "mcp_server",
@@ -2635,6 +2672,9 @@ function createRuntimeApi(input: {
               sourceRevision: status.sourceRevision,
               sourceVersion: status.sourceVersion,
             })
+            if (status.sourceRevision)
+              published.set(status.capabilities, { scope, callables })
+            return callables
           },
         ),
       ),

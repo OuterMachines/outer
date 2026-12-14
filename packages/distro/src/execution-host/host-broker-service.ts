@@ -194,6 +194,42 @@ export const placeHostBrokerLayer = Layer.effect(
                 ),
               )
             if (substitutedTask(input)) return yield* substitutionRefused()
+            const job = input.preparation.disposableJob
+            if (
+              job &&
+              (input.preparation.networkPosture !== "locked" ||
+                input.place.providerId !== input.binding.provider.providerId ||
+                input.place.profileId !== input.binding.profileId ||
+                input.runtimeAdmission.authority.kind !== "processor-session" ||
+                input.runtimeAdmission.authority.spaceId !==
+                  input.preparation.spaceId ||
+                canonicalJson(
+                  input.runtimeAdmission.authority.ownerPrincipal,
+                ) !== canonicalJson(input.preparation.ownerPrincipal) ||
+                canonicalJson(input.preparation.provider) !==
+                  canonicalJson(input.binding.provider) ||
+                input.preparation.identity !== input.place.bindingFingerprint ||
+                input.preparation.placeSize?.cpuCount !==
+                  job.resources.cpuMillis / 1000 ||
+                input.preparation.placeSize.memoryBytes !==
+                  job.resources.memoryBytes ||
+                input.workspace.hostBinding.cwd !== null ||
+                input.workspace.hostBinding.allowedExecutablePaths?.length ||
+                input.place.workspaceIsolationOwner !== "place_owned" ||
+                input.setup ||
+                input.guestPackCopies ||
+                input.guestPackCopiesWhenNeeded ||
+                input.holdsWhileShared ||
+                input.preparationEgress ||
+                input.workspace.folderExecutionDirectory ||
+                input.workspace.initialWorkspaces?.length ||
+                input.workspace.logicalWorkspaces.length ||
+                input.workspace.hostBinding.mounts.length ||
+                input.workspace.hostBinding.allowedReadPaths.length ||
+                input.workspace.hostBinding.allowedWritePaths.length ||
+                Object.keys(input.workspace.hostBinding.environment).length)
+            )
+              return yield* substitutionRefused()
             return yield* driver.prepare(input)
           }),
         release: (input) =>

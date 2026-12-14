@@ -97,6 +97,7 @@ func runCommandHost(arguments []string) int {
 	if _, err := channel.Write([]byte{commandHostServing}); err != nil {
 		return commandRefusedExitCode
 	}
+	go serveExecutableQuestions()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
@@ -138,7 +139,7 @@ func hostedExecutable(name string, environment []string, folder string) string {
 		if !filepath.IsAbs(located) {
 			located = filepath.Join(folder, located)
 		}
-		if info, err := os.Stat(located); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+		if info, err := os.Stat(located); err == nil && info.Mode().IsRegular() && syscall.Access(located, 1) == nil {
 			if !filepath.IsAbs(candidate) && !strings.Contains(candidate, "/") {
 				return "./" + candidate
 			}

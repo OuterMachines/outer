@@ -232,6 +232,7 @@ import {
 } from "#outer/execution-host/runner-host"
 import { cpus, totalmem } from "node:os"
 import { RUNTIME_EXECUTABLE_ADMISSION_SCHEMA_VERSION } from "@outer/services/runtime-executable/types"
+import { makeDeclaredJobOpener } from "#outer/place/declared-job-session"
 import { invocationRuntimeAdmission } from "#outer/place/invocation-runtime-admission"
 import * as Crypto from "@outer/utils/crypto"
 
@@ -561,6 +562,7 @@ export class TaskPlacePreparation extends Context.Service<
     readonly kept: (
       taskId: string,
     ) => Effect.Effect<TaskPlaceHandle | null, Error>
+    readonly openJob: ReturnType<typeof makeDeclaredJobOpener>
     readonly ensurePlace: (
       taskId: string,
       place: TaskPlaceChoice,
@@ -905,7 +907,8 @@ export const taskPlacePreparationLayer = Layer.effect(
           capacity: {
             host: computer.computerId,
             source: record.binding.provider.providerId,
-            ...room,
+            active: room.active,
+            charge: room,
           },
           pluginId: record.pluginId ?? undefined,
           digestOf: spareDigestOf({
@@ -966,12 +969,25 @@ export const taskPlacePreparationLayer = Layer.effect(
     }) =>
       Effect.gen(function* () {
         if (input.visit) yield* spaceActive(input.setup.spaceId)
-        const parked = vmSpares.get(input.slot)
-        if (fillingVmSpares.has(input.slot) || parked?.digest === input.digest)
-          return
-        fillingVmSpares.add(input.slot)
+        const filling = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const parked = vmSpares.get(input.slot)
+            if (
+              fillingVmSpares.has(input.slot) ||
+              parked?.digest === input.digest
+            )
+              return undefined
+            fillingVmSpares.add(input.slot)
+            return { parked }
+          }),
+          (claim) =>
+            claim === undefined
+              ? Effect.void
+              : Effect.sync(() => fillingVmSpares.delete(input.slot)),
+        )
+        if (filling === undefined) return
         yield* Effect.sleep(input.after)
-        if (parked !== undefined) yield* parked.close
+        if (filling.parked !== undefined) yield* filling.parked.close
         const lease = yield* Scope.fork(ownerScope)
         const held = yield* Scope.fork(ownerScope)
         const holdId = `vm-spare:${yield* effectCrypto.randomUUIDv4}`
@@ -1344,7 +1360,7 @@ export const taskPlacePreparationLayer = Layer.effect(
           Effect.withSpan("task.invocation.native.vm.spare", { root: true }),
         )
       }).pipe(
-        Effect.ensuring(Effect.sync(() => fillingVmSpares.delete(input.slot))),
+        Effect.scoped,
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.void
@@ -2539,7 +2555,24 @@ export const taskPlacePreparationLayer = Layer.effect(
           workspaceIsolationOwner,
         }
         const packsDigest = (yield* hostProcessFingerprint(
-          canonicalJson(requirementPlan.requirements),
+          canonicalJson({
+            placeRequirements: requirementPlan.placeRequirements ?? null,
+            sources: context.pluginRuntimeSources
+              .filter(
+                (entry) =>
+                  (entry.runtimePacks?.length ?? 0) > 0 ||
+                  entry.pluginId === (processorPluginId ?? executorId),
+              )
+              .map((entry) => ({
+                pluginId: entry.pluginId,
+                pluginKey: entry.pluginKey ?? null,
+                artifactFingerprint: entry.artifactFingerprint ?? null,
+                runtimePacks: entry.runtimePacks ?? null,
+              }))
+              .toSorted((left, right) =>
+                compareCanonicalText(left.pluginId, right.pluginId),
+              ),
+          }),
         )).slice(7)
         const instancePlaceId = sharedRunner
           ? MANAGER_COMPUTER_RUNNER_PROVIDER_ID
@@ -2571,6 +2604,13 @@ export const taskPlacePreparationLayer = Layer.effect(
             spaceId: task.spaceRef.spaceId,
             placeId: instancePlaceId,
             computerId: computer.computerId,
+          }),
+        )).slice(7)
+        const workerLineage = (yield* hostProcessFingerprint(
+          canonicalJson({
+            instanceSegment,
+            placeId: selection.place.placeId,
+            processor: processorPluginId ?? executorId,
           }),
         )).slice(7)
         const instanceKey =
@@ -2814,7 +2854,9 @@ export const taskPlacePreparationLayer = Layer.effect(
                 })
                 .pipe(
                   Effect.map((found) =>
-                    found === null ? null : { active: found.active },
+                    found === null
+                      ? null
+                      : { active: found.active, charge: found },
                   ),
                 )
             : null
@@ -3567,7 +3609,7 @@ export const taskPlacePreparationLayer = Layer.effect(
                     ? {}
                     : {
                         generation: {
-                          lineage: instanceSegment,
+                          lineage: workerLineage,
                           generation: shared.generation,
                           taskId: slot,
                           profile: profile.profileFingerprint,
@@ -3604,7 +3646,7 @@ export const taskPlacePreparationLayer = Layer.effect(
                         tasks: ownTasks,
                       })({
                         key: launched.key,
-                        lineage: instanceSegment,
+                        lineage: workerLineage,
                         personId: task.identity.personId,
                         computerId: computer.computerId,
                         pluginId: processorPluginId,
@@ -3650,7 +3692,12 @@ export const taskPlacePreparationLayer = Layer.effect(
               defaultPlace:
                 defaultPlace === undefined
                   ? null
-                  : { name: defaultPlace, computer: placeHost ?? null },
+                  : {
+                      name: defaultPlace,
+                      computer: placeHost ?? null,
+                      declaration:
+                        "declaration" in entry ? entry.declaration : null,
+                    },
               processorPluginId,
               identity,
               workspace,
@@ -4081,6 +4128,12 @@ export const taskPlacePreparationLayer = Layer.effect(
           )
         : prepareFor(taskId, "work", undefined, undefined, undefined, place, vm)
     return TaskPlacePreparation.of({
+      openJob: makeDeclaredJobOpener(
+        sessionServices,
+        registry,
+        effectCrypto,
+        runtime.acquireJob,
+      ),
       ensure,
       kept: (taskId) => keptFor(taskId, "work"),
       ensurePlace: (taskId, place, vm) =>

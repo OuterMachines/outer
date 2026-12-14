@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "triggers",
-    "shows": "A standing program Task with two task_settled triggers runs once for each helper that settles itself with update_task settle, each run reading the event it started with, and a Gateway restart that repeats the deliveries runs nothing more"
+    "shows": "A standing Program Task has two task_settled triggers. Each helper settles through tools.tasks.update. The program runs once per helper and reads its own event. Repeated deliveries after a Gateway restart start no further Attempts."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -239,7 +239,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "tp-alpha-request" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -249,7 +258,7 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "tp-alpha" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -282,7 +291,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "tp-beta-request" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -292,7 +310,7 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "tp-beta" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",

@@ -13,6 +13,7 @@ import { AttemptSchedulerService } from "#outer/task/invocation/scheduler-contra
 const RELEASES_AT_ONCE = 8
 const RECORDS_SENT_MARGIN_MS = 250
 const CARRY_RESERVE_MS = 1_000
+const SLEEP_HANDOFF_MS = 5_000
 
 type ClaimsReleased = {
   readonly stoppedTurns: number
@@ -48,31 +49,38 @@ const releaseClaims = (input: ReleaseBeforeAway) =>
     const answer = yield* holders.value.awaySerially(
       Effect.gen(function* () {
         const database = yield* SqliteGatewayDatabase
-        const held: Array<{
+        const bySpace = new Map<
+          string,
+          { owner: LeadOwner; another: boolean } | null
+        >()
+        const releasing: Array<{
           readonly taskId: string
           readonly owner: LeadOwner
           readonly spaceId: string
         }> = []
+        const takenElsewhere = new Set<string>()
         for (const taskId of yield* holders.value.heldInCopy) {
           const place = yield* readTaskSpaceId({ taskId })
           if (place === undefined) continue
-          const space = yield* readSpaceIdentity(database, place.spaceId)
-          if (space === undefined) continue
-          held.push({
-            taskId,
-            owner: spaceOwnerPrincipalOf(space),
-            spaceId: place.spaceId,
-          })
-        }
-        const releasing: typeof held = []
-        const takenElsewhere = new Set<string>()
-        for (const task of held) {
-          const another = yield* anotherRanked({
-            owner: task.owner,
-            spaceId: task.spaceId,
-          }).pipe(Effect.orElseSucceed(() => false))
-          if (another) takenElsewhere.add(task.taskId)
-          if (another || !input.onlyWhereAnotherCanTake) releasing.push(task)
+          const { spaceId } = place
+          let rank = bySpace.get(spaceId)
+          if (rank === undefined) {
+            const space = yield* readSpaceIdentity(database, spaceId)
+            if (space === undefined) {
+              bySpace.set(spaceId, null)
+              continue
+            }
+            const owner = spaceOwnerPrincipalOf(space)
+            const another = yield* anotherRanked({ owner }).pipe(
+              Effect.orElseSucceed(() => false),
+            )
+            rank = { owner, another }
+            bySpace.set(spaceId, rank)
+          }
+          if (!rank) continue
+          if (rank.another) takenElsewhere.add(taskId)
+          if (rank.another || !input.onlyWhereAnotherCanTake)
+            releasing.push({ taskId, owner: rank.owner, spaceId })
         }
         if (
           releasing.length === 0 ||
@@ -93,8 +101,15 @@ const releaseClaims = (input: ReleaseBeforeAway) =>
           return { stoppedTurns, released: 0 }
         let released = 0
         let failed = 0
-        const startedAt = yield* Clock.currentTimeMillis
-        const carryUntil = startedAt + input.withinMs - CARRY_RESERVE_MS
+        const beganRelease = yield* Clock.currentTimeMillis
+        const releaseUntil =
+          input.going === "sleep"
+            ? Math.min(
+                beganRelease + input.withinMs,
+                startedAt + SLEEP_HANDOFF_MS,
+              )
+            : beganRelease + input.withinMs
+        const carryUntil = releaseUntil - CARRY_RESERVE_MS
         const toRelease = releasing.filter(
           (task) => !paused.failed.has(task.taskId),
         )
@@ -127,8 +142,7 @@ const releaseClaims = (input: ReleaseBeforeAway) =>
                   quietSince: Number.POSITIVE_INFINITY,
                   recordsWithinMs: Math.max(
                     0,
-                    startedAt +
-                      input.withinMs -
+                    releaseUntil -
                       RECORDS_SENT_MARGIN_MS -
                       (yield* Clock.currentTimeMillis),
                   ),
@@ -138,7 +152,7 @@ const releaseClaims = (input: ReleaseBeforeAway) =>
               if (outcome === "failed") failed += 1
             }),
           { concurrency: RELEASES_AT_ONCE, discard: true },
-        ).pipe(Effect.timeoutOption(input.withinMs))
+        ).pipe(Effect.timeoutOption(Math.max(0, releaseUntil - beganRelease)))
         if (failed > 0)
           yield* Effect.logWarning(
             "Some claims could not be released before this computer went away; another computer takes those Tasks once this computer's connection has been ended for the grace.",

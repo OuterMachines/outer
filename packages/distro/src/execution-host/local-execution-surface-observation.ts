@@ -125,7 +125,7 @@ function observeStorage(databasePath: string) {
   })
 }
 
-function observeAvailableMemoryBytes(totalMemoryBytes: number) {
+export function observeAvailableMemoryBytes(totalMemoryBytes: number) {
   return observeHostAvailableMemoryBytes.pipe(
     Effect.map((observed) =>
       observed === null

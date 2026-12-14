@@ -1,3 +1,4 @@
+import { SpaceSharedRoomSummarySchema } from "@outer/gate/contracts/shared-spaces"
 import { TaskViewSchema, taskLabel } from "@outer/gate/contracts/task"
 import {
   TaskSnapshotSchema,
@@ -62,6 +63,7 @@ export const CompanionSpaceProjectionSchema = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   avatar: Schema.optional(Schema.NullOr(Schema.String)),
   color: Schema.optional(Schema.NullOr(Schema.String)),
+  sharedRoom: Schema.optional(SpaceSharedRoomSummarySchema),
 })
 export type CompanionSpaceProjection = Schema.Schema.Type<
   typeof CompanionSpaceProjectionSchema
@@ -182,6 +184,7 @@ const MinimalSpaceSchema = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   spaceAvatar: Schema.optional(Schema.NullOr(Schema.String)),
   spaceColor: Schema.optional(Schema.NullOr(Schema.String)),
+  sharedRoom: Schema.optional(SpaceSharedRoomSummarySchema),
 })
 
 const MinimalEvidenceSchema = Schema.Struct({
@@ -345,6 +348,7 @@ export function normalizeApprovedSpaces(
       slug: space.slug,
       displayName: space.displayName,
       description: space.description,
+      ...(space.sharedRoom && { sharedRoom: space.sharedRoom }),
     }
     if (space.spaceAvatar !== undefined) {
       Object.assign(projectionInput, { avatar: space.spaceAvatar })

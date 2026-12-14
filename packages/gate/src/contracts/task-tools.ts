@@ -31,6 +31,7 @@ import {
   TaskCreateTimestampSchema,
   TaskGraphLabelSchema,
   TASK_HANDED_FILE_PATHS_MAX,
+  TASK_CREATE_PLACE_DESCRIPTION,
   TaskRunsAsSchema,
   TASK_RESULTS_TO_CONVERSATION,
 } from "@outer/gate/contracts/task-graph"
@@ -62,8 +63,6 @@ import {
 import { RaiseInputSchema } from "@outer/gate/contracts/raise"
 import { Clock, Effect, Option, Schema, SchemaGetter } from "effect"
 
-export const PLACES_USE_DEFAULT = "default"
-
 export const PlacesToolInputSchema = Schema.Struct({
   place: Schema.optional(
     Schema.NonEmptyString.annotate({
@@ -71,19 +70,10 @@ export const PlacesToolInputSchema = Schema.Struct({
         "One place's name, to describe only it. Leave it out to describe every place attached to the Space.",
     }),
   ),
-  use: Schema.optional(
-    Schema.Union([
-      Schema.NonEmptyString,
-      Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
-    ]).annotate({
-      description:
-        "Make a place the one in use, where your commands, file tools, checkouts and plugin tools go when a call names no place, from your next call on, also in later turns: one place's name, or several in order, of which the first that is up is used. \"default\" goes back to the Space's own list and picks from it again now. In a place that makes VMs, it holds the VM it lands on for this Task's life, even after you switch elsewhere: the one this Task holds there, a new one, or one named after a colon, as firecracker@omarchy:vm-3k9. Naming a place on one call does not change it.",
-    }),
-  ),
   claim: Schema.optional(
     Schema.NonEmptyString.annotate({
       description:
-        "Hold a VM without making it the place in use, until you release it or this Task settles or is cancelled: a VM by its name, as firecracker@omarchy:vm-3k9, to keep or join it, or a place that makes VMs, to have a new one made for you.",
+        "Hold a VM until release, settlement or cancellation. Name a VM such as firecracker@omarchy:vm-3k9 to keep or join it, or name its Place to create one. Use the returned VM name for calls there. The Attempt keeps its selected Place.",
     }),
   ),
   release: Schema.optional(
@@ -104,7 +94,7 @@ export const PlacesToolInputSchema = Schema.Struct({
       Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
     ]).annotate({
       description:
-        "Wait for a place that is off, or for the first of several to be up: end your turn after this call, and a new turn starts when one of them is up, or when a message comes first. A place that is already up answers at once and your turn goes on. It does not change the place in use.",
+        "Wait for one Place, or the first of several, to be available. If one is already up, continue immediately. Otherwise end the turn. The next turn starts when one is available or a message comes first.",
     }),
   ),
 })
@@ -121,7 +111,7 @@ export const SpacesToolInputSchema = Schema.Struct({
 })
 
 export const HISTORY_AFTER_COMPACTION =
-  "The full record of this Task is kept: read_task with transcript true reads any part of it, and search_history finds words in it."
+  "Read this Task’s full history with tools.tasks.read({transcript:true}). Find words with tools.tasks.searchHistory."
 
 export const OuterTaskToolNames = {
   createTask: "create_task",
@@ -233,7 +223,7 @@ const CreateTaskExecutorSchema = Schema.Struct({
 })
   .annotate({
     description:
-      'Who does it: "agent" (the default); or "program", either saved (the workflow .outer/workflows/<saved>.js, from plugin when it names one) or a language and source. A command meant to keep running after the call that starts it, such as a dev server or a watcher, is such a Task, never a background command: {"kind": "program", "language": "shell", "source": "<the command>"} runs it with no turn to time out and ends when the command ends. For your own work, give it place "<your place in use>:parent" and resultsTo "nobody": it works in your working copy and your VM there, so your commands reach its server, and ends when you settle or are canceled. For something the person uses that belongs to this work, such as a preview, make it detached true with a "code_mode" source that checks out what it serves and runs it, such as await tools.tool.tool.task_files({action: "checkout", folders: ["folder"]}); await run("cd folder && bun run dev"): it has its own branch of the Space\'s folder, not your unmerged edits, and runs on after you settle until it or you are canceled. Where a command may listen only on its own port, as in the sandbox, a server listens on $OUTER_TASK_HTTP_PORT, which a child in your working copy shares with you. You cannot settle while a command you started in your places still runs, a job put in the background with & included: end it, wait for it, or start it again as such a Task. A background job loses its command\'s output when that command ends, so send it to a file (nohup <command> > <file> 2>&1 &).',
+      'Choose "agent" (default) for AI work. A "program" runs a saved workflow by name or a Code Mode source with language "code_mode".',
   })
   .pipe(Schema.decodeTo(TaskCreateExecutorSchema))
 
@@ -311,7 +301,7 @@ const CreateTaskResultsToSchema = Schema.Union([
   NonEmptyStringSchema,
 ]).annotate({
   description:
-    'Who this Task\'s results wake: "creator", you (the node above it, for a child node); "nobody"; "conversation", the Space conversation above you; or the id of a Task you may already message, which then takes each result, each run of a recurring Task, as a turn; a new root the Space conversation makes may also name one of the person\'s own root Tasks in its Space. Omitted: you for your own child or a Task in another Space, nobody for a new root, a Task under another parent or a recurring Task.',
+    'Who this Task\'s results wake: "creator", you (the node above it, for a child node); "nobody"; "conversation", the Space conversation above you; or the id of a Task you may already message, which then takes each result, each run of a recurring Task, as a turn; a new root the Space conversation makes may also name one of the person\'s own root Tasks in its Space. Omitted: you for your own child or a Task in another Space, nobody for a new root, a Task under another parent or a recurring Task. Setting resultsTo (other than "nobody") on a non-standing new root Task settles it when its turn ends unless standing is true.',
 })
 
 const CreateTaskTriggerSourceFieldsSchema = Schema.Struct({
@@ -407,6 +397,9 @@ export const TASK_PORTS_MAX = 16
 const TaskPortNumberSchema = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: 65_535 }),
 )
+const UpdateTaskPortNumberSchema = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 65_535 }),
+)
 
 export const TASK_PORT_WAIT_SECONDS_MAX = 300
 
@@ -424,7 +417,7 @@ export const TaskPortSchema = Schema.Struct({
   }),
   place: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "The place the server runs in, by name; the Task's place in use when omitted.",
+      "Name the Place where the server runs. Omit it for the Attempt’s selected Place.",
   }),
 }).annotate({ identifier: "TaskPort" })
 export type TaskPort = Schema.Schema.Type<typeof TaskPortSchema>
@@ -444,6 +437,7 @@ const {
 
 export const CreateTaskNodeSchema = Schema.Struct({
   ...CreateTaskNodeFields,
+  placement: Schema.optionalKey(Schema.Literal("auto")),
   resultsTo: Schema.optional(CreateTaskResultsToSchema),
   model: Schema.optional(CreateTaskModelSchema),
   parent: Schema.optional(TaskGraphLabelSchema).annotate({
@@ -530,7 +524,7 @@ export const TaskFilesToHandSchema = Schema.Array(
     path: NonEmptyStringSchema.check(Schema.makeFilter(taskFilePathIssue)),
     place: Schema.optional(NonEmptyStringSchema).annotate({
       description:
-        "The place to hand it from, as the places tool names it; when omitted, the place where this Task last changed files is read first, and for a file in temporary/ your place in use.",
+        "Name the Place from which to hand over the file. By default Outer checks the last Place where this Task changed files first. For temporary/ files it checks this Attempt’s selected Place.",
     }),
   }),
 ).check(Schema.isMaxLength(TASK_HANDED_FILE_PATHS_MAX))
@@ -579,9 +573,9 @@ export const UpdateTaskInputSchema = Schema.Struct({
     description:
       "stop and cancel: why, recorded. In a Space conversation, a person's message lets you stop or cancel any Task in this Space's subtree it asks about (never the Task answering now); otherwise only Tasks your author also authored. Refused while a newer message from the person is waiting unread: read it first.",
   }),
-  port: Schema.optional(TaskPortNumberSchema).annotate({
+  port: Schema.optional(UpdateTaskPortNumberSchema).annotate({
     description:
-      "open_port and close_port: the port the server listens on inside its place.",
+      "For open_port and close_port use the server port (1 to 65535). Start a server on $OUTER_TASK_HTTP_PORT in a sandbox. A child sharing your working copy shares that port. For open_port, omit port or pass 0 to discover a listening server on the Task.",
   }),
   web: Schema.optional(Schema.Boolean).annotate({
     description:
@@ -589,7 +583,7 @@ export const UpdateTaskInputSchema = Schema.Struct({
   }),
   place: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "open_port and close_port: the place the server runs in, by name; the task's place in use when omitted.",
+      "For open_port and close_port, name the Place where the server runs. The Attempt’s selected Place is the default.",
   }),
   waitSeconds: Schema.optional(TaskPortWaitSecondsSchema).annotate({
     description:
@@ -686,7 +680,7 @@ export const TaskFilesInputSchema = Schema.Struct({
   }),
   place: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "checkout: the place to make the working copy in, by name; your place in use when omitted. A place that is off is refused: write with task_files, or check out somewhere else.",
+      "Use checkout to make a working copy in the named Place or in the Attempt’s selected Place by default. If the Place is off, write with task_files or check out elsewhere.",
   }),
   directory: Schema.optional(NonEmptyStringSchema).annotate({
     description:
@@ -706,7 +700,7 @@ export const TaskFilesInputSchema = Schema.Struct({
   }),
   checkout: Schema.optional(TaskFilesCheckoutFoldersSchema).annotate({
     description:
-      "write: checks these out first, as checkout's folders does, in your place in use, and then writes there; leave it out to write to your branch with no checkout.",
+      "For write, check out these Folders in the Attempt’s selected Place before writing, as with checkout. Omit this field to write to the branch without a checkout.",
   }),
   pattern: Schema.optional(NonEmptyStringSchema).annotate({
     description:
@@ -732,7 +726,7 @@ export const TaskFilesInputSchema = Schema.Struct({
   }),
   from: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "sync: the place whose changes to take, by name; your place in use when omitted. What a command changes comes back by itself when it ends; sync takes what a process still running there changed since, such as a dev server's output, and names any path that changed both there and in your working copy, which it leaves as your working copy has it.",
+      "Use sync to import changes from a named Place or from the Attempt’s selected Place by default. Command changes return automatically on exit. Use sync for a process that is still running. It lists paths changed in both locations and keeps your working copy of each.",
   }),
   text: Schema.optional(Schema.String).annotate({
     description: `write: the file's whole new text, up to ${TASK_FILES_WRITE_BYTES_MAX / 1_048_576} MiB. Folders it needs are made.`,
@@ -844,6 +838,12 @@ export const ReadTaskPageSchema = Schema.Struct({
   snapshotRevision: GatewayContentAddressSchema,
 })
 
+const ReadTaskMessageReactionSchema = Schema.Struct({
+  emoji: NonEmptyStringSchema,
+  by: Schema.Literals(["person", "task"]),
+  reactedAt: NonEmptyStringSchema,
+})
+
 export const ReadTaskEntrySchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("message"),
@@ -854,6 +854,12 @@ export const ReadTaskEntrySchema = Schema.Union([
     files: Schema.optional(Schema.Array(StoredMessageFileSchema)).annotate({
       description:
         "The files the message carries. send_message attaches one to your own message by {task, file}: this Task's id and the file's sha256.",
+    }),
+    reactions: Schema.optional(
+      Schema.Array(ReadTaskMessageReactionSchema),
+    ).annotate({
+      description:
+        "Current emoji reactions on this message, each naming who reacted (person or task) and when.",
     }),
   }),
   Schema.Struct({
@@ -1127,13 +1133,10 @@ const CREATE_TASK_PUBLISHED_NODE_DESCRIPTIONS = new Map([
     "statusLine",
     'What the Task is doing, shown under the conversation\'s name while it runs: one emoji, a space and one or two words, such as "🔎 Tracing models". Any other shape is dropped.',
   ],
-  [
-    "place",
-    'Where the Task\'s commands and tools act when a call names no place: a place\'s name, such as "local-computer-sandboxed" or "firecracker@omarchy", or several in order, of which it uses the first that is up, or one VM by its own name as places lists it, such as "firecracker@omarchy:vm-3k9", which the Task then holds for its life. Starting the Task is a places use of it. "<place>:parent", such as "local-computer-sandboxed:parent", makes your own child that works in your working copy and your VM in that place, sees your unmerged edits, ends with you and lands nothing itself. Omitted, the Space\'s own list, never your place in use: give place whenever the Task should work somewhere.',
-  ],
+  ["place", TASK_CREATE_PLACE_DESCRIPTION],
   [
     "detached",
-    "A child that outlives its parent's settlement: the parent does not wait on it and its settlement does not reach it, while its cancel and stop do. A recurring Task (standing, with triggers) is detached unless this is false or parentWaits is true, either of which keeps its creator waiting, woken by every run's result at the cost of a model turn each time.",
+    "A child that outlives its parent's settlement: the parent does not wait on it and its settlement does not reach it, while its cancel and stop do. A non-standing detached child settles when its turn ends unless standing is true. A recurring Task (standing, with triggers) is detached unless this is false or parentWaits is true, either of which keeps its creator waiting, woken by every run's result at the cost of a model turn each time.",
   ],
 ])
 
@@ -1568,6 +1571,17 @@ export function publishedCreateTaskInputJsonSchema() {
     ),
     CREATE_TASK_PUBLISHED_NODE_DESCRIPTIONS,
   )
+  const executor = objectOf(nodeProperties.executor)
+  const publishedNode = {
+    ...nodeProperties,
+    executor: {
+      ...executor,
+      properties: {
+        ...objectOf(executor.properties),
+        language: publishedToolInputJsonSchema(Schema.Literal("code_mode")),
+      },
+    },
+  }
   return {
     ...full,
     properties: {
@@ -1578,7 +1592,7 @@ export function publishedCreateTaskInputJsonSchema() {
           ...items,
           properties: withField(
             withField(
-              nodeProperties,
+              publishedNode,
               "triggers",
               movedBehindHelp(TRIGGERS_WHEN),
             ),
@@ -1641,6 +1655,24 @@ export function publishedDraftConfigInputJsonSchema() {
         "Instead of drafting, answers that subject's forms: each action's target and values, what each field takes and an example; given help, the call does nothing else.",
       ),
     },
+  }
+}
+
+const SEND_MESSAGE_PUBLISHED_DESCRIPTIONS = new Map([
+  [
+    "text",
+    "Message Markdown. Inline embeds in narrative order (blank lines around embeds; spaced names in <...>, e.g. ![Deck](<attachment:Q4 review.pptx>)): ![caption](attachment:<name or sha256>) for media/docs (PDF/Office), ![name](artifact:<name or sha256>) for diffs/artifacts, ![caption](link:<url, title, or port>), and :::compare[Title]\\n![Before — caption](attachment:...)\\n![After — caption](attachment:...)\\n:::. Renders as one Unified Card (unreferenced stay standalone). Do not repeat question/passOn.",
+  ],
+])
+
+export function publishedSendMessageInputJsonSchema() {
+  const full = publishedToolInputJsonSchema(MessageSendInputSchema)
+  return {
+    ...full,
+    properties: withDescriptions(
+      objectOf(full.properties),
+      SEND_MESSAGE_PUBLISHED_DESCRIPTIONS,
+    ),
   }
 }
 

@@ -1,38 +1,9 @@
 import { SpacePlaceRunningSchema } from "@outer/gate/contracts/computer-setup"
-import { registerSpaceThreadCacheReset } from "#internal/space-thread"
+import {
+  attachedBlobOf,
+  rememberStreamedBlob,
+} from "#internal/attachment-blobs"
 import { joinedPlacesPath, placeTokensPath } from "#internal/joined-places"
-
-const MAX_STREAMED_MESSAGE_FILE_URLS = 64
-const streamedMessageFileUrls = new Set<string>()
-
-const rememberStreamedMessageFileUrl = (url: string): string => {
-  if (url.startsWith("blob:")) {
-    streamedMessageFileUrls.add(url)
-    for (const stale of streamedMessageFileUrls) {
-      if (streamedMessageFileUrls.size <= MAX_STREAMED_MESSAGE_FILE_URLS) break
-      streamedMessageFileUrls.delete(stale)
-      if (
-        typeof URL !== "undefined" &&
-        typeof URL.revokeObjectURL === "function"
-      ) {
-        URL.revokeObjectURL(stale)
-      }
-    }
-  }
-  return url
-}
-
-registerSpaceThreadCacheReset(() => {
-  for (const url of streamedMessageFileUrls) {
-    if (
-      typeof URL !== "undefined" &&
-      typeof URL.revokeObjectURL === "function"
-    ) {
-      URL.revokeObjectURL(url)
-    }
-  }
-  streamedMessageFileUrls.clear()
-})
 import {
   JoinedPlaceListSchema,
   JoinedPlaceViewSchema,
@@ -119,6 +90,10 @@ import {
   SpaceFolderListResultSchema,
 } from "@outer/gate/contracts/space-folders"
 import type { FolderKindMetadata } from "@outer/gate/contracts/folder-kind-provider"
+import {
+  type SpaceResourceView,
+  SpaceResourceViewSchema,
+} from "@outer/gate/contracts/space-resources"
 import {
   SpaceListResultSchema,
   SpaceResultSchema,
@@ -273,7 +248,6 @@ import {
   OuterClientSpaceThreadUnavailable,
   type SpaceActivity,
   SpaceActivitySchema,
-  attachedBlobOf,
   reportSendingFile,
   whenSendingFileStopped,
 } from "#internal/space-thread"
@@ -980,6 +954,20 @@ const projectSpaceThreadFolders = (input: {
   })
 }
 
+const projectSpaceThreadVolumes = (
+  access: SpaceResourceView | undefined,
+): ReadonlyArray<SpaceThreadFolder> =>
+  (access?.bindings ?? [])
+    .filter((binding) => binding.mode === "volume")
+    .map((binding) => ({
+      id: binding.stamp.resource.id,
+      name: binding.descriptor.displayName,
+      handle: binding.alias,
+      kind: "Volume",
+      family: "materializable_file_tree",
+      mode: "volume",
+    }))
+
 export const projectSpaceThreadApps = (
   snapshot: ProductPluginLifecycleSnapshot,
 ): ReadonlyArray<SpaceThreadApp> =>
@@ -1121,9 +1109,12 @@ const readStatusOf = (
 ): SpaceThreadTaskStatus | undefined =>
   spaceViewTaskExpired(read.task) ? "expired" : spaceThreadStatusOf(status)
 
-const taskGlance = (read: TaskRead): TaskGlance => {
+const taskGlance = (
+  read: TaskRead,
+  statusOverride?: SpaceThreadTaskStatus,
+): TaskGlance => {
   const live: TaskLiveStatus = {}
-  const status = readStatusOf(read)
+  const status = statusOverride ?? readStatusOf(read)
   if (status !== undefined) live.status = status
   return { naming: taskNaming(read), live }
 }
@@ -1272,6 +1263,7 @@ const projectSpaceThreadStartedTasks = (input: {
   readonly spaceName: string
   readonly spaceSpeaker: SpaceThreadMessage["sender"]
   readonly linkOf: (read: TaskRead) => SpaceThreadTaskLink | undefined
+  readonly statusOf?: (taskId: string) => SpaceThreadTaskStatus | undefined
 }): ReadonlyArray<SpaceThreadMessage> =>
   rootChildren(input.rows, input.reads).flatMap(({ row, read }) => {
     if (startedElsewhere(read, row.rootRef.taskId)) return []
@@ -1284,7 +1276,8 @@ const projectSpaceThreadStartedTasks = (input: {
       spaceName: input.spaceName,
       target,
     }
-    const status = readStatusOf(read, row.taskStatus)
+    const status =
+      input.statusOf?.(target.taskId) ?? readStatusOf(read, row.taskStatus)
     if (status !== undefined) delegation.status = status
     return [
       {
@@ -1343,6 +1336,7 @@ const startedMessageOfRead = (input: {
   readonly call: boolean
   readonly spaceSpeaker: SpaceThreadMessage["sender"]
   readonly linkOf: (read: TaskRead) => SpaceThreadTaskLink | undefined
+  readonly status?: SpaceThreadTaskStatus
 }): Option.Option<SpaceThreadMessage> => {
   const target = input.linkOf(input.read)
   if (target === undefined) return Option.none()
@@ -1352,7 +1346,7 @@ const startedMessageOfRead = (input: {
     spaceName: input.spaceName,
     target,
   }
-  const status = readStatusOf(input.read)
+  const status = input.status ?? readStatusOf(input.read)
   if (status !== undefined) delegation.status = status
   if (input.call) delegation.call = true
   return Option.some({
@@ -1372,6 +1366,7 @@ const projectSpaceThreadStartedFacts = (input: {
   readonly spaceName: string
   readonly spaceSpeaker: SpaceThreadMessage["sender"]
   readonly linkOf: (read: TaskRead) => SpaceThreadTaskLink | undefined
+  readonly statusOf?: (taskId: string) => SpaceThreadTaskStatus | undefined
 }): ReadonlyArray<SpaceThreadMessage> =>
   input.facts.flatMap((facts) =>
     facts.startedFrom !== undefined || !facts.childOfRoot
@@ -1387,6 +1382,7 @@ const projectSpaceThreadStartedFacts = (input: {
                 call: facts.call === true,
                 spaceSpeaker: input.spaceSpeaker,
                 linkOf: input.linkOf,
+                status: input.statusOf?.(facts.taskId),
               }),
           ),
         ),
@@ -1400,6 +1396,7 @@ const projectSpaceThreadStartedBlocks = (input: {
   readonly spaces: ReadonlyArray<SpaceSummary>
   readonly spaceSpeaker: SpaceThreadMessage["sender"]
   readonly linkOf: (read: TaskRead) => SpaceThreadTaskLink | undefined
+  readonly statusOf?: (taskId: string) => SpaceThreadTaskStatus | undefined
 }): ReadonlyArray<SpaceThreadMessage> =>
   input.blocks.flatMap((block) => {
     const delegations = block.tasks.flatMap((facts) => {
@@ -1421,6 +1418,7 @@ const projectSpaceThreadStartedBlocks = (input: {
               call: facts.call === true,
               spaceSpeaker: input.spaceSpeaker,
               linkOf: input.linkOf,
+              status: input.statusOf?.(facts.taskId),
             }),
         ),
       ).flatMap((message) => message.delegations ?? [])
@@ -1459,6 +1457,7 @@ const projectSpaceThreadDelegatedTasks = (input: {
   readonly spaces: ReadonlyArray<SpaceSummary>
   readonly spaceSpeaker: SpaceThreadMessage["sender"]
   readonly linkOf: (read: TaskRead) => SpaceThreadTaskLink | undefined
+  readonly statusOf?: (taskId: string) => SpaceThreadTaskStatus | undefined
 }): ReadonlyArray<SpaceThreadMessage> =>
   input.dependencies.flatMap(({ rootId, read }) => {
     const started = read.task.lineage?.find(
@@ -1482,7 +1481,7 @@ const projectSpaceThreadDelegatedTasks = (input: {
       spaceName: spaceThreadName(space),
       target,
     }
-    const status = readStatusOf(read)
+    const status = input.statusOf?.(target.taskId) ?? readStatusOf(read)
     if (status !== undefined) delegation.status = status
     return [
       {
@@ -1621,13 +1620,18 @@ const ownWaitsOf = (
 }
 
 const spaceThreadWaitsOf = (
-  tasks: ReadonlyArray<SpaceThreadSidebarTask>,
+  tasks: ReadonlyArray<{
+    readonly key: string
+    readonly entry: SpaceThreadSidebarTask
+  }>,
   viewer: OwnerPrincipalRef | undefined,
   known: SpaceThreadTaskLookup | undefined,
 ) => {
-  const byId = new Map(
-    tasks.map((entry) => [entry.read.task.content.taskId, entry] as const),
-  )
+  const byId = new Map(tasks.map(({ key, entry }) => [key, entry] as const))
+  for (const { entry } of tasks) {
+    const id = entry.read.task.content.taskId
+    if (!byId.has(id)) byId.set(id, entry)
+  }
   const lookup: SpaceThreadTaskLookup = (taskId) =>
     byId.get(taskId) ?? known?.(taskId)
   const ownOf = (taskId: string) => {
@@ -1635,8 +1639,8 @@ const spaceThreadWaitsOf = (
     return found === undefined ? undefined : ownWaitsOf(found, lookup, viewer)
   }
   return new Map(
-    tasks.map((entry) => [
-      entry.read.task.content.taskId,
+    tasks.map(({ key, entry }) => [
+      key,
       ownWaitsOf(entry, lookup, viewer).map((wait): SpaceThreadWait => {
         if (wait.kind !== "task") return wait
         const state = spaceThreadWaitLabel(ownOf(wait.taskId))
@@ -1656,229 +1660,339 @@ function projectSpaceThreadActivity(input: {
     string,
     NonNullable<SpaceThreadRoot["thread"]>
   >
+  readonly threadReads?: ReadonlyMap<string, TaskRead>
   readonly spaces: ReadonlyArray<SpaceSummary>
   readonly viewer?: OwnerPrincipalRef
   readonly lookup?: SpaceThreadTaskLookup
 }): ReadonlyArray<SpaceThreadRoot> {
-  const waitsByTask = spaceThreadWaitsOf(
-    input.tasks,
-    input.viewer,
-    input.lookup,
-  )
   const taskReadById = new Map(
     input.tasks.map((candidate) => [
       candidate.read.task.content.taskId,
       candidate.read,
     ]),
   )
-  return input.tasks.flatMap(({ read, status, settledAt, spaceName }) => {
-    const { task } = read
-    const thread = input.threads.get(task.content.taskId)
-    const latestOutput = [...task.content.outputs].sort((a, b) =>
-      b.recordedAt.localeCompare(a.recordedAt),
-    )[0]
-    const latestTurn = [...task.content.turns].sort((a, b) =>
-      b.appendedAt.localeCompare(a.appendedAt),
-    )[0]
-    const startedAt = task.createdAt ?? task.content.turns[0]?.appendedAt
-    const updatedAt = [
-      task.updatedAt,
-      latestOutput?.recordedAt,
-      latestTurn?.appendedAt,
-      settledAt ?? undefined,
-      startedAt,
-    ]
-      .filter((timestamp): timestamp is string => timestamp !== undefined)
-      .sort()
-      .at(-1)
-    const watchedRead =
-      status === "watching"
-        ? (task.waitingOn ?? [])
-            .map((taskId) => taskReadById.get(taskId))
-            .find((candidate) => candidate !== undefined)
+  const resolvedTasks = input.tasks.map(
+    ({ read, status, settledAt, spaceName }) => {
+      const task = read.task
+      const taskId = task.content.taskId
+      const thread = input.threads.get(taskId)
+      const threadState = input.threadStates.get(taskId)
+      const readInChain = (id: string) =>
+        id === taskId
+          ? read
+          : (input.threadReads?.get(id) ??
+            taskReadById.get(id) ??
+            input.lookup?.(id)?.read)
+      const chainReads = (threadState?.tasks ?? [taskId]).flatMap((id) => {
+        const found = readInChain(id)
+        return found === undefined ? [] : [found]
+      })
+      const effectiveReads = chainReads.length > 0 ? chainReads : [read]
+      const latestRead = effectiveReads.at(-1) ?? read
+      const latestTask = latestRead.task
+      const reopened = latestTask.content.taskId !== taskId
+      const effectiveStatus = threadState?.status ?? status
+      const effectiveSettledAt =
+        threadState === undefined
+          ? settledAt
+          : threadState.resolved
+            ? reopened
+              ? (latestTask.updatedAt ?? settledAt ?? null)
+              : (settledAt ?? latestTask.updatedAt ?? null)
+            : null
+      return {
+        read,
+        task,
+        taskId,
+        thread,
+        threadState,
+        effectiveReads,
+        latestRead,
+        latestTask,
+        reopened,
+        effectiveStatus,
+        effectiveSettledAt,
+        spaceName,
+      }
+    },
+  )
+  const waitsByTask = spaceThreadWaitsOf(
+    resolvedTasks.map((item) => ({
+      key: item.taskId,
+      entry: {
+        read: item.latestRead,
+        status: item.effectiveStatus,
+        settledAt: item.effectiveSettledAt,
+        ...(item.spaceName === undefined ? {} : { spaceName: item.spaceName }),
+      },
+    })),
+    input.viewer,
+    input.lookup,
+  )
+  return resolvedTasks.flatMap(
+    ({
+      task,
+      taskId,
+      thread,
+      threadState,
+      effectiveReads,
+      latestTask,
+      reopened,
+      effectiveStatus,
+      effectiveSettledAt,
+      spaceName,
+    }) => {
+      const outputById = new Map<
+        string,
+        TaskRead["task"]["content"]["outputs"][number]
+      >()
+      for (const entry of effectiveReads) {
+        for (const output of entry.task.content.outputs) {
+          outputById.set(output.outputId, output)
+        }
+      }
+      const outputs = [...outputById.values()]
+      const latestOutput = [...outputs].sort((a, b) =>
+        b.recordedAt.localeCompare(a.recordedAt),
+      )[0]
+      const latestReadOutput = reopened
+        ? [...latestTask.content.outputs].sort((a, b) =>
+            b.recordedAt.localeCompare(a.recordedAt),
+          )[0]
+        : latestOutput
+      const chainTurns = effectiveReads.flatMap(
+        (entry) => entry.task.content.turns,
+      )
+      const latestTurn = [...chainTurns].sort((a, b) =>
+        b.appendedAt.localeCompare(a.appendedAt),
+      )[0]
+      const latestReadTurn = reopened
+        ? [...latestTask.content.turns].sort((a, b) =>
+            b.appendedAt.localeCompare(a.appendedAt),
+          )[0]
+        : latestTurn
+      const startedAt = task.createdAt ?? task.content.turns[0]?.appendedAt
+      const updatedAt = [
+        task.updatedAt,
+        latestTask.updatedAt,
+        latestOutput?.recordedAt,
+        latestTurn?.appendedAt,
+        effectiveSettledAt ?? undefined,
+        startedAt,
+        ...(thread?.messages.map((message) => message.sentAt) ?? []),
+        ...(thread?.continuedTurns.map((turn) => turn.sentAt) ?? []),
+      ]
+        .filter((timestamp): timestamp is string => timestamp !== undefined)
+        .sort()
+        .at(-1)
+      const watchedRead =
+        effectiveStatus === "watching"
+          ? (latestTask.waitingOn ?? [])
+              .map(
+                (waitingTaskId) =>
+                  taskReadById.get(waitingTaskId) ??
+                  input.threadReads?.get(waitingTaskId) ??
+                  input.lookup?.(waitingTaskId)?.read,
+              )
+              .find((candidate) => candidate !== undefined)
+          : undefined
+      const watching =
+        watchedRead === undefined
+          ? undefined
+          : (clippedTitle(watchedRead.task.title) ??
+            `Task ${watchedRead.task.shortId}`)
+      const end = effectiveSettledAt
+        ? Date.parse(effectiveSettledAt)
+        : input.now
+      const seconds = startedAt
+        ? Math.max(0, Math.floor((end - Date.parse(startedAt)) / 1000))
         : undefined
-    const watching =
-      watchedRead === undefined
+      const elapsed =
+        seconds === undefined
+          ? spaceThreadTaskStatusLabel(effectiveStatus, watching)
+          : durationLabel(seconds)
+      const away = spaceThreadTaskFinished(effectiveStatus)
         ? undefined
-        : (clippedTitle(watchedRead.task.title) ??
-          `Task ${watchedRead.task.shortId}`)
-    const end = settledAt ? Date.parse(settledAt) : input.now
-    const seconds = startedAt
-      ? Math.max(0, Math.floor((end - Date.parse(startedAt)) / 1000))
-      : undefined
-    const elapsed =
-      seconds === undefined
-        ? spaceThreadTaskStatusLabel(status, watching)
-        : durationLabel(seconds)
-    const away = spaceThreadTaskFinished(status) ? undefined : task.away
-    const waits = waitsByTask.get(task.content.taskId) ?? []
-    const detail =
-      away?.statement ??
-      (status === "waiting" || waits.some((wait) => wait.kind === "placement")
-        ? spaceThreadWaitLabel(waits)
-        : undefined) ??
-      latestOutput?.summary ??
-      latestTurn?.submission.summary ??
-      spaceThreadTaskStatusLabel(status, watching)
-    const isChat = chatTask(task)
-    const root: Types.Mutable<SpaceThreadRoot> = {
-      id: task.content.taskId,
-      ...taskNaming({ task }),
-      detail: spaceName === undefined ? detail : `${spaceName} · ${detail}`,
-      summary: latestOutput?.body,
-      activity: isChat
-        ? []
-        : task.content.outputs
-            .filter(
-              (output) =>
-                output.attemptId === undefined ||
-                thread?.answeredByMessage.has(output.attemptId) !== true,
-            )
-            .sort((left, right) =>
-              left.recordedAt.localeCompare(right.recordedAt),
-            )
-            .map((output) => ({
-              id: output.outputId,
-              title: output.summary,
-              recordedAt: output.recordedAt,
-              status:
-                output.status === "failed"
-                  ? ("failed" as const)
-                  : ("finished" as const),
-            })),
-      turns: [
-        ...[
-          ...(thread !== undefined &&
-          thread.ownTurns.length > task.content.turns.length
-            ? thread.ownTurns
-            : task.content.turns),
-        ]
-          .sort((left, right) => left.sequence - right.sequence)
-          .flatMap((turn) =>
+        : latestTask.away
+      const waits = waitsByTask.get(taskId) ?? []
+      const detail =
+        away?.statement ??
+        (effectiveStatus === "waiting" ||
+        waits.some((wait) => wait.kind === "placement")
+          ? spaceThreadWaitLabel(waits)
+          : undefined) ??
+        latestReadOutput?.summary ??
+        latestReadTurn?.submission.summary ??
+        spaceThreadTaskStatusLabel(effectiveStatus, watching)
+      const isChat = !reopened && chatTask(task)
+      const root: Types.Mutable<SpaceThreadRoot> = {
+        id: taskId,
+        ...taskNaming({ task }),
+        detail: spaceName === undefined ? detail : `${spaceName} · ${detail}`,
+        summary: latestOutput?.body,
+        activity: isChat
+          ? []
+          : outputs
+              .filter(
+                (output) =>
+                  output.attemptId === undefined ||
+                  thread?.answeredByMessage.has(output.attemptId) !== true,
+              )
+              .sort((left, right) =>
+                left.recordedAt.localeCompare(right.recordedAt),
+              )
+              .map((output) => ({
+                id: output.outputId,
+                title: output.summary,
+                recordedAt: output.recordedAt,
+                status:
+                  output.status === "failed"
+                    ? ("failed" as const)
+                    : ("finished" as const),
+              })),
+        turns: [
+          ...[
+            ...(thread !== undefined &&
+            thread.ownTurns.length > task.content.turns.length
+              ? thread.ownTurns
+              : task.content.turns),
+          ]
+            .sort((left, right) => left.sequence - right.sequence)
+            .flatMap((turn) =>
+              threadTurn({
+                turnId: turn.turnId,
+                submission: turn.submission,
+                sentAt: turn.appendedAt,
+                fromPerson:
+                  thread?.typedTurns.has(turn.turnId) === true ||
+                  forwardedTurn(turn) ||
+                  deliveredByPerson(turn),
+                writer: turnWriter({
+                  from: turn.origin.from,
+                  spaces: input.spaces,
+                  lookup: input.lookup,
+                }),
+                seen: thread?.seenTurns,
+                deliveries: thread?.deliveries,
+                previews: input.previews,
+                dimensions: input.dimensions,
+                reactions: thread?.reactions,
+              }),
+            ),
+          ...(thread?.continuedTurns ?? []).flatMap(({ from, ...turn }) =>
             threadTurn({
-              turnId: turn.turnId,
-              submission: turn.submission,
-              sentAt: turn.appendedAt,
-              fromPerson:
-                thread?.typedTurns.has(turn.turnId) === true ||
-                forwardedTurn(turn) ||
-                deliveredByPerson(turn),
+              ...turn,
               writer: turnWriter({
-                from: turn.origin.from,
+                from,
                 spaces: input.spaces,
                 lookup: input.lookup,
               }),
               seen: thread?.seenTurns,
-              deliveries: thread?.deliveries,
               previews: input.previews,
               dimensions: input.dimensions,
               reactions: thread?.reactions,
             }),
           ),
-        ...(thread?.continuedTurns ?? []).flatMap(({ from, ...turn }) =>
-          threadTurn({
-            ...turn,
-            writer: turnWriter({
-              from,
-              spaces: input.spaces,
-              lookup: input.lookup,
-            }),
-            seen: thread?.seenTurns,
-            previews: input.previews,
-            dimensions: input.dimensions,
-            reactions: thread?.reactions,
-          }),
-        ),
-      ],
-      elapsed,
-      status,
-      startedAt,
-      updatedAt,
-    }
-    const statusLine = task.statusLine?.trim()
-    if (statusLine) root.statusLine = statusLine
-    if (task.executor?.kind === "program") {
-      const ended = task.attempts?.at(-1)?.settlement?.terminalOutcome
-      root.command = commandStateLabel({
-        status,
+        ],
         elapsed,
-        summary: ended?.summary,
-      })
-      if (ended !== undefined && ended !== null && ended.summary.length > 0)
-        root.activity = [
-          ...(root.activity ?? []),
-          {
-            id: `${task.content.taskId}:result`,
-            title:
-              ended.kind === "succeeded"
-                ? `\`\`\`\n${ended.summary}\n\`\`\``
-                : ended.summary,
-            recordedAt: ended.recordedAt,
-            status: ended.kind === "succeeded" ? "finished" : "failed",
-          },
-        ]
-    }
-    const place = task.attempts?.at(-1)?.place
-    if (place !== undefined) {
-      root.placeId = place.placeId
-      const placeHost = task.attempts?.at(-1)?.placeHost ?? place.host
-      if (placeHost !== undefined) root.placeComputerId = placeHost.computerId
-    }
-    const attemptWaiting = task.attempts?.at(-1)?.waiting?.reason
-    if (status === "running" && attemptWaiting !== undefined)
-      root.attemptWaiting = attemptWaiting
-    if (away !== undefined) root.away = away.statement
-    if (away?.headline !== undefined && away.place !== true)
-      root.awayHeadline = away.headline
-    if (away?.readiness !== undefined && away.place !== true)
-      root.awayReadiness = away.readiness
-    if (watching !== undefined) root.watching = watching
-    if (waits.length > 0) root.waits = waits
-    if (task.external?.requestId !== undefined)
-      root.requestId = task.external.requestId
-    const schedule = taskSchedule(task)
-    if (schedule !== undefined) root.schedule = schedule
-    if (
-      !spaceThreadTaskFinished(status) &&
-      task.executor?.kind === "person" &&
-      input.viewer?.kind === "context_identity" &&
-      task.executor.person?.contextIdentityId === input.viewer.contextIdentityId
-    )
-      root.waitingOnYou = true
-    if (thread !== undefined && thread.messages.length > 0)
-      root.messages = thread.messages.map((message) => {
-        const attachments = messageAttachments(
-          message.taskId,
-          message.id,
-          message.attached,
-          input.previews,
-          undefined,
-          input.dimensions,
-        )
-        const spaceLinks = spaceThreadSpaceLinks(message.body, input.spaces)
-        const projected: Types.Mutable<
-          NonNullable<SpaceThreadRoot["messages"]>[number]
-        > = { id: message.id, body: message.body, sentAt: message.sentAt }
-        const reacted = threadTargetReactions(
-          message.id,
-          attachments,
-          thread.reactions,
-        )
-        if (reacted.attachments.length > 0)
-          projected.attachments = reacted.attachments
-        const links = messageLinks(message.id, message.links, input.previews)
-        if (links.length > 0) projected.links = links
-        if (spaceLinks.length > 0) projected.spaceLinks = spaceLinks
-        if (reacted.reactions !== undefined)
-          projected.reactions = reacted.reactions
-        if (reacted.imageReactions !== undefined)
-          projected.imageReactions = reacted.imageReactions
-        return projected
-      })
-    const threadState = input.threadStates.get(task.content.taskId)
-    if (threadState !== undefined) root.thread = threadState
-    return [root]
-  })
+        status: effectiveStatus,
+        startedAt,
+        updatedAt,
+      }
+      const statusLine =
+        latestTask.statusLine?.trim() ||
+        (reopened ? threadState?.statusLine : undefined)
+      if (statusLine) root.statusLine = statusLine
+      if (latestTask.executor?.kind === "program") {
+        const ended = latestTask.attempts?.at(-1)?.settlement?.terminalOutcome
+        root.command = commandStateLabel({
+          status: effectiveStatus,
+          elapsed,
+          summary: ended?.summary,
+        })
+        if (ended !== undefined && ended !== null && ended.summary.length > 0)
+          root.activity = [
+            ...(root.activity ?? []),
+            {
+              id: `${latestTask.content.taskId}:result`,
+              title:
+                ended.kind === "succeeded"
+                  ? `\`\`\`\n${ended.summary}\n\`\`\``
+                  : ended.summary,
+              recordedAt: ended.recordedAt,
+              status: ended.kind === "succeeded" ? "finished" : "failed",
+            },
+          ]
+      }
+      const place = latestTask.attempts?.at(-1)?.place
+      if (place !== undefined) {
+        root.placeId = place.placeId
+        const placeHost = latestTask.attempts?.at(-1)?.placeHost ?? place.host
+        if (placeHost !== undefined) root.placeComputerId = placeHost.computerId
+      }
+      const attemptWaiting = latestTask.attempts?.at(-1)?.waiting?.reason
+      if (effectiveStatus === "running" && attemptWaiting !== undefined)
+        root.attemptWaiting = attemptWaiting
+      if (away !== undefined) root.away = away.statement
+      if (away?.headline !== undefined && away.place !== true)
+        root.awayHeadline = away.headline
+      if (away?.readiness !== undefined && away.place !== true)
+        root.awayReadiness = away.readiness
+      if (watching !== undefined) root.watching = watching
+      if (waits.length > 0) root.waits = waits
+      if (task.external?.requestId !== undefined)
+        root.requestId = task.external.requestId
+      const schedule = taskSchedule(task)
+      if (schedule !== undefined) root.schedule = schedule
+      if (
+        !spaceThreadTaskFinished(effectiveStatus) &&
+        latestTask.executor?.kind === "person" &&
+        input.viewer?.kind === "context_identity" &&
+        latestTask.executor.person?.contextIdentityId ===
+          input.viewer.contextIdentityId
+      )
+        root.waitingOnYou = true
+      if (thread !== undefined && thread.messages.length > 0)
+        root.messages = thread.messages.map((message) => {
+          const attachments = messageAttachments(
+            message.taskId,
+            message.id,
+            message.attached,
+            input.previews,
+            undefined,
+            input.dimensions,
+          )
+          const spaceLinks = spaceThreadSpaceLinks(message.body, input.spaces)
+          const projected: Types.Mutable<
+            NonNullable<SpaceThreadRoot["messages"]>[number]
+          > = {
+            id: message.id,
+            body: message.body,
+            sentAt: message.sentAt,
+            carriesRequest: message.requestTaskId !== undefined,
+          }
+          if (message.requestTaskId !== undefined)
+            projected.requestTaskId = message.requestTaskId
+          const reacted = threadTargetReactions(
+            message.id,
+            attachments,
+            thread.reactions,
+          )
+          if (reacted.attachments.length > 0)
+            projected.attachments = reacted.attachments
+          const links = messageLinks(message.id, message.links, input.previews)
+          if (links.length > 0) projected.links = links
+          if (spaceLinks.length > 0) projected.spaceLinks = spaceLinks
+          if (reacted.reactions !== undefined)
+            projected.reactions = reacted.reactions
+          if (reacted.imageReactions !== undefined)
+            projected.imageReactions = reacted.imageReactions
+          return projected
+        })
+      if (threadState !== undefined) root.thread = threadState
+      return [root]
+    },
+  )
 }
 
 type SpaceTaskThreadMessage = {
@@ -1886,6 +2000,7 @@ type SpaceTaskThreadMessage = {
   readonly taskId: string
   readonly body: string
   readonly sentAt: string
+  readonly requestTaskId: string | undefined
   readonly attached: ReadonlyArray<StoredMessageFile>
   readonly links: ReadonlyArray<MessageSentLink> | undefined
 }
@@ -2114,6 +2229,7 @@ const threadOf = (
             taskId: item.taskId,
             body: item.text,
             sentAt: item.authoredAt,
+            requestTaskId: item.request ?? undefined,
             attached: item.attached,
             links: item.links,
           },
@@ -3845,16 +3961,18 @@ export const makeSpaceThreadGatewayCommand = (input: {
       Effect.map(Option.some),
       Effect.catch(() => Effect.succeed(Option.none<A>())),
     )
-  const heldUnlessSettled = (taskId: string) => {
+  const heldUnlessSettled = (taskId: string, needContent = false) => {
     const known = knownReads.get(taskId)
-    return known !== undefined && (live || terminal(known.task.status))
+    return known !== undefined &&
+      (!needContent || heldContents.has(taskId)) &&
+      (live || terminal(known.task.status))
       ? known
       : undefined
   }
-  const readUnlessSettled = (taskId: string) =>
+  const readUnlessSettled = (taskId: string, needContent = false) =>
     Effect.suspend(() => {
       touchedTasks.add(taskId)
-      const known = heldUnlessSettled(taskId)
+      const known = heldUnlessSettled(taskId, needContent)
       if (known !== undefined) return Effect.succeed(known)
       return readTask(taskId).pipe(
         Effect.tap((read) =>
@@ -3864,13 +3982,16 @@ export const makeSpaceThreadGatewayCommand = (input: {
         ),
       )
     })
-  const readManyUnlessSettled = (taskIds: ReadonlyArray<string>) =>
+  const readManyUnlessSettled = (
+    taskIds: ReadonlyArray<string>,
+    needContent = false,
+  ) =>
     Effect.suspend(() => {
       const found = new Map<string, TaskRead>()
       const wanted: Array<string> = []
       for (const taskId of new Set(taskIds)) {
         touchedTasks.add(taskId)
-        const known = heldUnlessSettled(taskId)
+        const known = heldUnlessSettled(taskId, needContent)
         if (known !== undefined) found.set(taskId, known)
         else wanted.push(taskId)
       }
@@ -4647,7 +4768,12 @@ export const makeSpaceThreadGatewayCommand = (input: {
           method: "POST",
           path: `/gateway/v1/internal/tasks/${encodeURIComponent(command.task)}/turn`,
           signal,
-          body: { text, key: command.reopen, reopen: true },
+          body: {
+            text,
+            key: command.reopen,
+            reopen: true,
+            clientMessageId: command.requestId,
+          },
         }),
       ).pipe(
         Effect.timeout("30 seconds"),
@@ -5098,9 +5224,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         return yield* Effect.fail(
           streamed.status === 404 ? missing : unavailable,
         )
-      const src = rememberStreamedMessageFileUrl(
-        URL.createObjectURL(streamed.body),
-      )
+      const src = rememberStreamedBlob(streamed.body, "message")
       return {
         kind: "message_file" as const,
         file: {
@@ -5534,21 +5658,30 @@ export const makeSpaceThreadGatewayCommand = (input: {
       const known = new Map(
         reads.map((read) => [read.task.content.taskId, read]),
       )
-      const preload = (taskIds: ReadonlyArray<string>) =>
+      const contentLookups = new Set<string>()
+      const preload = (taskIds: ReadonlyArray<string>, needContent = false) =>
         Effect.suspend(() => {
-          const wanted = [...new Set(taskIds)].filter(
-            (taskId) => !known.has(taskId) && !lookups.has(taskId),
+          const wanted = [...new Set(taskIds)].filter((taskId) =>
+            needContent
+              ? !contentLookups.has(taskId) &&
+                !(
+                  heldContents.has(taskId) &&
+                  (known.has(taskId) || lookups.has(taskId))
+                )
+              : !known.has(taskId) && !lookups.has(taskId),
           )
           if (wanted.length === 0) return Effect.void
-          return optionalRead(readManyUnlessSettled(wanted)).pipe(
+          return optionalRead(readManyUnlessSettled(wanted, needContent)).pipe(
             Effect.map((found) => {
-              for (const taskId of wanted)
+              for (const taskId of wanted) {
                 lookups.set(
                   taskId,
                   Option.flatMap(found, (reads) =>
                     Option.fromNullishOr(reads.get(taskId)),
                   ),
                 )
+                if (needContent) contentLookups.add(taskId)
+              }
             }),
           )
         })
@@ -5558,20 +5691,49 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ? (lookups.get(taskId) ?? Option.none<TaskRead>())
           : Option.some(read)
       }
-      const lookup = (taskId: string) =>
+      const lookupWithContent = (taskId: string, needContent: boolean) =>
         Effect.suspend(() => {
           const read = known.get(taskId)
-          if (read !== undefined) return Effect.succeed(Option.some(read))
+          if (read !== undefined && (!needContent || heldContents.has(taskId)))
+            return Effect.succeed(Option.some(read))
           const cached = lookups.get(taskId)
-          if (cached !== undefined) return Effect.succeed(cached)
-          return optionalRead(readUnlessSettled(taskId)).pipe(
+          if (
+            cached !== undefined &&
+            (!needContent ||
+              contentLookups.has(taskId) ||
+              heldContents.has(taskId))
+          )
+            return Effect.succeed(cached)
+          return optionalRead(readUnlessSettled(taskId, needContent)).pipe(
             Effect.tap((result) =>
               Effect.sync(() => {
                 lookups.set(taskId, result)
+                if (needContent) contentLookups.add(taskId)
               }),
             ),
           )
         })
+      const lookup = (taskId: string) => lookupWithContent(taskId, false)
+      const lookupContent = (taskId: string) => lookupWithContent(taskId, true)
+      const preloadThreadContinuations = (
+        threadList: ReadonlyArray<TaskTranscript["threads"][number]>,
+      ) =>
+        preload(
+          threadList.flatMap((thread) => thread.tasks.slice(1)),
+          true,
+        )
+      const effectiveThreadStatus = (taskId: string) => {
+        const thread = conversations
+          .flatMap((conversation) => conversation.threads)
+          .find((entry) => entry.taskId === taskId)
+        const newest = thread?.tasks.at(-1)
+        if (newest === undefined || newest === taskId) return undefined
+        const read = heldLookup(newest)
+        return Option.isSome(read) ? readStatusOf(read.value) : undefined
+      }
+      yield* preloadThreadContinuations(
+        conversations.flatMap((conversation) => conversation.threads),
+      )
       const pageReads = reads.filter((read) =>
         projectedRows.some(
           (row) => row.taskRef.taskId === read.task.content.taskId,
@@ -5665,7 +5827,10 @@ export const makeSpaceThreadGatewayCommand = (input: {
                 decoded.value.metadata.subtreeCommand.targetTaskRef.taskId
               const targetRead = yield* lookup(target)
               if (Option.isSome(targetRead))
-                targets.set(target, taskGlance(targetRead.value))
+                targets.set(
+                  target,
+                  taskGlance(targetRead.value, effectiveThreadStatus(target)),
+                )
             }
             return attachSpaceThreadDelegations({
               taskId: content.taskId,
@@ -5809,6 +5974,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
                     spaceName: spaceThreadName(space),
                     spaceSpeaker,
                     linkOf: startedLink,
+                    statusOf: effectiveThreadStatus,
                   })
                 : conversationRootRef === undefined
                   ? []
@@ -5819,6 +5985,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
                       spaceName: spaceThreadName(space),
                       spaceSpeaker,
                       linkOf: startedLink,
+                      statusOf: effectiveThreadStatus,
                     })),
             ...(startedFolded
               ? []
@@ -5828,6 +5995,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
                   spaces,
                   spaceSpeaker,
                   linkOf: startedLink,
+                  statusOf: effectiveThreadStatus,
                 })),
           ].sort(compareMessages),
         ),
@@ -5937,6 +6105,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
               spaces,
               spaceSpeaker,
               linkOf: startedLink,
+              statusOf: effectiveThreadStatus,
             })),
       ].sort(compareMessages)
       const cardTaskIds =
@@ -5958,8 +6127,26 @@ export const makeSpaceThreadGatewayCommand = (input: {
           (transcript) => withThreadsOf(transcript, cardTaskIds),
           { concurrency: 2 },
         )
+        yield* preloadThreadContinuations(
+          conversations.flatMap((conversation) => conversation.threads),
+        )
       }
-      const bodies = [...messages, ...asks].map((message) => message.body)
+      const patchedMessages = messages.map((message) =>
+        message.delegations === undefined
+          ? message
+          : {
+              ...message,
+              delegations: message.delegations.map((delegation) => {
+                const status = effectiveThreadStatus(delegation.target.taskId)
+                return status === undefined
+                  ? delegation
+                  : { ...delegation, status }
+              }),
+            },
+      )
+      const bodies = [...patchedMessages, ...asks].map(
+        (message) => message.body,
+      )
       const attemptOwners = yield* attemptTasksOf(bodies)
       const cited = [
         ...new Set([
@@ -5975,16 +6162,6 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ),
         ),
         ...[...conversationForwards(conversations).values()].flat(),
-        ...(command.kind === "read"
-          ? conversations.flatMap((conversation) =>
-              conversation.threads.flatMap((thread) => {
-                const newest = thread.tasks.at(-1)
-                return newest === undefined || newest === thread.taskId
-                  ? []
-                  : [newest]
-              }),
-            )
-          : []),
       ])
       const links = new Map<string, SpaceThreadCitation>()
       yield* Effect.forEach(
@@ -5996,7 +6173,8 @@ export const makeSpaceThreadGatewayCommand = (input: {
                 if (Option.isNone(read)) return
                 const link = taskLink(taskId, read.value, spaces)
                 if (link === undefined) return
-                const status = readStatusOf(read.value)
+                const status =
+                  effectiveThreadStatus(taskId) ?? readStatusOf(read.value)
                 links.set(
                   taskId,
                   status === undefined ? link : { ...link, status },
@@ -6058,7 +6236,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         { concurrency: 4, discard: true },
       )
       const projectedMessages = projectConversationLinks({
-        messages,
+        messages: patchedMessages,
         transcripts: conversations,
         links: new Map([...threadLinks, ...forwardLinks, ...links]),
         spaceLinks: (body) => spaceThreadSpaceLinks(body, spaces),
@@ -6098,10 +6276,16 @@ export const makeSpaceThreadGatewayCommand = (input: {
         const remembered = threadLists.get(thread.taskId)
         if (
           !live &&
-          remembered?.replies === thread.replies &&
+          remembered !== undefined &&
+          remembered.replies === thread.replies &&
           remembered.forwarded === thread.forwarded.length &&
+          remembered.transcript.resolved === thread.resolved &&
+          remembered.transcript.tasks.length === thread.tasks.length &&
+          thread.tasks.every((taskId) =>
+            remembered.transcript.tasks.includes(taskId),
+          ) &&
           !liveParents.has(thread.taskId) &&
-          (terminal(knownReads.get(thread.taskId)?.task.status) ||
+          (thread.resolved ||
             (!parents.has(thread.taskId) && !awaitsRead(remembered.thread)))
         )
           return Effect.succeed(Option.some(remembered))
@@ -6123,16 +6307,31 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ),
         )
       }
+      const discoveredThreads = new Map<
+        string,
+        TaskTranscript["threads"][number]
+      >(
+        conversations.flatMap((conversation) =>
+          conversation.threads.map(
+            (thread) => [thread.taskId, thread] as const,
+          ),
+        ),
+      )
       const threads: Array<Array<readonly [string, SpaceTaskThread]>> = []
       const visitedThreads = new Set<string>()
       let pendingThreads = conversations.flatMap(
         (conversation) => conversation.threads,
       )
       while (pendingThreads.length > 0) {
+        for (const thread of pendingThreads) {
+          if (!discoveredThreads.has(thread.taskId))
+            discoveredThreads.set(thread.taskId, thread)
+        }
         const level = pendingThreads.filter(
           (thread) =>
             (thread.replies > 0 ||
               thread.forwarded.length > 0 ||
+              thread.tasks.length > 1 ||
               parents.has(thread.taskId)) &&
             !visitedThreads.has(thread.taskId),
         )
@@ -6153,41 +6352,54 @@ export const makeSpaceThreadGatewayCommand = (input: {
         )
         pendingThreads = found.flatMap(({ read }) => read.nested)
       }
-      const threadStates = new Map(
-        yield* Effect.forEach(
-          conversations.flatMap((conversation) => conversation.threads),
-          (thread) => {
-            const newest = thread.tasks.at(-1)
-            const state = { resolved: thread.resolved, tasks: thread.tasks }
-            return newest === undefined || newest === thread.taskId
-              ? Effect.succeed([thread.taskId, state] as const)
-              : lookup(newest).pipe(
-                  Effect.map((read) => {
-                    const continued: Types.Mutable<
-                      NonNullable<SpaceThreadRoot["thread"]>
-                    > = { ...state }
-                    if (Option.isNone(read))
-                      return [thread.taskId, continued] as const
-                    const status = readStatusOf(read.value)
-                    if (status !== undefined) continued.status = status
-                    const statusLine = read.value.task.statusLine?.trim()
-                    if (statusLine) continued.statusLine = statusLine
-                    const away = read.value.task.away
-                    if (
-                      away?.headline !== undefined &&
-                      away.place !== true &&
-                      !spaceThreadTaskFinished(continued.status)
-                    ) {
-                      continued.awayHeadline = away.headline
-                      if (away.readiness !== undefined)
-                        continued.awayReadiness = away.readiness
-                    }
-                    return [thread.taskId, continued] as const
-                  }),
-                )
-          },
-          { concurrency: 4 },
+      const allThreadSummaries = [...discoveredThreads.values()]
+      const continuationIds = [
+        ...new Set(
+          allThreadSummaries.flatMap((thread) => thread.tasks.slice(1)),
         ),
+      ]
+      yield* preload(continuationIds, true)
+      const threadReadEntries = yield* Effect.forEach(
+        continuationIds,
+        (taskId) =>
+          lookupContent(taskId).pipe(
+            Effect.map((read) => [taskId, read] as const),
+          ),
+        { concurrency: 4 },
+      )
+      const threadReads = new Map(
+        threadReadEntries.flatMap(([taskId, read]) =>
+          Option.isSome(read) ? [[taskId, read.value] as const] : [],
+        ),
+      )
+      const threadStates = new Map(
+        allThreadSummaries.map((thread) => {
+          const newest = thread.tasks.at(-1)
+          const state: Types.Mutable<NonNullable<SpaceThreadRoot["thread"]>> = {
+            resolved: thread.resolved,
+            tasks: thread.tasks,
+          }
+          if (newest !== undefined && newest !== thread.taskId) {
+            const read = threadReads.get(newest)
+            if (read !== undefined) {
+              const status = readStatusOf(read)
+              if (status !== undefined) state.status = status
+              const statusLine = read.task.statusLine?.trim()
+              if (statusLine) state.statusLine = statusLine
+              const away = read.task.away
+              if (
+                away?.headline !== undefined &&
+                away.place !== true &&
+                !spaceThreadTaskFinished(state.status)
+              ) {
+                state.awayHeadline = away.headline
+                if (away.readiness !== undefined)
+                  state.awayReadiness = away.readiness
+              }
+            }
+          }
+          return [thread.taskId, state] as const
+        }),
       )
       const dependencies = rootDependencies.flatMap(({ read }) =>
         sidebarTaskOfRead(read, spaceNameElsewhere(read)),
@@ -6447,7 +6659,8 @@ export const makeSpaceThreadGatewayCommand = (input: {
           threads: new Map(threads.flat()),
           previews: mediaPreviews,
           dimensions: mediaDimensions,
-          threadStates: new Map(),
+          threadStates,
+          threadReads,
           spaces,
           viewer: snapshot.viewer,
           lookup: heldSidebarTask,
@@ -6472,6 +6685,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         previews: mediaPreviews,
         dimensions: mediaDimensions,
         threadStates,
+        threadReads,
         spaces,
         viewer: snapshot.viewer,
         lookup: heldSidebarTask,
@@ -6497,6 +6711,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         previews: mediaPreviews,
         dimensions: mediaDimensions,
         threadStates,
+        threadReads,
         spaces,
         viewer: snapshot.viewer,
         lookup: heldSidebarTask,
@@ -6531,6 +6746,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
         previews: mediaPreviews,
         dimensions: mediaDimensions,
         threadStates,
+        threadReads,
         spaces,
         viewer: snapshot.viewer,
         lookup: heldSidebarTask,
@@ -6549,6 +6765,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ...sidebarTasks.map(({ read }) => read.task.content.taskId),
           ...childReads.map((read) => read.task.content.taskId),
           ...delegatedReads.map((read) => read.task.content.taskId),
+          ...continuationIds,
         ]),
       ].sort()
       const followTasks = [
@@ -6761,7 +6978,9 @@ export const makeSpaceThreadGatewayCommand = (input: {
         )
         .flatMap((row) => {
           const away = known.get(row.taskRef.taskId)?.task.away
-          return away?.headline === undefined ? [] : [away]
+          return away?.headline === undefined || away.place === true
+            ? []
+            : [away]
         })
         .at(0)
       const answeringChannel = new Set(
@@ -7418,7 +7637,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
             Schema.Unknown,
             { folderId: command.folderId, spaceId: space.id },
           )
-        const [listed, kinds] = yield* Effect.all(
+        const [listed, kinds, access] = yield* Effect.all(
           [
             request(
               `/gateway/v1/internal/space-folders?spaceId=${encodeURIComponent(space.id)}`,
@@ -7430,22 +7649,31 @@ export const makeSpaceThreadGatewayCommand = (input: {
                 SpaceFolderKindListResultSchema,
               ),
             ),
+            optionalRead(
+              request(
+                `/gateway/v1/internal/space-folders/resources?spaceId=${encodeURIComponent(space.id)}`,
+                SpaceResourceViewSchema,
+              ),
+            ),
           ],
-          { concurrency: 2 },
+          { concurrency: 3 },
         )
         return {
           kind: "folders" as const,
-          folders: projectSpaceThreadFolders({
-            space,
-            spaces,
-            folders: listed.folders,
-            prewarmed: listed.prewarmed,
-            prewarmPlaces: listed.prewarmPlaces,
-            kinds: Option.match(kinds, {
-              onNone: () => [],
-              onSome: (result) => result.kinds.map((entry) => entry.metadata),
+          folders: [
+            ...projectSpaceThreadFolders({
+              space,
+              spaces,
+              folders: listed.folders,
+              prewarmed: listed.prewarmed,
+              prewarmPlaces: listed.prewarmPlaces,
+              kinds: Option.match(kinds, {
+                onNone: () => [],
+                onSome: (result) => result.kinds.map((entry) => entry.metadata),
+              }),
             }),
-          }),
+            ...projectSpaceThreadVolumes(Option.getOrUndefined(access)),
+          ],
         }
       }
       if (command.kind === "identity_settings") {
@@ -9208,15 +9436,16 @@ export const projectSpaceThreadAsks = (input: {
     if (lineage.computerReadiness !== undefined && ask.answered !== true)
       ask.computerReadiness = lineage.computerReadiness.state
     if (lineage.expired !== undefined) ask.expired = lineage.expired.message
-    return [
-      {
-        id: row.rowId,
-        taskId: row.taskRef.taskId,
-        sender: input.spaceSpeaker,
-        sentAt: lineage.askedAt,
-        body: lineage.question,
-        attachments: [],
-        ask,
-      },
-    ]
+    const projected: Types.Mutable<SpaceThreadMessage> = {
+      id: row.rowId,
+      taskId: row.taskRef.taskId,
+      sender: input.spaceSpeaker,
+      sentAt: lineage.askedAt,
+      body: lineage.question,
+      attachments: [],
+      ask,
+    }
+    if (lineage.requestTaskId !== undefined)
+      projected.requestTaskId = lineage.requestTaskId
+    return [projected]
   })

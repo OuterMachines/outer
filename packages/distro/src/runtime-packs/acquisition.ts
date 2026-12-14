@@ -68,6 +68,7 @@ export type RuntimePackAcquisitionOutcome = {
 
 export type RuntimePackAcquisitionTicket = {
   readonly started: boolean
+  readonly retrying: Effect.Effect<void>
   readonly outcome: Effect.Effect<RuntimePackAcquisitionOutcome>
 }
 
@@ -122,13 +123,16 @@ export const runtimePackAcquisitionSettlement = Effect.gen(function* () {
 
 const settlementRounds = 3
 
-type RuntimePackAcquisitionSettling = "wait" | "background" | "none"
+type AcquisitionPatience = "wait" | "none" | "until-retry"
+type RuntimePackAcquisitionSettling = AcquisitionPatience | "background"
 
-export const RuntimePackAcquisitionPatience = Context.Reference<
-  "wait" | "none"
->("@outer/distro/RuntimePackAcquisitionPatience", {
-  defaultValue: () => "wait",
-})
+export const RuntimePackAcquisitionPatience =
+  Context.Reference<AcquisitionPatience>(
+    "@outer/distro/RuntimePackAcquisitionPatience",
+    {
+      defaultValue: () => "wait",
+    },
+  )
 
 export function withRuntimePackAcquisitionsOutsideSupplyMutation(input: {
   readonly withSupplyMutation: RuntimePackSupplyMutation
@@ -164,11 +168,19 @@ export function withRuntimePackAcquisitionsOutsideSupplyMutation(input: {
           return exit
         const settleNext = Effect.gen(function* () {
           const next = new Map(settled)
-          for (const ticket of tickets)
-            next.set(acquisitionKey(ticket), yield* ticket.outcome)
+          for (const ticket of tickets) {
+            const outcome = yield* settling === "until-retry"
+              ? Effect.raceFirst(
+                  ticket.outcome,
+                  Effect.as(ticket.retrying, null),
+                )
+              : ticket.outcome
+            if (outcome === null) return exit
+            next.set(acquisitionKey(ticket), outcome)
+          }
           return yield* settleRound(settling, round + 1, next)
         })
-        if (settling === "wait") return yield* settleNext
+        if (settling !== "background") return yield* settleNext
         yield* settleNext.pipe(
           Effect.flatMap((next) =>
             Exit.isFailure(next)
@@ -199,8 +211,24 @@ function recordedTrigger(
   return trigger === "convergence" ? null : trigger
 }
 
+type RunningAcquisition = {
+  readonly done: Deferred.Deferred<RuntimePackAcquisitionOutcome>
+  readonly retrying: Deferred.Deferred<void>
+}
+
+function ticketFor(
+  running: RunningAcquisition,
+  started: boolean,
+): RuntimePackAcquisitionTicket {
+  return {
+    started,
+    outcome: Deferred.await(running.done),
+    retrying: Deferred.await(running.retrying),
+  }
+}
+
 type AcquisitionEntry = {
-  readonly running: Deferred.Deferred<RuntimePackAcquisitionOutcome> | null
+  readonly running: RunningAcquisition | null
   readonly recordedAs: RuntimePackAcquisitionTrigger | null
   readonly fiber: Fiber.Fiber<unknown, unknown> | null
   readonly progress: RuntimePackAcquisitionProgress | null
@@ -311,7 +339,11 @@ export const runtimePackAcquisitionServiceLayer = Layer.effect(
         ),
       )
 
-    const realize = (request: RuntimePackAcquisitionRequest, key: string) =>
+    const realize = (
+      request: RuntimePackAcquisitionRequest,
+      key: string,
+      retrying: Deferred.Deferred<void>,
+    ) =>
       Effect.gen(function* () {
         const retained = yield* Ref.make<RuntimePackError | null>(null)
         const realized = yield* store
@@ -326,10 +358,16 @@ export const runtimePackAcquisitionServiceLayer = Layer.effect(
                 }
               : {}),
             progress: (event) =>
-              (event.phase === "retained"
-                ? Ref.set(retained, event.failure)
-                : Effect.void
-              ).pipe(Effect.andThen(observe(key, event))),
+              Effect.gen(function* () {
+                if (event.phase === "retained")
+                  yield* Ref.set(retained, event.failure)
+                yield* observe(key, event)
+                if (
+                  event.phase === "downloading" &&
+                  event.interruption !== undefined
+                )
+                  yield* Deferred.succeed(retrying, undefined)
+              }),
           })
           .pipe(Effect.exit)
         if (Exit.isFailure(realized)) {
@@ -432,9 +470,9 @@ export const runtimePackAcquisitionServiceLayer = Layer.effect(
     const run = (
       request: RuntimePackAcquisitionRequest,
       key: string,
-      done: Deferred.Deferred<RuntimePackAcquisitionOutcome>,
+      running: RunningAcquisition,
     ) =>
-      realize(request, key).pipe(
+      realize(request, key, running.retrying).pipe(
         Effect.onExit((exit) =>
           Effect.gen(function* () {
             const outcome: RuntimePackAcquisitionOutcome = Exit.isSuccess(exit)
@@ -466,7 +504,7 @@ export const runtimePackAcquisitionServiceLayer = Layer.effect(
                   ? null
                   : { ...entry.progress, phase: "failed", updatedAt },
             }))
-            yield* Deferred.succeed(done, outcome)
+            yield* Deferred.succeed(running.done, outcome)
             yield* PubSub.publish(endings, {
               packId: request.packId,
               target: request.target,
@@ -486,17 +524,17 @@ export const runtimePackAcquisitionServiceLayer = Layer.effect(
           if (current?.running) {
             if (recordedAs !== null)
               yield* updateEntry(key, (entry) => ({ ...entry, recordedAs }))
-            return {
-              started: false,
-              outcome: Deferred.await(current.running),
-            } satisfies RuntimePackAcquisitionTicket
+            return ticketFor(current.running, false)
           }
-          const done = yield* Deferred.make<RuntimePackAcquisitionOutcome>()
+          const running = {
+            done: yield* Deferred.make<RuntimePackAcquisitionOutcome>(),
+            retrying: yield* Deferred.make<void>(),
+          }
           const startedAt = yield* nowIso
           yield* Ref.update(entries, (existing) => {
             const next = new Map(existing)
             next.set(key, {
-              running: done,
+              running,
               recordedAs,
               fiber: null,
               outcome: current?.outcome ?? null,
@@ -512,14 +550,11 @@ export const runtimePackAcquisitionServiceLayer = Layer.effect(
             })
             return next
           })
-          const fiber = yield* Effect.forkIn(run(request, key, done), scope)
+          const fiber = yield* Effect.forkIn(run(request, key, running), scope)
           yield* updateEntry(key, (entry) =>
-            entry.running === done ? { ...entry, fiber } : entry,
+            entry.running === running ? { ...entry, fiber } : entry,
           )
-          return {
-            started: true,
-            outcome: Deferred.await(done),
-          } satisfies RuntimePackAcquisitionTicket
+          return ticketFor(running, true)
         }),
       )
 

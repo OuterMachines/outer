@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "place-hosted-tools",
-    "shows": "In a Space whose only place is a browser app, an agent Task is not offered bash or Pi's other file tools, and its turn says the Space has no place; once the sandbox is attached again a new Task is offered bash"
+    "shows": "With only a browser app attached, a Task can list its Folder from the origin. Attempting to run a command is refused until a sandbox is attached. Both Tasks see only program_run and program_resume."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -49,19 +49,16 @@
             "equals": "browse"
           }
         },
-        "pointer": "/0/installed",
+        "pointer": "/0/download",
         "expect": {
-          "equals": true
+          "equals": null
         },
         "timeoutMs": 20000
       },
       "assert": [
-        {
-          "pointer": "/0/installed",
-          "expect": {
-            "equals": true
-          }
-        }
+        { "pointer": "/0/installed", "expect": { "equals": true } },
+        { "pointer": "/0/enabled", "expect": { "equals": true } },
+        { "pointer": "/0/download", "expect": { "equals": null } }
       ]
     },
     {
@@ -169,29 +166,130 @@
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
         {
-          "pointer": "",
-          "expect": {
-            "length": 1
-          }
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "noneEquals": "bash" }
         },
         {
           "pointer": "/0/conversation/tools/*/name",
-          "expect": {
-            "noneEquals": "bash"
-          }
+          "expect": { "noneEquals": "read" }
         },
         {
           "pointer": "/0/conversation/tools/*/name",
-          "expect": {
-            "noneEquals": "read"
-          }
+          "expect": { "length": 2 }
         },
         {
           "pointer": "/0/conversation/tools/*/name",
-          "expect": {
-            "contains": "mcp__outer__task_files"
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
+        }
+      ]
+    },
+    {
+      "id": "phn-files",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "phn-first" },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "list", "path": "folder", "origin": true },
+              "yield_time_ms": 15000
+            }
           }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "phn-listed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "phn" },
+        "match": {
+          "messageIncludes": [
+            "[pht-none]",
+            "status: completed",
+            "\"path\": \"folder\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"entries\":",
+            "\"truncated\": false"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "noneEquals": "bash" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "noneEquals": "read" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "length": 2 }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
+        }
+      ]
+    },
+    {
+      "id": "phn-refuse-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "phn-listed" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { return run(\"printf no-host-%s $((40+2))\") }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "phn-refuse-run-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "phn" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": ["[pht-none]"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "status: failed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "error: run_refused: " }
         }
       ]
     },
@@ -200,7 +298,7 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "phn-first"
+          "$binding": "phn-refuse-run-result"
         },
         "actions": [
           {
@@ -362,8 +460,61 @@
         {
           "pointer": "/0/conversation/tools/*/name",
           "expect": {
-            "contains": "bash"
+            "length": 2
           }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
+        }
+      ]
+    },
+    {
+      "id": "phn-reattached-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "phn-again-first" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "printf \"\\nphn-reattached-%s\\n\" \"$((40+2))\""
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "phn-reattached-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "phn-again" },
+        "match": {
+          "messageIncludes": ["status: completed", "phn-reattached-42"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"stdout\": \"\\nphn-reattached-42\\n\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },
@@ -372,7 +523,7 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "phn-again-first"
+          "$binding": "phn-reattached-result"
         },
         "actions": [
           {

@@ -1,7 +1,7 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 21,
-  "objectCount": 649,
+  "generation": 23,
+  "objectCount": 660,
   "generations": [
     {
       "generation": 1,
@@ -247,6 +247,43 @@
         "CREATE TABLE `outer_task_continuity` (\n\t`owner_id` text NOT NULL,\n\t`space_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`local_birth` text,\n\t`selected_place` text,\n\t`selected_computer` text,\n\t`reason` text,\n\t`needs_review` integer NOT NULL,\n\t`cancellation_pending` integer NOT NULL,\n\tCONSTRAINT `outer_task_continuity_pk` PRIMARY KEY(`owner_id`, `task_id`)\n);",
         "ALTER TABLE `outer_space_folder_versions` ADD `conflict_with` text;",
         "CREATE INDEX `outer_hosted_place_receipts_task_idx` ON `outer_hosted_place_receipts` (`person_id`,`task_id`,`place_id`);"
+      ]
+    },
+    {
+      "generation": 22,
+      "name": "20261213040858_task_heads_progress_indexes",
+      "catalogFingerprint": "sha256:da34e6edf137e093e7e04a8ef652beda8b7ee6710b051ee841aac1cd6a6b1d73",
+      "statements": [
+        "CREATE INDEX `outer_lead_feed_task_progress_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`,`item_id`,`chain`,`previous_task_revision`);",
+        "CREATE INDEX `outer_lead_feed_settled_item_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`,`item_id`) WHERE \"kind\" = 'record' AND json_extract(\"entry_json\", '$.item.record.body.kind') = 'conversation/task.settled.v1';",
+        "CREATE INDEX `outer_lead_task_heads_settled_idx` ON `outer_lead_task_heads` (`owner`,`settled`,`task`);",
+        "CREATE INDEX `outer_records_receipt_idx` ON `outer_records` (`record_id`,`revision`,`state`);"
+      ]
+    },
+    {
+      "generation": 23,
+      "name": "20261213042745_phase1_jobs_and_folders",
+      "catalogFingerprint": "sha256:57839d0c0f641378acdfb86741671440a9dd8faf33ebd4ac8aa290e5f5dcddfa",
+      "statements": [
+        "CREATE TABLE `outer_declared_jobs` (\n\t`side` text NOT NULL,\n\t`id` text NOT NULL,\n\t`person_id` text NOT NULL,\n\t`principal_kind` text DEFAULT 'context_identity' NOT NULL,\n\t`space_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`attempt_id` text NOT NULL,\n\t`operation_id` text NOT NULL,\n\t`origin` text NOT NULL,\n\t`executor` text NOT NULL,\n\t`place_id` text NOT NULL,\n\t`request_digest` text NOT NULL,\n\t`request_json` text NOT NULL,\n\t`access_json` text NOT NULL,\n\t`start_entry` text,\n\t`started_at` integer,\n\t`actor_id` text,\n\t`state` text,\n\t`revision` integer NOT NULL,\n\t`receipt_json` text,\n\t`command_result_json` text,\n\t`physical_json` text,\n\t`canceled_at` integer,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `outer_declared_jobs_pk` PRIMARY KEY(`side`, `id`)\n);",
+        "CREATE TABLE `outer_task_job_folder_commits` (\n\t`commit_id` text NOT NULL,\n\t`side` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`folder_id` text NOT NULL,\n\t`path` text NOT NULL,\n\t`alias` text NOT NULL,\n\t`output_key` text NOT NULL,\n\t`request_digest` text NOT NULL,\n\t`source_json` text NOT NULL,\n\t`accepted_json` text NOT NULL,\n\t`state` text NOT NULL,\n\t`change_id` text,\n\t`base_version_id` text,\n\t`merged_version_id` text,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `outer_task_job_folder_commits_pk` PRIMARY KEY(`side`, `commit_id`),\n\tCONSTRAINT \"outer_task_job_folder_commits_state_check\" CHECK((\"side\" = 'worker' AND \"state\" IN ('staged','released','abandoned')) OR (\"side\" = 'custodian' AND \"state\" IN ('accepted','task_change','published','conflict','abandoned'))),\n\tCONSTRAINT \"outer_task_job_folder_commits_change_check\" CHECK((\"state\" = 'task_change' AND \"change_id\" IS NOT NULL AND \"base_version_id\" IS NOT NULL) OR (\"state\" <> 'task_change' AND \"change_id\" IS NULL AND \"base_version_id\" IS NULL AND \"merged_version_id\" IS NULL))\n);",
+        "PRAGMA foreign_keys=OFF;",
+        "CREATE TABLE `__new_outer_space_folders` (\n\t`folder_id` text PRIMARY KEY NOT NULL,\n\t`space_id` text NOT NULL,\n\t`family` text NOT NULL,\n\t`kind_id` text NOT NULL,\n\t`mention_handle` text NOT NULL,\n\t`display_name` text NOT NULL,\n\t`descriptor_json` text NOT NULL,\n\t`descriptor_schema_version` text NOT NULL,\n\t`provider_protocol_version` text NOT NULL,\n\t`provider_artifact_fingerprint` text NOT NULL,\n\t`provider_ref_format_version` text NOT NULL,\n\t`writer_policy` text NOT NULL,\n\t`boundary_requirement_json` text,\n\t`status` text NOT NULL,\n\t`generation` integer NOT NULL,\n\t`registered_by_json` text NOT NULL,\n\t`registration_receipt_id` text NOT NULL,\n\t`registered_at` text NOT NULL,\n\t`revocation_receipt_id` text,\n\t`revoked_at` text,\n\t`role` text,\n\t`authority_kind` text,\n\t`authority_computer_id` text,\n\t`remotes_json` text,\n\tCONSTRAINT `fk_outer_space_folders_space_id_outer_user_spaces_id_fk` FOREIGN KEY (`space_id`) REFERENCES `outer_user_spaces`(`id`) ON DELETE CASCADE,\n\tCONSTRAINT \"outer_space_folders_family_check\" CHECK(\"family\" = 'materializable_file_tree' OR (\"family\" = 'volume' AND \"kind_id\" = 'outer.native.volume' AND \"provider_protocol_version\" = '16.0.0' AND \"writer_policy\" = 'optimistic_cas' AND \"role\" IS NULL)),\n\tCONSTRAINT \"outer_space_folders_status_check\" CHECK(\"status\" IN ('active', 'revoked')),\n\tCONSTRAINT \"outer_space_folders_writer_policy_check\" CHECK(\"writer_policy\" IN ('none', 'serial', 'optimistic_cas')),\n\tCONSTRAINT \"outer_space_folders_generation_check\" CHECK(\"generation\" >= 0),\n\tCONSTRAINT \"outer_space_folders_revocation_check\" CHECK((\"status\" = 'active' AND \"revoked_at\" IS NULL AND \"revocation_receipt_id\" IS NULL) OR (\"status\" = 'revoked' AND \"revoked_at\" IS NOT NULL AND \"revocation_receipt_id\" IS NOT NULL))\n);",
+        "INSERT INTO `__new_outer_space_folders`(`folder_id`, `space_id`, `family`, `kind_id`, `mention_handle`, `display_name`, `descriptor_json`, `descriptor_schema_version`, `provider_protocol_version`, `provider_artifact_fingerprint`, `provider_ref_format_version`, `writer_policy`, `boundary_requirement_json`, `status`, `generation`, `registered_by_json`, `registration_receipt_id`, `registered_at`, `revocation_receipt_id`, `revoked_at`, `role`, `authority_kind`, `authority_computer_id`, `remotes_json`) SELECT `folder_id`, `space_id`, `family`, `kind_id`, `mention_handle`, `display_name`, `descriptor_json`, `descriptor_schema_version`, `provider_protocol_version`, `provider_artifact_fingerprint`, `provider_ref_format_version`, `writer_policy`, `boundary_requirement_json`, `status`, `generation`, `registered_by_json`, `registration_receipt_id`, `registered_at`, `revocation_receipt_id`, `revoked_at`, `role`, `authority_kind`, `authority_computer_id`, `remotes_json` FROM `outer_space_folders`;",
+        "DROP TABLE `outer_space_folders`;",
+        "ALTER TABLE `__new_outer_space_folders` RENAME TO `outer_space_folders`;",
+        "PRAGMA foreign_keys=ON;",
+        "CREATE INDEX `outer_space_folders_space_handle_idx` ON `outer_space_folders` (`space_id`,`mention_handle`);",
+        "CREATE UNIQUE INDEX `outer_space_folders_space_role_uidx` ON `outer_space_folders` (`space_id`,`role`) WHERE \"outer_space_folders\".\"status\" = 'active';",
+        "CREATE INDEX `outer_space_folders_space_status_idx` ON `outer_space_folders` (`space_id`,`status`,`kind_id`);",
+        "CREATE INDEX `outer_declared_jobs_owner_idx` ON `outer_declared_jobs` (`side`,`task_id`,`state`);",
+        "CREATE INDEX `outer_declared_jobs_state_idx` ON `outer_declared_jobs` (`side`,`state`);",
+        "CREATE UNIQUE INDEX `outer_declared_jobs_operation_idx` ON `outer_declared_jobs` (`side`,`principal_kind`,`person_id`,`space_id`,`task_id`,`attempt_id`,`operation_id`);",
+        "CREATE INDEX `outer_declared_jobs_task_idx` ON `outer_declared_jobs` (`principal_kind`,`person_id`,`task_id`);",
+        "CREATE INDEX `outer_task_job_folder_commits_target_idx` ON `outer_task_job_folder_commits` (`task_id`,`folder_id`,`path`);",
+        "CREATE TRIGGER outer_space_folders_delete_account_data_revision\nAFTER DELETE ON outer_space_folders\nBEGIN\n  INSERT INTO outer_account_data_revisions (id, revision) VALUES (1, 1)\n  ON CONFLICT (id) DO UPDATE SET revision = revision + 1;\nEND;",
+        "CREATE TRIGGER outer_space_folders_insert_account_data_revision\nAFTER INSERT ON outer_space_folders\nBEGIN\n  INSERT INTO outer_account_data_revisions (id, revision) VALUES (1, 1)\n  ON CONFLICT (id) DO UPDATE SET revision = revision + 1;\nEND;",
+        "CREATE TRIGGER outer_space_folders_update_account_data_revision\nAFTER UPDATE ON outer_space_folders\nBEGIN\n  INSERT INTO outer_account_data_revisions (id, revision) VALUES (1, 1)\n  ON CONFLICT (id) DO UPDATE SET revision = revision + 1;\nEND;"
       ]
     }
   ],
@@ -846,6 +883,12 @@
           "name": "outer_records_owner_position_idx",
           "tableName": "outer_records",
           "sql": "CREATE INDEX \"outer_records_owner_position_idx\" ON \"outer_records\" (\"owner\", \"position\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_records_receipt_idx",
+          "tableName": "outer_records",
+          "sql": "CREATE INDEX `outer_records_receipt_idx` ON `outer_records` (`record_id`,`revision`,`state`)"
         },
         {
           "type": "index",
@@ -2313,19 +2356,19 @@
           "type": "index",
           "name": "outer_space_folders_space_handle_idx",
           "tableName": "outer_space_folders",
-          "sql": "CREATE INDEX \"outer_space_folders_space_handle_idx\" ON \"outer_space_folders\" (\"space_id\", \"mention_handle\")"
+          "sql": "CREATE INDEX `outer_space_folders_space_handle_idx` ON `outer_space_folders` (`space_id`,`mention_handle`)"
         },
         {
           "type": "index",
           "name": "outer_space_folders_space_role_uidx",
           "tableName": "outer_space_folders",
-          "sql": "CREATE UNIQUE INDEX \"outer_space_folders_space_role_uidx\" ON \"outer_space_folders\" (\"space_id\", \"role\") WHERE \"outer_space_folders\".\"status\" = 'active'"
+          "sql": "CREATE UNIQUE INDEX `outer_space_folders_space_role_uidx` ON `outer_space_folders` (`space_id`,`role`) WHERE \"outer_space_folders\".\"status\" = 'active'"
         },
         {
           "type": "index",
           "name": "outer_space_folders_space_status_idx",
           "tableName": "outer_space_folders",
-          "sql": "CREATE INDEX \"outer_space_folders_space_status_idx\" ON \"outer_space_folders\" (\"space_id\", \"status\", \"kind_id\")"
+          "sql": "CREATE INDEX `outer_space_folders_space_status_idx` ON `outer_space_folders` (`space_id`,`status`,`kind_id`)"
         },
         {
           "type": "index",
@@ -2451,7 +2494,7 @@
           "type": "table",
           "name": "outer_space_folders",
           "tableName": "outer_space_folders",
-          "sql": "CREATE TABLE \"outer_space_folders\" (\"folder_id\" text PRIMARY KEY NOT NULL, \"space_id\" text NOT NULL, \"family\" text NOT NULL, \"kind_id\" text NOT NULL, \"mention_handle\" text NOT NULL, \"display_name\" text NOT NULL, \"descriptor_json\" text NOT NULL, \"descriptor_schema_version\" text NOT NULL, \"provider_protocol_version\" text NOT NULL, \"provider_artifact_fingerprint\" text NOT NULL, \"provider_ref_format_version\" text NOT NULL, \"writer_policy\" text NOT NULL, \"boundary_requirement_json\" text, \"status\" text NOT NULL, \"generation\" integer NOT NULL, \"registered_by_json\" text NOT NULL, \"registration_receipt_id\" text NOT NULL, \"registered_at\" text NOT NULL, \"revocation_receipt_id\" text, \"revoked_at\" text, \"role\" text, `authority_kind` text, `authority_computer_id` text, `remotes_json` text, CONSTRAINT \"outer_space_folders_space_id_outer_user_spaces_id_fk\" FOREIGN KEY (\"space_id\") REFERENCES \"outer_user_spaces\" (\"id\") ON DELETE CASCADE, CONSTRAINT \"outer_space_folders_family_check\" CHECK (\"outer_space_folders\".\"family\" = 'materializable_file_tree'), CONSTRAINT \"outer_space_folders_status_check\" CHECK (\"outer_space_folders\".\"status\" IN ('active', 'revoked')), CONSTRAINT \"outer_space_folders_writer_policy_check\" CHECK (\"outer_space_folders\".\"writer_policy\" IN ('none', 'serial', 'optimistic_cas')), CONSTRAINT \"outer_space_folders_generation_check\" CHECK (\"outer_space_folders\".\"generation\" >= 0), CONSTRAINT \"outer_space_folders_revocation_check\" CHECK ((\"outer_space_folders\".\"status\" = 'active' AND \"outer_space_folders\".\"revoked_at\" IS NULL AND \"outer_space_folders\".\"revocation_receipt_id\" IS NULL) OR (\"outer_space_folders\".\"status\" = 'revoked' AND \"outer_space_folders\".\"revoked_at\" IS NOT NULL AND \"outer_space_folders\".\"revocation_receipt_id\" IS NOT NULL)))"
+          "sql": "CREATE TABLE \"outer_space_folders\" (\n\t`folder_id` text PRIMARY KEY NOT NULL,\n\t`space_id` text NOT NULL,\n\t`family` text NOT NULL,\n\t`kind_id` text NOT NULL,\n\t`mention_handle` text NOT NULL,\n\t`display_name` text NOT NULL,\n\t`descriptor_json` text NOT NULL,\n\t`descriptor_schema_version` text NOT NULL,\n\t`provider_protocol_version` text NOT NULL,\n\t`provider_artifact_fingerprint` text NOT NULL,\n\t`provider_ref_format_version` text NOT NULL,\n\t`writer_policy` text NOT NULL,\n\t`boundary_requirement_json` text,\n\t`status` text NOT NULL,\n\t`generation` integer NOT NULL,\n\t`registered_by_json` text NOT NULL,\n\t`registration_receipt_id` text NOT NULL,\n\t`registered_at` text NOT NULL,\n\t`revocation_receipt_id` text,\n\t`revoked_at` text,\n\t`role` text,\n\t`authority_kind` text,\n\t`authority_computer_id` text,\n\t`remotes_json` text,\n\tCONSTRAINT `fk_outer_space_folders_space_id_outer_user_spaces_id_fk` FOREIGN KEY (`space_id`) REFERENCES `outer_user_spaces`(`id`) ON DELETE CASCADE,\n\tCONSTRAINT \"outer_space_folders_family_check\" CHECK(\"family\" = 'materializable_file_tree' OR (\"family\" = 'volume' AND \"kind_id\" = 'outer.native.volume' AND \"provider_protocol_version\" = '16.0.0' AND \"writer_policy\" = 'optimistic_cas' AND \"role\" IS NULL)),\n\tCONSTRAINT \"outer_space_folders_status_check\" CHECK(\"status\" IN ('active', 'revoked')),\n\tCONSTRAINT \"outer_space_folders_writer_policy_check\" CHECK(\"writer_policy\" IN ('none', 'serial', 'optimistic_cas')),\n\tCONSTRAINT \"outer_space_folders_generation_check\" CHECK(\"generation\" >= 0),\n\tCONSTRAINT \"outer_space_folders_revocation_check\" CHECK((\"status\" = 'active' AND \"revoked_at\" IS NULL AND \"revocation_receipt_id\" IS NULL) OR (\"status\" = 'revoked' AND \"revoked_at\" IS NOT NULL AND \"revocation_receipt_id\" IS NOT NULL))\n)"
         },
         {
           "type": "table",
@@ -3420,6 +3463,12 @@
         },
         {
           "type": "index",
+          "name": "outer_lead_feed_settled_item_idx",
+          "tableName": "outer_lead_feed",
+          "sql": "CREATE INDEX `outer_lead_feed_settled_item_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`,`item_id`) WHERE \"kind\" = 'record' AND json_extract(\"entry_json\", '$.item.record.body.kind') = 'conversation/task.settled.v1'"
+        },
+        {
+          "type": "index",
           "name": "outer_lead_feed_space_task_idx",
           "tableName": "outer_lead_feed",
           "sql": "CREATE INDEX `outer_lead_feed_space_task_idx` ON `outer_lead_feed` (`owner`,`space`,`task`,`revision`)"
@@ -3429,6 +3478,18 @@
           "name": "outer_lead_feed_task_idx",
           "tableName": "outer_lead_feed",
           "sql": "CREATE INDEX `outer_lead_feed_task_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_lead_feed_task_progress_idx",
+          "tableName": "outer_lead_feed",
+          "sql": "CREATE INDEX `outer_lead_feed_task_progress_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`,`item_id`,`chain`,`previous_task_revision`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_lead_task_heads_settled_idx",
+          "tableName": "outer_lead_task_heads",
+          "sql": "CREATE INDEX `outer_lead_task_heads_settled_idx` ON `outer_lead_task_heads` (`owner`,`settled`,`task`)"
         },
         {
           "type": "index",
@@ -3566,6 +3627,30 @@
       "objects": [
         {
           "type": "index",
+          "name": "outer_declared_jobs_operation_idx",
+          "tableName": "outer_declared_jobs",
+          "sql": "CREATE UNIQUE INDEX `outer_declared_jobs_operation_idx` ON `outer_declared_jobs` (`side`,`principal_kind`,`person_id`,`space_id`,`task_id`,`attempt_id`,`operation_id`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_declared_jobs_owner_idx",
+          "tableName": "outer_declared_jobs",
+          "sql": "CREATE INDEX `outer_declared_jobs_owner_idx` ON `outer_declared_jobs` (`side`,`task_id`,`state`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_declared_jobs_state_idx",
+          "tableName": "outer_declared_jobs",
+          "sql": "CREATE INDEX `outer_declared_jobs_state_idx` ON `outer_declared_jobs` (`side`,`state`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_declared_jobs_task_idx",
+          "tableName": "outer_declared_jobs",
+          "sql": "CREATE INDEX `outer_declared_jobs_task_idx` ON `outer_declared_jobs` (`principal_kind`,`person_id`,`task_id`)"
+        },
+        {
+          "type": "index",
           "name": "outer_hosted_place_receipts_task_idx",
           "tableName": "outer_hosted_place_receipts",
           "sql": "CREATE INDEX `outer_hosted_place_receipts_task_idx` ON `outer_hosted_place_receipts` (`person_id`,`task_id`,`place_id`)"
@@ -3647,6 +3732,12 @@
           "name": "outer_place_relays_instance_idx",
           "tableName": "outer_place_relays",
           "sql": "CREATE INDEX \"outer_place_relays_instance_idx\" ON \"outer_place_relays\" (\"instance_id\")"
+        },
+        {
+          "type": "table",
+          "name": "outer_declared_jobs",
+          "tableName": "outer_declared_jobs",
+          "sql": "CREATE TABLE `outer_declared_jobs` (\n\t`side` text NOT NULL,\n\t`id` text NOT NULL,\n\t`person_id` text NOT NULL,\n\t`principal_kind` text DEFAULT 'context_identity' NOT NULL,\n\t`space_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`attempt_id` text NOT NULL,\n\t`operation_id` text NOT NULL,\n\t`origin` text NOT NULL,\n\t`executor` text NOT NULL,\n\t`place_id` text NOT NULL,\n\t`request_digest` text NOT NULL,\n\t`request_json` text NOT NULL,\n\t`access_json` text NOT NULL,\n\t`start_entry` text,\n\t`started_at` integer,\n\t`actor_id` text,\n\t`state` text,\n\t`revision` integer NOT NULL,\n\t`receipt_json` text,\n\t`command_result_json` text,\n\t`physical_json` text,\n\t`canceled_at` integer,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `outer_declared_jobs_pk` PRIMARY KEY(`side`, `id`)\n)"
         },
         {
           "type": "table",
@@ -4039,6 +4130,12 @@
           "sql": "CREATE UNIQUE INDEX \"outer_task_folder_adoptions_folder_uidx\" ON \"outer_task_folder_adoptions\" (\"folder\")"
         },
         {
+          "type": "index",
+          "name": "outer_task_job_folder_commits_target_idx",
+          "tableName": "outer_task_job_folder_commits",
+          "sql": "CREATE INDEX `outer_task_job_folder_commits_target_idx` ON `outer_task_job_folder_commits` (`task_id`,`folder_id`,`path`)"
+        },
+        {
           "type": "table",
           "name": "outer_execution_folder_uses",
           "tableName": "outer_execution_folder_uses",
@@ -4055,6 +4152,12 @@
           "name": "outer_task_held_paths",
           "tableName": "outer_task_held_paths",
           "sql": "CREATE TABLE \"outer_task_held_paths\" (\"task_id\" text NOT NULL, \"folder_id\" text NOT NULL, \"path\" text NOT NULL, \"kind\" text NOT NULL, \"mode\" integer NOT NULL, \"base_version_id\" text NOT NULL, \"updated_at\" text NOT NULL, \"combined\" integer NOT NULL, CONSTRAINT \"outer_task_held_paths_task_id_folder_id_path_pk\" PRIMARY KEY (\"task_id\", \"folder_id\", \"path\"), CONSTRAINT \"outer_task_held_paths_kind_check\" CHECK (\"outer_task_held_paths\".\"kind\" IN ('file', 'removed')))"
+        },
+        {
+          "type": "table",
+          "name": "outer_task_job_folder_commits",
+          "tableName": "outer_task_job_folder_commits",
+          "sql": "CREATE TABLE `outer_task_job_folder_commits` (\n\t`commit_id` text NOT NULL,\n\t`side` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`folder_id` text NOT NULL,\n\t`path` text NOT NULL,\n\t`alias` text NOT NULL,\n\t`output_key` text NOT NULL,\n\t`request_digest` text NOT NULL,\n\t`source_json` text NOT NULL,\n\t`accepted_json` text NOT NULL,\n\t`state` text NOT NULL,\n\t`change_id` text,\n\t`base_version_id` text,\n\t`merged_version_id` text,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `outer_task_job_folder_commits_pk` PRIMARY KEY(`side`, `commit_id`),\n\tCONSTRAINT \"outer_task_job_folder_commits_state_check\" CHECK((\"side\" = 'worker' AND \"state\" IN ('staged','released','abandoned')) OR (\"side\" = 'custodian' AND \"state\" IN ('accepted','task_change','published','conflict','abandoned'))),\n\tCONSTRAINT \"outer_task_job_folder_commits_change_check\" CHECK((\"state\" = 'task_change' AND \"change_id\" IS NOT NULL AND \"base_version_id\" IS NOT NULL) OR (\"state\" <> 'task_change' AND \"change_id\" IS NULL AND \"base_version_id\" IS NULL AND \"merged_version_id\" IS NULL))\n)"
         },
         {
           "type": "table",

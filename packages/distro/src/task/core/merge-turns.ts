@@ -72,7 +72,7 @@ export function unmergedText(
 }
 
 const HANDLE_THEM =
-  'Merge them with task_files merge, or throw them away with task_files restore and to "base".'
+  'Merge them with tools.files.task merge, or throw them away with tools.files.task restore and to "base".'
 
 export function unmergedTurnText(unmerged: string) {
   return `You did not settle: you have changes that are not merged: ${unmerged}. ${HANDLE_THEM} You settle once nothing is left.`
@@ -100,7 +100,7 @@ export function unmergedDroppedText(unmerged: string) {
 }
 
 export function waitingMergeFailedText(folder: string, reason: string) {
-  return `The merge into ${folder} you called earlier, which had to wait, did not land: ${reason} Your changes are still in your copy, unmerged: merge them again, after task_files pull and settling the clashing files where they clash, or throw them away with task_files restore and to "base". What you say now is added to your report.`
+  return `The merge into ${folder} you called earlier, which had to wait, did not land: ${reason} Your changes are still in your copy, unmerged: merge them again, after tools.files.task pull and settling the clashing files where they clash, or throw them away with tools.files.task restore and to "base". What you say now is added to your report.`
 }
 
 export function mergeClashReason(paths: ReadonlyArray<string>) {

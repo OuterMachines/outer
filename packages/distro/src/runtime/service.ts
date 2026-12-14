@@ -1,3 +1,4 @@
+import { agentChildHostLayer } from "#outer/task/core/agent-child-host"
 import { startComputerReports } from "#outer/fleet/computer-report-publisher"
 import { historyQueryLayer } from "#outer/history/history-query"
 import { History, historyLayer } from "#outer/history/history-service"
@@ -74,6 +75,8 @@ import {
 } from "#outer/execution-core/live-attempt"
 import { afterGatewayStarted } from "#outer/runtime/gateway-started"
 import { startWaitingFolderRegistration } from "#outer/folders/space-folder"
+import { reconcileVolumeCleanup } from "#outer/folders/volume-cleanup"
+import { startVolumeReplication } from "#outer/folders/volume-replication"
 import type { PolicyHttpClient } from "#outer/egress/policy-http-client"
 import type { AuthorizedModelEgressConnectionPool } from "#outer/model-egress/connection-pool"
 import { journalCommandRelayLayer } from "#outer/fleet/journal-command-relay"
@@ -263,6 +266,8 @@ import { startSpaceWarmAhead } from "#outer/execution-host/space-warm-ahead"
 import { taskPlaceRuntimeLayer } from "#outer/place/runtime"
 import { reviewerSessionsLayer } from "#outer/task/core/reviewer-tools"
 import { taskPlacePreparationLayer } from "#outer/place/preparation"
+import { installDeclaredJobs } from "#outer/execution-host/declared-job-host"
+import { declaredJobHostLayer } from "#outer/execution-host/declared-job-peer"
 import { taskPlacesLayer } from "#outer/execution-host/task-places"
 import { appPlacesLayer } from "#outer/app-places/app-places"
 import { handlesLayer } from "#outer/handles/service"
@@ -342,6 +347,8 @@ import {
 import { ingressArrivalRepositoryLayer } from "#outer/ingress/arrival-repository"
 import { ingressRefusalRepositoryLayer } from "#outer/ingress/refusal-repository"
 import { startTaskTriggerDelivery } from "#outer/task/triggers/trigger-delivery"
+import { handleFolderWithdrawals } from "#outer/folders/task-folder-bindings"
+import { TaskPlaces } from "#outer/execution-host/task-places-service"
 import { startWaitingMerges } from "#outer/task/core/waiting-merges-run"
 import { startBranchArrivalWakes } from "#outer/task/core/branch-arrival-wakes"
 import {
@@ -1538,6 +1545,10 @@ const taskCreationPlaceAuthorityLayer = taskPlaceAuthorityLayer.pipe(
 )
 
 const taskGraphAdmissionRuntimeLayer = taskGraphAdmissionServiceLayer.pipe(
+  Layer.provide(computerCommandCallsRuntimeLayer),
+  Layer.provide(leadRuntimeLayer),
+  Layer.provide(spaceFolderRepositoryRuntimeLayer),
+  Layer.provide(outerComputerPairingRepositoryLayer),
   Layer.provideMerge(collectiveMembershipAuthorityRuntimeLayer),
   Layer.provideMerge(taskAuthorityRepositoryLayer),
   Layer.provideMerge(admitSubmissionCommandRuntimeLayer),
@@ -2748,8 +2759,13 @@ export function outerRuntimeServices(
           // cannot reach that construction boundary.
           Layer.provideMerge(executionSurfaceSelectionRuntimeLayer),
           Layer.provideMerge(taskSelectionLayer),
+          Layer.provideMerge(declaredJobHostLayer),
+          Layer.provideMerge(agentChildHostLayer),
           Layer.provideMerge(
-            taskPlacesLayer.pipe(Layer.provide(vmSetupRuntimeLayer)),
+            taskPlacesLayer.pipe(
+              Layer.provide(vmSetupRuntimeLayer),
+              Layer.provide(computerAwayRuntimeLayer),
+            ),
           ),
           Layer.provideMerge(appPlacesLayer),
           Layer.provideMerge(handlesLayer),
@@ -2827,6 +2843,18 @@ export function outerRuntimeServices(
           reconcileToolProgramsAtProductBoot(
             Effect.gen(function* () {
               const database = yield* SqliteGatewayDatabase
+              const folderRuntime = yield* SpaceFolderRuntimeService
+              const taskPlaces = yield* TaskPlaces
+              yield* handleFolderWithdrawals(database, (tasks) =>
+                Effect.gen(function* () {
+                  for (const taskId of tasks)
+                    yield* taskPlaces.closeTaskSessions(
+                      taskId,
+                      "Folder access in the Space changed.",
+                    )
+                  yield* folderRuntime.withdrawReleasedFolders(tasks)
+                }),
+              )
               yield* repairLegacyCollectiveOrder(database, journalRegistry)
               yield* repairSharedRoomOrder(database)
               const handedOver = yield* handOverRestoredComputer
@@ -2974,6 +3002,8 @@ export function outerRuntimeServices(
               yield* startEventSubscriptions.pipe(
                 Effect.provideService(EventSources, yield* mcpEventSources),
               )
+              yield* startVolumeReplication(reconcileVolumeCleanup)
+              yield* installDeclaredJobs
               yield* startAlwaysOnRunning
               yield* startTaskRest
               yield* startCarryUpkeep

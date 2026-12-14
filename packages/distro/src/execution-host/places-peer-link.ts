@@ -1,3 +1,4 @@
+import { commandAdoptionKey } from "#outer/task/core/command-child"
 import { LeadChannelEndpoint } from "#outer/lead/lead-channel-end"
 import { activeOfflineBirth } from "#outer/lead/offline-task"
 import { personRef } from "@outer/gate/contracts/context-identity"
@@ -218,8 +219,28 @@ const CHANGING_OPERATIONS: ReadonlySet<string> = new Set([
   "process.stop",
 ])
 
+export const commandTransferOperation = (action: PlacePeerAction) => {
+  if (action.kind !== "call" || action.receiptAttemptId !== undefined)
+    return undefined
+  const operation = action.operation
+  if (!("processId" in operation)) return undefined
+  const key = operation.processId
+  if (!commandAdoptionKey(key) || key.split(":").length !== 4) return undefined
+  if (operation.kind === "process.stop")
+    return action.toolCallId === "stop-" + key
+      ? { kind: "process.stop" as const, processId: key }
+      : undefined
+  if (
+    operation.kind !== "process.output" &&
+    operation.kind !== "process.status"
+  )
+    return undefined
+  return action.toolCallId === "follow-" + key ? operation : undefined
+}
+
 export const changesWork = (action: PlacePeerAction) =>
   startsWork(action) ||
+  commandTransferOperation(action) !== undefined ||
   (action.kind === "call" && CHANGING_OPERATIONS.has(action.operation.kind))
 
 const ANSWERED_WITHIN = Duration.sum(

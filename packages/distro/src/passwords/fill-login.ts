@@ -626,7 +626,7 @@ export function fillLogin<E>(input: {
     if (placeId === undefined)
       return yield* refused(
         "invalid_request",
-        "This Task has no place in use to type in; name one with place.",
+        "This Task has no default Place to type in; name one with place.",
       )
     const { name: placeName, spoken: placeSpoken } = yield* placeRefOf(
       places,

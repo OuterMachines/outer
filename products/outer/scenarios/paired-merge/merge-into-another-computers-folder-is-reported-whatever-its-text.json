@@ -96,9 +96,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; mkdir -p temporary/mk-repo && cd temporary/mk-repo && echo one > a.txt && git init -q -b main . && git add a.txt && git -c user.name=person -c user.email=person@example.invalid commit -q -m seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; mkdir -p temporary/mk-repo && cd temporary/mk-repo && echo one > a.txt && git init -q -b main . && git add a.txt && git -c user.name=person -c user.email=person@example.invalid commit -q -m seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -318,11 +322,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "mk-repo/key-note.txt",
-              "text": "the key is sk-ant-merged-into-second-0123456789\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "mk-repo/key-note.txt",
+                "text": "the key is sk-ant-merged-into-second-0123456789\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -347,7 +355,12 @@
         "match": {
           "messageIncludes": [
             "[mk-task]",
-            "mk-repo/key-note.txt on your own branch"
+            "status: completed",
+            "\"path\": \"mk-repo/key-note.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"mk-repo\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 48"
           ]
         },
         "timeoutMs": 20000
@@ -371,9 +384,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -396,7 +411,12 @@
           "$binding": "mk-task"
         },
         "match": {
-          "messageIncludes": ["[mk-task]", "Merged your changes into mk-repo"]
+          "messageIncludes": [
+            "[mk-task]",
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"mk-repo\""
+          ]
         },
         "timeoutMs": 30000
       },
@@ -419,29 +439,27 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": {
-                "$concat": [
-                  "git -C ",
-                  {
-                    "$binding": "mk-folder"
-                  },
-                  " log --format=%s -- key-note.txt | wc -l | tr -d ' ' | sed 's/^/commits=/;s/$/=counted/' && grep -cxF 'the key is sk-ant-merged-into-second-0123456789' ",
-                  {
-                    "$binding": "mk-folder"
-                  },
-                  "/key-note.txt | sed 's/^/note=/;s/$/=as-written/'"
-                ]
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "git -C ",
+                    { "$binding": "mk-folder" },
+                    " log --format=%s -- key-note.txt | wc -l | tr -d ' ' | sed 's/^/commits=/;s/$/=counted/' && grep -cxF 'the key is sk-ant-merged-into-second-0123456789' ",
+                    { "$binding": "mk-folder" },
+                    "/key-note.txt | sed 's/^/note=/;s/$/=as-written/'"
+                  ]
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
               },
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "yield_time_ms": 15000
             }
           }
         ]

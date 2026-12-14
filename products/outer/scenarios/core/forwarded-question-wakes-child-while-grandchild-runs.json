@@ -64,22 +64,26 @@
         "requestId": { "$binding": "fq-root-first" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "sim",
-                  "goal": {
-                    "statement": "Start a mobile grandchild Task and ask whether to run detached. [fq-child]",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "sim",
+                    "goal": {
+                      "statement": "Start a mobile grandchild Task and ask whether to run detached. [fq-child]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -147,42 +151,50 @@
         "requestId": { "$binding": "fq-child-first" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "mobile",
-                  "goal": {
-                    "statement": "Run the slow mobile work. [fq-grandchild]",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "mobile",
+                    "goal": {
+                      "statement": "Run the slow mobile work. [fq-grandchild]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           },
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "text": "Should I run the dev server detached?",
-              "question": {
-                "prompt": "Run the dev server detached?",
-                "fields": [
-                  {
-                    "kind": "choice",
-                    "id": "mode",
-                    "label": "Mode",
-                    "options": [
-                      { "id": "detached", "label": "Run it detached" },
-                      { "id": "attached", "label": "Keep it attached" }
-                    ]
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Should I run the dev server detached?",
+                "question": {
+                  "prompt": "Run the dev server detached?",
+                  "fields": [
+                    {
+                      "kind": "choice",
+                      "id": "mode",
+                      "label": "Mode",
+                      "options": [
+                        { "id": "detached", "label": "Run it detached" },
+                        { "id": "attached", "label": "Keep it attached" }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -317,12 +329,14 @@
         "requestId": { "$binding": "fq-root-sees-question" },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "text": "Forwarding the simulator's question.",
-              "question": {
-                "passOn": { "$binding": "fq-asked" }
-              }
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Forwarding the simulator's question.",
+                "question": { "passOn": { "$binding": "fq-asked" } }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -336,7 +350,12 @@
         "kind": "model",
         "taskId": { "$binding": "fq-root" },
         "match": {
-          "messageIncludes": ["showed the person what was asked"],
+          "messageIncludes": [
+            "status: completed",
+            "\"kind\": \"message_sent\"",
+            "\"requestTaskId\":",
+            "\"replayed\": false"
+          ],
           "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000

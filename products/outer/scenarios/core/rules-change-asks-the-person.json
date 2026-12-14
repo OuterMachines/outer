@@ -112,10 +112,14 @@
         "requestId": { "$binding": "ra-write-checked-out" },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/.outer/instructions.md",
-              "content": "Keep every answer to one short sentence. [rules-ask]\n"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/.outer/instructions.md",
+                "content": "Keep every answer to one short sentence. [rules-ask]\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

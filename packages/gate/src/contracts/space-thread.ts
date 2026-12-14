@@ -426,6 +426,10 @@ export type SpaceThreadAskRequest = Schema.Schema.Type<
 
 export const SpaceThreadAskLineageSchema = Schema.Struct({
   interactionRequestId: GatewayNonEmptyStringSchema,
+  requestTaskId: Schema.optional(GatewayNonEmptyStringSchema).annotate({
+    description:
+      "The request Task holding this ask, matching message.request on the send_message that asked or passed it on.",
+  }),
   rootRef: TaskRefSchema,
   taskRef: TaskRefSchema,
   evidenceRefs: Schema.NonEmptyArray(TaskEvidenceRefSchema),

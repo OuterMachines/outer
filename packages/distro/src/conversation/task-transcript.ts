@@ -1,3 +1,5 @@
+import type { JobItem, JobPage } from "#outer/conversation/job-transcript"
+import { Struct } from "effect"
 import { withoutHarnessEchoes } from "#outer/conversation/harness-echoes"
 import { and, eq, inArray } from "drizzle-orm"
 import {
@@ -22,6 +24,7 @@ import {
   type ConversationItem,
   type ConversationPlace,
   ConversationReader,
+  orderConversation,
   type ConversationThread,
   conversationItemTaskId,
   type ThreadCursor,
@@ -51,6 +54,7 @@ import * as Base64Url from "effect/encoding/Base64Url"
 type Lookup<V> = Pick<ReadonlyMap<string, V>, "get" | "has">
 
 type Joined = {
+  readonly showProgram?: boolean
   readonly turnOfEntry: Lookup<string>
   readonly deliveredAs: Lookup<string>
   readonly quotable: Lookup<string>
@@ -184,7 +188,10 @@ function viewItem(
         disposition: item.value.disposition,
         durationMs: item.value.durationMs,
         inputs: item.inputs,
-        outputs: item.outputs,
+        outputs:
+          !joined.showProgram && item.outputs?.program
+            ? Struct.omit(item.outputs, ["program"])
+            : item.outputs,
       }
     case "rewound":
       return {
@@ -201,15 +208,20 @@ const waitingRefsPattern = new RegExp(
   "u",
 )
 
-const ThreadCursorSchema = Schema.Struct({
+const streamCursorFields = {
   streams: Schema.Record(Schema.String, Schema.String),
+  marks: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+}
+
+const ThreadCursorSchema = Schema.Struct({
+  ...streamCursorFields,
+  jobs: Schema.optional(Schema.Struct(streamCursorFields)),
   sent: Schema.NullOr(
     Schema.Struct({ authoredAt: Schema.String, entryId: Schema.String }),
   ),
   unseen: Schema.optional(
     Schema.String.check(Schema.isPattern(waitingRefsPattern)),
   ),
-  marks: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 })
 
 function waitingRefsOf(cursor: TranscriptCursor) {
@@ -290,7 +302,9 @@ const streamMarksOf = (streams: Readonly<Record<string, string>>) =>
     ),
   )
 
-const stillInPlace = (cursor: TranscriptCursor) =>
+const marksStillInPlace = (
+  cursor: Pick<TranscriptCursor, "streams" | "marks">,
+) =>
   Effect.gen(function* () {
     const marks = Object.entries(cursor.marks ?? {})
     if (marks.length === 0) return yield* Effect.void
@@ -310,6 +324,13 @@ const stillInPlace = (cursor: TranscriptCursor) =>
     }
     return yield* Effect.void
   })
+
+const stillInPlace = (cursor: TranscriptCursor) =>
+  cursor.jobs === undefined
+    ? marksStillInPlace(cursor)
+    : marksStillInPlace(cursor).pipe(
+        Effect.andThen(marksStillInPlace(cursor.jobs)),
+      )
 
 function decodeCursor(after: string) {
   return Effect.fromResult(Base64Url.decodeString(after)).pipe(
@@ -478,19 +499,24 @@ function windowOf(
   items: ReadonlyArray<ConversationItem>,
   window: TranscriptWindow | undefined,
   olderShown: boolean,
+  jobs: ReadonlyArray<JobItem> = [],
 ) {
   const index =
     revisited.length === 0 && window !== undefined
       ? itemsIndexOf(items)
       : undefined
-  const shown =
+  const conversation =
     index?.shown ??
     withoutHarnessEchoes([...revisited, ...items]).filter(shownConversationItem)
+  const shown =
+    jobs.length === 0
+      ? conversation
+      : orderConversation([...conversation, ...jobs])
   if (window === undefined) return { items: shown, earlier: undefined }
   const end =
     window.before === undefined
       ? shown.length
-      : index === undefined
+      : index === undefined || jobs.length > 0
         ? shown.findIndex((item) => item.entry.entryId === window.before)
         : (index.shownAt.get(window.before) ?? -1)
   if (end < 0) return undefined
@@ -502,13 +528,14 @@ function windowOf(
 }
 
 function taskTranscriptOf(input: {
+  readonly showProgram: boolean
   readonly rootId: string
   readonly taskId: string
   readonly thread: ConversationThread
   readonly threads: ReadonlyArray<ThreadSummary>
   readonly revisited: Revisited
   readonly cursor: string
-  readonly shown: ReadonlyArray<ConversationItem>
+  readonly shown: ReadonlyArray<ConversationItem | JobItem>
   readonly earlier: string | undefined
   readonly sendingTurns: ReadonlySet<string>
 }): TaskTranscript {
@@ -531,15 +558,26 @@ function taskTranscriptOf(input: {
     items: input.shown.flatMap((item) =>
       item.kind === "delivered"
         ? []
-        : [
-            viewItem(item, {
-              turnOfEntry,
-              deliveredAs,
-              quotable,
-              seenTurns,
-              sendingTurns: input.sendingTurns,
-            }),
-          ],
+        : item.kind === "job"
+          ? [
+              {
+                ...item.value,
+                entryRef: journalEntryEvidenceRef({
+                  taskId: item.value.taskId,
+                  entryId: item.entry.entryId,
+                }),
+              },
+            ]
+          : [
+              viewItem(item, {
+                showProgram: input.showProgram,
+                turnOfEntry,
+                deliveredAs,
+                quotable,
+                seenTurns,
+                sendingTurns: input.sendingTurns,
+              }),
+            ],
     ),
     threads: input.threads,
     cursor: input.cursor,
@@ -893,6 +931,7 @@ export function taskTranscript(input: {
     | undefined
   readonly threads?: ReadonlyArray<string> | undefined
   readonly readFor?: TaskReader
+  readonly includeJobs?: boolean
 }) {
   return Effect.gen(function* () {
     const conversations = yield* ConversationReader
@@ -948,6 +987,18 @@ export function taskTranscript(input: {
             waiting: [],
           }
         : yield* revisit({ place, thread, after, reader: input.reader })
+    const jobs =
+      (input.readFor === "person" || input.includeJobs === true) &&
+      input.reader.kind === "person" &&
+      place.owner.kind === "context_identity" &&
+      place.owner.contextIdentityId === input.reader.personId
+        ? yield* conversations.jobPage({
+            personId: input.reader.personId,
+            tasks: thread.tasks,
+            spaceId: place.spaceId,
+            after: after?.jobs?.streams,
+          })
+        : undefined
     const named = input.threads
     const anchoredTo =
       named === undefined
@@ -959,6 +1010,7 @@ export function taskTranscript(input: {
                 thread.items,
                 window,
                 tail?.olderShown ?? false,
+                jobs?.items,
               )?.items ?? []
             ).flatMap((item) =>
               item.kind === "turn"
@@ -980,6 +1032,12 @@ export function taskTranscript(input: {
                 )),
     })
     const read = yield* transcriptOfThread({
+      jobs,
+      showProgram:
+        input.readFor === "person" &&
+        input.reader.kind === "person" &&
+        place.owner.kind === "context_identity" &&
+        place.owner.contextIdentityId === input.reader.personId,
       rootId: place.rootId,
       taskId: input.taskId,
       thread,
@@ -1031,6 +1089,8 @@ export function taskTranscript(input: {
 }
 
 function transcriptOfThread(input: {
+  readonly jobs: JobPage | undefined
+  readonly showProgram: boolean
   readonly rootId: string
   readonly taskId: string
   readonly thread: ConversationThread
@@ -1043,10 +1103,19 @@ function transcriptOfThread(input: {
   return Effect.gen(function* () {
     const { thread, revisited } = input
     const next = nextCursor({ thread, after: input.after, revisited })
+    const jobHeads = input.jobs?.heads
     const cursor = Base64Url.encode(
       yield* Schema.encodeEffect(ThreadCursorJson)({
         ...next,
         marks: yield* streamMarksOf(next.streams),
+        ...(jobHeads && Object.keys(jobHeads).length > 0
+          ? {
+              jobs: {
+                streams: jobHeads,
+                marks: yield* streamMarksOf(jobHeads),
+              },
+            }
+          : {}),
       }),
     )
     const shown = windowOf(
@@ -1054,6 +1123,7 @@ function transcriptOfThread(input: {
       thread.items,
       input.window,
       input.olderShown,
+      input.jobs?.items,
     )
     if (shown === undefined)
       return yield* new ThreadCursorInvalid({
@@ -1094,6 +1164,7 @@ function transcriptOfThread(input: {
         sendingTurns.add(row.recordId)
     }
     return taskTranscriptOf({
+      showProgram: input.showProgram,
       rootId: input.rootId,
       taskId: input.taskId,
       thread,

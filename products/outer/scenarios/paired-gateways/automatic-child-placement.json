@@ -1,0 +1,1156 @@
+{
+  "id": "automatic-child-placement",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "Two paired Gateways have separate sandboxed Places in the same Space and share the scripted model server."
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A parent starts two independent children on distinct computers. A queued child loses an inherited handle before starting. Its parent sees one failure and one success for each sibling, including the next child that takes a free slot."
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "ach-second-attached",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 22500,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/0/placeId"
+    },
+    {
+      "id": "ach-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "automatic-children",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "parent",
+                "goal": {
+                  "statement": "Coordinate four short independent reviews.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-request",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ach-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "retain": "/attempt/number"
+    },
+    {
+      "id": "ach-delegate-held-review",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-parent-request"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { await tools.swarm.feed_create({label:'Review feed', mode:'pull_only'}); return tools.tasks.spawn({goal:'Review the outline.',key:'outline',placement:'auto'}) }",
+              "yield_time_ms": 18000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-after-outline",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "match": {
+          "messageIncludes": ["status: completed"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-outline",
+      "operation": "api.invoke",
+      "retain": "/0/taskId",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ach-parent"
+            }
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Review the outline."
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-outline-request",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-outline"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-outline-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ach-outline"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "retain": "/attempt/number"
+    },
+    {
+      "id": "ach-delegate-two-reviews",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-parent-after-outline"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { await tools.tasks.create({key:'links',nodes:[{key:'links',goal:{statement:'Review the links.',details:null},resultsTo:'creator',handles:{inherit:false},placement:'auto'}]}); return tools.tasks.spawn({goal:'Review the feed.',key:'feed',placement:'auto'}) }",
+              "yield_time_ms": 18000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-after-feed",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-links",
+      "operation": "api.invoke",
+      "retain": "/0/taskId",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ach-parent"
+            }
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Review the links."
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-feed",
+      "operation": "api.invoke",
+      "retain": "/0/taskId",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ach-parent"
+            }
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Review the feed."
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/attempts",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-links-request",
+      "operation": "wait",
+      "gateway": "second",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-links"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-links-running",
+      "operation": "inspect",
+      "gateway": "second",
+      "input": {
+        "taskId": {
+          "$binding": "ach-links"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "retain": "/attempt/number"
+    },
+    {
+      "id": "ach-withdraw-feed-and-submit-next",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-parent-after-feed"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { const list = await tools.swarm.feed_list({}); const {feedId} = JSON.parse(list.content[0].text).feeds[0]; await tools.swarm.feed_detach({feed:feedId}); const same = await tools.tasks.spawn({goal:'Review the feed.',key:'feed',placement:'auto'}); if (same.taskId !== input) throw Error('Child identity changed'); return tools.tasks.spawn({goal:'Review the notes.',key:'notes',placement:'auto'}) }",
+              "input": {
+                "$binding": "ach-feed"
+              },
+              "yield_time_ms": 18000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-after-notes",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-notes",
+      "operation": "api.invoke",
+      "retain": "/0/taskId",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ach-parent"
+            }
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Review the notes."
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/attempts",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-feed-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ach-feed"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "failed"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/kind",
+          "expect": {
+            "equals": "failed"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/refusalCode",
+          "expect": {
+            "equals": "child_authority_changed"
+          }
+        },
+        {
+          "pointer": "/settlement/terminalOutcome/summary",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "retain": "/settlement/terminalOutcome/refusalCode"
+    },
+    {
+      "id": "ach-links-respond",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-links-request"
+        },
+        "actions": [
+          {
+            "say": "links delivered."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-links-done",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ach-links"
+        },
+        "timeoutMs": 18000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "ach-notes-request",
+      "operation": "wait",
+      "gateway": "second",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-notes"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-notes-running",
+      "operation": "inspect",
+      "gateway": "second",
+      "input": {
+        "taskId": {
+          "$binding": "ach-notes"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "retain": "/attempt/number"
+    },
+    {
+      "id": "ach-notes-respond",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-notes-request"
+        },
+        "actions": [
+          {
+            "say": "notes delivered."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-notes-done",
+      "operation": "wait",
+      "gateway": "second",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ach-notes"
+        },
+        "timeoutMs": 18000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "ach-outline-respond",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-outline-request"
+        },
+        "actions": [
+          {
+            "say": "outline delivered."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-outline-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ach-outline"
+        },
+        "timeoutMs": 18000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "ach-exact-children",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ach-parent"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 5
+          }
+        }
+      ],
+      "retain": "/0/taskId"
+    },
+    {
+      "id": "ach-collect-once",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-parent-after-notes"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { const results = []; for await (const item of tools.tasks.asCompleted(input)) results.push(item); if (new Set(results.map(item => item.taskId)).size !== 4 || results.length !== 4 || results.some(item => item.outcome !== (item.taskId === input[2].taskId ? 'failed' : 'succeeded'))) throw Error('Unexpected child outcomes'); return results.map(item => item.outcome).sort().join(',') }",
+              "input": [
+                {
+                  "taskId": {
+                    "$binding": "ach-outline"
+                  },
+                  "key": "outline"
+                },
+                {
+                  "taskId": {
+                    "$binding": "ach-links"
+                  },
+                  "key": "links"
+                },
+                {
+                  "taskId": {
+                    "$binding": "ach-feed"
+                  },
+                  "key": "feed"
+                },
+                {
+                  "taskId": {
+                    "$binding": "ach-notes"
+                  },
+                  "key": "notes"
+                },
+                {
+                  "taskId": {
+                    "$binding": "ach-feed"
+                  },
+                  "key": "feed"
+                }
+              ],
+              "yield_time_ms": 18000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-outcomes",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "match": {
+          "messageIncludes": ["failed,succeeded,succeeded,succeeded"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-receive-final-updates",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          },
+          {
+            "id": "automatic-child-updates",
+            "match": {
+              "messageIncludes": ["Coordinate four short independent reviews."]
+            },
+            "actions": [
+              {
+                "say": "All child outcomes recorded."
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-respond",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-parent-outcomes"
+        },
+        "actions": [
+          {
+            "say": "Three reviews finished and one lost the feed before it started."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "timeoutMs": 18000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "ach-restore-model-rules",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": {
+              "$binding": "harness",
+              "pointer": "/compaction/rule"
+            },
+            "match": {
+              "$binding": "harness",
+              "pointer": "/compaction/request"
+            },
+            "actions": [
+              {
+                "say": {
+                  "$binding": "harness",
+                  "pointer": "/compaction/reply"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 1
+          }
+        },
+        {
+          "pointer": "/appliesTo",
+          "expect": {
+            "equals": "future_requests"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -44,7 +44,7 @@ export const orderSpaces = <Item extends { readonly id: string }>(input: {
     ...input.items
       .filter((item) => item.id !== input.pinned)
       .map((item, position) => ({ item, position }))
-      .toSorted(
+      .sort(
         (left, right) =>
           rank(left.item) - rank(right.item) || left.position - right.position,
       )

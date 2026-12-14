@@ -16,6 +16,7 @@ const APP_SETTINGS_PAGE_SECTIONS = [
   "accounts",
   "computers",
   "keyboard",
+  "developer",
   "settings",
   "providers",
   "usage",
@@ -143,6 +144,10 @@ export const APP_SETTINGS_SEARCH_INDEX = {
     { id: "release-server", title: "Release server" },
     { id: "reset-data", title: "Reset data" },
   ],
+  developer: [
+    { id: "developer-mode", title: "Developer mode" },
+    { id: "trace-export", title: "OpenTelemetry trace export (OTLP)" },
+  ],
   appearance: [
     { id: "appearance", title: "Appearance" },
     { id: "light-profile", title: "Light profile" },
@@ -240,6 +245,62 @@ const AppSettingsGeneralSchema = Schema.Struct({
   updateChannel: AppSettingsUpdateChannelSchema,
 })
 
+const traceProtocol = Schema.Literals(["http/protobuf", "http/json"])
+
+export function validCollectorEndpoint(value: string) {
+  if (!URL.canParse(value) || /[?#\\\s]/u.test(value)) return false
+  const url = new URL(value)
+  return (
+    !url.username &&
+    !url.password &&
+    (url.protocol === "https:" ||
+      (url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+  )
+}
+
+const developerFields = {
+  enabled: Schema.Boolean,
+  exportTraces: Schema.Boolean,
+  traceScope: Schema.optional(Schema.Literals(["agents", "all"])),
+  endpoint: Schema.String.check(Schema.isMaxLength(2048)),
+  protocol: traceProtocol,
+  revision: Schema.String,
+}
+
+const validDeveloperSettings = (settings: {
+  readonly enabled: boolean
+  readonly exportTraces: boolean
+  readonly endpoint: string
+}) =>
+  (!settings.exportTraces || settings.enabled) &&
+  (settings.endpoint === ""
+    ? !settings.exportTraces
+    : validCollectorEndpoint(settings.endpoint))
+
+const DeveloperPatchSchema = Schema.Struct({
+  ...developerFields,
+  bearerToken: Schema.optional(
+    Schema.NullOr(
+      Schema.String.check(
+        Schema.isMaxLength(8192),
+        Schema.isPattern(/^[!-~]+$/u),
+      ),
+    ),
+  ),
+}).check(Schema.makeFilter(validDeveloperSettings))
+
+export const StoredDeveloperSettingsSchema = Schema.Struct({
+  ...developerFields,
+  encryptedToken: Schema.optional(NonEmptyString),
+}).check(Schema.makeFilter(validDeveloperSettings))
+
+const DeveloperSettingsSchema = Schema.Struct({
+  ...developerFields,
+  hasToken: Schema.Boolean,
+  host: Schema.Literals(["desktop", "workspace", "environment"]),
+})
+
 export const AppSettingsGeneralPatchSchema = Schema.Struct({
   launchAtLogin: Schema.optional(Schema.Boolean),
   menuBar: Schema.optional(Schema.Boolean),
@@ -247,6 +308,7 @@ export const AppSettingsGeneralPatchSchema = Schema.Struct({
   updateChannel: Schema.optional(AppSettingsUpdateChannelSchema),
   releaseServerAddress: Schema.optional(NonEmptyString),
   serveWebApp: Schema.optional(Schema.Boolean),
+  developer: Schema.optional(DeveloperPatchSchema),
 })
 export type AppSettingsGeneralPatch = typeof AppSettingsGeneralPatchSchema.Type
 
@@ -258,6 +320,7 @@ export const AppSettingsRecordSchema = Schema.Struct({
     description: Schema.String,
   }),
   general: AppSettingsGeneralSchema,
+  developer: Schema.optional(DeveloperSettingsSchema),
   editableFields: Schema.optional(
     Schema.Array(
       Schema.Literals([
@@ -314,6 +377,10 @@ export const APP_SETTINGS_SECTION_COPY = {
   general: {
     title: "General",
     description: "Startup, application behavior, and system preferences.",
+  },
+  developer: {
+    title: "Developer",
+    description: "Configure diagnostics and trace export for this computer.",
   },
   voice: {
     title: "Voice & audio",

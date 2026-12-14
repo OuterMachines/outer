@@ -879,6 +879,349 @@ async function loadBashParser(): Promise<Parser> {
   return parser
 }
 
+export interface ShellRmInvocation {
+  readonly startIndex: number
+  readonly text: string
+  readonly cwd: string | null
+  readonly words: ReadonlyArray<string | null>
+}
+
+export interface ShellRmInspection {
+  readonly disallowedEnvMutation: boolean
+  readonly invocations: ReadonlyArray<ShellRmInvocation>
+}
+
+const PROTECTED_SCRATCH_VARIABLES = new Set([
+  "TMPDIR",
+  "OUTER_TASK_TEMPORARY",
+  "TMP",
+  "TEMP",
+  "HOME",
+  "CDPATH",
+])
+
+const CWD_MUTATING_BUILTINS = new Set(["cd", "pushd", "popd"])
+
+function commandBaseName(word: string) {
+  const slash = word.lastIndexOf("/")
+  return slash === -1 ? word : word.slice(slash + 1)
+}
+
+function isProtectedVarAssignment(node: Node): boolean {
+  if (node.type === "variable_assignment") {
+    const name = node.childForFieldName("name")?.text
+    return name !== undefined && PROTECTED_SCRATCH_VARIABLES.has(name)
+  }
+  if (node.type === "declaration_command" || node.type === "unset_command") {
+    for (const child of node.namedChildren) {
+      if (child === null) continue
+      const candidate =
+        child.type === "variable_assignment"
+          ? child.childForFieldName("name")?.text
+          : child.type === "variable_name" || child.type === "word"
+            ? child.text.split("=")[0]
+            : undefined
+      if (candidate !== undefined && PROTECTED_SCRATCH_VARIABLES.has(candidate))
+        return true
+    }
+  }
+  return false
+}
+
+function expandScratchWord(
+  node: Node,
+  envValues: Readonly<Record<string, string>>,
+): string | null {
+  if (node.type === "word" || node.type === "number") {
+    if (
+      node.namedChildCount > 0 ||
+      node.text.startsWith("=") ||
+      /[{}*?[\]\\~^$`]/u.test(node.text)
+    )
+      return null
+    return node.text
+  }
+  if (node.type === "raw_string")
+    return node.text.startsWith("'") && node.text.endsWith("'")
+      ? node.text.slice(1, -1)
+      : null
+  if (node.type === "simple_expansion") {
+    const variable = node.firstNamedChild
+    if (variable?.type !== "variable_name") return null
+    const value = envValues[variable.text]
+    return value !== undefined && !/[\s\0]/u.test(value) ? value : null
+  }
+  if (node.type === "expansion") {
+    if (node.namedChildCount !== 1) return null
+    const variable = node.firstNamedChild
+    if (variable?.type !== "variable_name") return null
+    const value = envValues[variable.text]
+    return value !== undefined && !/[\s\0]/u.test(value) ? value : null
+  }
+  if (node.type === "string") {
+    if (!node.text.startsWith('"') || !node.text.endsWith('"')) return null
+    let result = ""
+    for (const part of node.namedChildren) {
+      if (part === null) return null
+      if (part.type === "string_content") {
+        if (/\\[$`"\\\n]|[$`]/u.test(part.text)) return null
+        result += part.text
+        continue
+      }
+      if (part.type === "simple_expansion" || part.type === "expansion") {
+        const variable = part.firstNamedChild
+        if (
+          variable?.type !== "variable_name" ||
+          (part.type === "expansion" && part.namedChildCount !== 1)
+        )
+          return null
+        const value = envValues[variable.text]
+        if (value === undefined || value.includes("\0")) return null
+        result += value
+        continue
+      }
+      return null
+    }
+    return result
+  }
+  if (node.type === "concatenation") {
+    let result = ""
+    for (const part of node.namedChildren) {
+      const expanded = part === null ? null : expandScratchWord(part, envValues)
+      if (expanded === null) return null
+      result += expanded
+    }
+    if (result.length === 0 || result.startsWith("~")) return null
+    return result
+  }
+  return null
+}
+
+function commandExpandedWords(
+  node: Node,
+  envValues: Readonly<Record<string, string>>,
+): Array<string | null> {
+  const words: Array<string | null> = []
+  for (const child of node.namedChildren) {
+    if (child === null || skippedPartChildren.has(child.type)) continue
+    if (isAdjacentRedirectFd(node, child)) continue
+    if (child.type === "command_name") {
+      const name = child.namedChild(0)
+      words.push(name === null ? null : expandScratchWord(name, envValues))
+      continue
+    }
+    words.push(expandScratchWord(child, envValues))
+  }
+  return words
+}
+
+function resolveCdTarget(
+  words: ReadonlyArray<string | null>,
+  cwd: string | null,
+): string | null {
+  let target: string | undefined
+  let pastOptions = false
+  for (const word of words.slice(1)) {
+    if (word === null) return null
+    if (!pastOptions && word === "--") {
+      pastOptions = true
+      continue
+    }
+    if (!pastOptions && (word === "-L" || word === "-P" || word === "-e"))
+      continue
+    if (!pastOptions && word.startsWith("-") && word !== "-") return null
+    if (target !== undefined) return null
+    target = word
+  }
+  if (target === undefined || target.length === 0 || target === "-") return null
+  if (target.split("/").includes("..")) return null
+  if (path.isAbsolute(target)) return path.resolve(target)
+  return cwd === null ? null : path.resolve(cwd, target)
+}
+
+function collectRmCommandsOf(
+  tree: Tree,
+  initialCwd: string | null,
+  envValues: Readonly<Record<string, string>>,
+): ShellRmInspection {
+  for (const assignment of tree.rootNode.descendantsOfType([
+    "variable_assignment",
+    "declaration_command",
+    "unset_command",
+    "function_definition",
+  ])) {
+    if (
+      assignment !== null &&
+      (assignment.type === "function_definition" ||
+        isProtectedVarAssignment(assignment))
+    )
+      return { disallowedEnvMutation: true, invocations: [] }
+  }
+  for (const cmd of tree.rootNode.descendantsOfType("command")) {
+    if (cmd === null) continue
+    const nameNode = cmd.childForFieldName("name")?.firstNamedChild
+    if (nameNode?.text === "alias")
+      return { disallowedEnvMutation: true, invocations: [] }
+    if (
+      nameNode !== null &&
+      nameNode !== undefined &&
+      commandBaseName(nameNode.text) === "env"
+    ) {
+      for (const child of cmd.namedChildren) {
+        if (child === null || child.type === "command_name") continue
+        const eq = child.text.indexOf("=")
+        if (
+          eq > 0 &&
+          PROTECTED_SCRATCH_VARIABLES.has(
+            child.text.slice(0, eq).replace(/^['"]/u, ""),
+          )
+        )
+          return { disallowedEnvMutation: true, invocations: [] }
+      }
+    }
+  }
+
+  type WalkOutcome = {
+    readonly cwdAfter: string | null
+    readonly touchedCwd: boolean
+  }
+
+  const invocations: Array<ShellRmInvocation> = []
+
+  const walk = (node: Node, cwd: string | null): WalkOutcome => {
+    if (node.type === "program" || node.type === "compound_statement") {
+      let currentCwd = cwd
+      let anyTouched = false
+      for (const child of node.namedChildren) {
+        if (child === null) continue
+        const res = walk(child, currentCwd)
+        if (res.touchedCwd) {
+          anyTouched = true
+          currentCwd = null
+        } else currentCwd = res.cwdAfter
+      }
+      return { cwdAfter: currentCwd, touchedCwd: anyTouched }
+    }
+    if (node.type === "subshell") {
+      const inner = node.namedChildren.filter(
+        (child): child is Node => child !== null,
+      )
+      let currentCwd = cwd
+      for (const child of inner) {
+        const res = walk(child, currentCwd)
+        currentCwd = res.touchedCwd ? null : res.cwdAfter
+      }
+      return { cwdAfter: cwd, touchedCwd: false }
+    }
+    if (node.type === "redirected_statement") {
+      const body = node.childForFieldName("body")
+      return body === null
+        ? { cwdAfter: cwd, touchedCwd: false }
+        : walk(body, cwd)
+    }
+    if (node.type === "list") {
+      const named = node.namedChildren.filter(
+        (child): child is Node => child !== null,
+      )
+      const left = named[0]
+      const right = named[1]
+      if (left === undefined || right === undefined)
+        return { cwdAfter: null, touchedCwd: true }
+      let op = ""
+      for (const child of node.children) {
+        if (
+          child !== null &&
+          !child.isNamed &&
+          child.startIndex >= left.endIndex &&
+          child.endIndex <= right.startIndex
+        ) {
+          op = child.type
+          break
+        }
+      }
+      const leftRes = walk(left, cwd)
+      if (op === "&&") {
+        const rightRes = walk(right, leftRes.cwdAfter)
+        return {
+          cwdAfter: rightRes.cwdAfter,
+          touchedCwd: leftRes.touchedCwd || rightRes.touchedCwd,
+        }
+      }
+      const rightStartCwd =
+        op === "||" && !leftRes.touchedCwd
+          ? cwd
+          : op === ";" && !leftRes.touchedCwd
+            ? cwd
+            : null
+      const rightRes = walk(right, rightStartCwd)
+      return {
+        cwdAfter: null,
+        touchedCwd: leftRes.touchedCwd || rightRes.touchedCwd || op === "&",
+      }
+    }
+    if (node.type === "command") {
+      const words = commandExpandedWords(node, envValues)
+      const first = words[0]
+      const base =
+        first === null || first === undefined
+          ? undefined
+          : commandBaseName(first)
+      if (base !== undefined && CWD_MUTATING_BUILTINS.has(base)) {
+        return {
+          cwdAfter: base === "cd" ? resolveCdTarget(words, cwd) : null,
+          touchedCwd: true,
+        }
+      }
+      if (
+        (base === "command" || base === "builtin") &&
+        typeof words[1] === "string" &&
+        CWD_MUTATING_BUILTINS.has(commandBaseName(words[1]))
+      ) {
+        const innerBase = commandBaseName(words[1])
+        return {
+          cwdAfter:
+            innerBase === "cd" ? resolveCdTarget(words.slice(1), cwd) : null,
+          touchedCwd: true,
+        }
+      }
+      if (base === "rm") {
+        invocations.push({
+          startIndex: node.startIndex,
+          text: node.text.trim(),
+          cwd,
+          words,
+        })
+      }
+      return { cwdAfter: cwd, touchedCwd: false }
+    }
+    let touched = false
+    for (const desc of node.descendantsOfType("command")) {
+      if (desc === null) continue
+      const res = walk(desc, null)
+      if (res.touchedCwd) touched = true
+    }
+    return { cwdAfter: null, touchedCwd: touched }
+  }
+
+  walk(tree.rootNode, initialCwd)
+  return { disallowedEnvMutation: false, invocations }
+}
+
+export function inspectShellRmCommands(
+  script: string,
+  input: {
+    readonly initialCwd: string | null
+    readonly envValues: Readonly<Record<string, string>>
+  },
+): Promise<ShellRmInspection | null> {
+  return withShellTree(
+    script,
+    readWithoutErrors((tree) =>
+      collectRmCommandsOf(tree, input.initialCwd, input.envValues),
+    ),
+  )
+}
+
 export function __resetBashScannerForTests(): void {
   parserLoader = loadBashParser
   parserPromise = undefined

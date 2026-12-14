@@ -91,7 +91,10 @@
         },
         "match": {
           "messageIncludes": ["[rt]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 8000
       },
@@ -114,9 +117,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Echo\", \"--keep-open\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rex-place-hello-$((6*7))\"] })); await call('waited', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"wait\", \"block\": \"Echo\", \"for\": \"10s\"})); await call('screen', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"capture\", \"block\": \"Echo\", \"trim\": true})); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.rex.rex({ args: [\"run\", \"--label\", \"Echo\", \"--keep-open\", \"--focus=false\", \"--\", \"sh\", \"-c\", \"echo rex-place-hello-$((6*7))\"] })); await call('waited', () => tools.rex.rex_look({\"op\": \"wait\", \"block\": \"Echo\", \"for\": \"10s\"})); await call('screen', () => tools.rex.rex_look({\"op\": \"capture\", \"block\": \"Echo\", \"trim\": true})); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]

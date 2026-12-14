@@ -191,6 +191,7 @@ const RawStoredServerProfileSchema = Schema.Struct({
 type RawStoredServerProfile = typeof RawStoredServerProfileSchema.Type
 
 const RawServerSettingsSchema = Schema.Struct({
+  developer: Schema.optional(Schema.Json),
   webAppServingEnabled: Schema.optional(Schema.Boolean),
   localPort: Schema.optional(Schema.Number),
   localToken: Schema.optional(Schema.NullOr(Schema.String)),

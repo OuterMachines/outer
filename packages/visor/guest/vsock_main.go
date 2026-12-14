@@ -11,6 +11,12 @@ func runVsock(arguments []string, extension *Extension) error {
 	if runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64" {
 		return errInvalidConfiguration
 	}
+	if len(arguments) == 5 && arguments[1] == "--listen-unix" && arguments[3] == "--runtime-root" {
+		return runGuestSocket(arguments[2], arguments[4], extension)
+	}
+	if len(arguments) == 5 && arguments[1] == "--listen-tcp" && arguments[3] == "--runtime-root" {
+		return runGuestTCP(arguments[2], arguments[4], extension)
+	}
 	config, err := parseConfiguration(arguments)
 	if err != nil {
 		return err

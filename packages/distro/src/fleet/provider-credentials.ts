@@ -1,3 +1,4 @@
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { durableIdentityBase64Url } from "#outer/crypto/hash"
 import { OuterUsersRepository } from "#outer/users/repository"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
@@ -10,7 +11,11 @@ import {
 } from "@outer/services/secret-store"
 import { Effect, Option, Redacted, Schema, Semaphore } from "effect"
 import { carryOverPluginAccount } from "#outer/plugins/plugin-accounts"
-import { hostOwnerAccountSecret } from "#outer/plugins/host-owner-account"
+import {
+  hostOwnerAccountSecret,
+  hostOwnerPluginOptions,
+  type HostAccountPluginOptions,
+} from "#outer/plugins/host-owner-account"
 import { activeInfrastructureHostProviders } from "#outer/fleet/installed-infrastructure-host-provider"
 import { PluginContributionIndex } from "#outer/plugins/contribution-index"
 import { readPluginArtifact } from "#outer/plugins/artifact-reader"
@@ -115,8 +120,8 @@ export const hostPersonPluginAccountSecrets = Effect.gen(function* () {
     yield* Effect.context<
       Effect.Services<ReturnType<typeof hostOwnerAccountSecret>>
     >()
-  return (pluginId: string) =>
-    hostOwnerAccountSecret(pluginId).pipe(
+  return (pluginId: string, kindId?: string) =>
+    hostOwnerAccountSecret(pluginId, kindId).pipe(
       Effect.provide(services),
       Effect.mapError((cause) =>
         placeError({
@@ -126,6 +131,19 @@ export const hostPersonPluginAccountSecrets = Effect.gen(function* () {
         }),
       ),
     )
+})
+
+export const hostPersonPluginOptions: Effect.Effect<
+  (pluginId: string) => Effect.Effect<Option.Option<HostAccountPluginOptions>>,
+  never,
+  SqliteGatewayDatabase | OuterUsersRepository
+> = Effect.gen(function* () {
+  const services =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof hostOwnerPluginOptions>>
+    >()
+  return (pluginId: string) =>
+    hostOwnerPluginOptions(pluginId).pipe(Effect.provide(services))
 })
 
 const sshClientKeyProviderId = (providerId: string) =>

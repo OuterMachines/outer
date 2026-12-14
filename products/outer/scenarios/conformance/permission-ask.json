@@ -150,18 +150,25 @@
         "requestId": { "$binding": "ask-perm-after-edit" },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "cd '",
-                {
-                  "$binding": "ask-perm-running",
-                  "pointer": "/place/folder"
-                },
-                "/",
-                "folder",
-                "' && rm -f ask-check.old && uname -s > ",
-                "scenario-ask.txt"
-              ]
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "cd '",
+                    {
+                      "$binding": "ask-perm-running",
+                      "pointer": "/place/folder"
+                    },
+                    "/",
+                    "folder",
+                    "' && rm -f ask-check.old && uname -s > ",
+                    "scenario-ask.txt"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

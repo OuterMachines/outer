@@ -7,7 +7,7 @@ import {
 import { RunnerRpcRequestPayloadSchemaByMethod } from "@outer/services/sandbox"
 import { programToolCallId } from "@outer/services/tool"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, eq, isNull } from "drizzle-orm"
 import { Clock, DateTime, Effect, Option, Schema } from "effect"
 import {
   outerProgramReplayCalls,
@@ -130,6 +130,12 @@ function open(
         replay?.snapshotJson === null || replay?.snapshotJson === undefined
           ? Option.none()
           : decodeSnapshotOption(replay.snapshotJson)
+      if (replay?.snapshotJson != null && Option.isNone(decodedSnapshot))
+        return yield* Effect.fail(
+          new Error(
+            "This program snapshot needs review before it can be resumed.",
+          ),
+        )
       const opened: ProgramReplayResult = {
         operation: "open",
         recording: true,
@@ -211,30 +217,30 @@ export function handleRunnerProgramReplayRpc(
           return yield* Effect.fail(
             new Error("Only a program Task's own run is recorded."),
           )
-        yield* heldBy(authority)
-        yield* authority.database.db
-          .insert(outerProgramReplayCalls)
-          .values({
-            taskId: authority.taskId,
-            callIndex: request.call.index,
-            path: request.call.path,
-            inputDigest: request.call.inputDigest,
-            readingsJson: JSON.stringify(request.call.readings),
-            outcomeJson: null,
-          })
-          .onConflictDoUpdate({
-            target: [
-              outerProgramReplayCalls.taskId,
-              outerProgramReplayCalls.callIndex,
-            ],
-            set: {
-              path: request.call.path,
-              inputDigest: request.call.inputDigest,
-              readingsJson: JSON.stringify(request.call.readings),
-              outcomeJson: null,
-            },
-          })
-          .run()
+        yield* withSqliteTransaction(
+          Effect.gen(function* () {
+            yield* heldBy(authority)
+            const inserted = yield* authority.database.db
+              .insert(outerProgramReplayCalls)
+              .values({
+                taskId: authority.taskId,
+                callIndex: request.call.index,
+                path: request.call.path,
+                inputDigest: request.call.inputDigest,
+                readingsJson: JSON.stringify(request.call.readings),
+                outcomeJson: null,
+              })
+              .onConflictDoNothing()
+              .returning({ index: outerProgramReplayCalls.callIndex })
+              .get()
+            if (!inserted)
+              return yield* Effect.fail(
+                new Error("This program operation has already been admitted."),
+              )
+            return yield* Effect.void
+          }),
+          authority.database,
+        )
         const intended: ProgramReplayResult = { operation: "intend" }
         return intended
       }
@@ -243,17 +249,31 @@ export function handleRunnerProgramReplayRpc(
           return yield* Effect.fail(
             new Error("Only a program Task's own run is recorded."),
           )
-        yield* heldBy(authority)
-        yield* authority.database.db
-          .update(outerProgramReplayCalls)
-          .set({ outcomeJson: JSON.stringify(request.outcome) })
-          .where(
-            and(
-              eq(outerProgramReplayCalls.taskId, authority.taskId),
-              eq(outerProgramReplayCalls.callIndex, request.index),
-            ),
-          )
-          .run()
+        yield* withSqliteTransaction(
+          Effect.gen(function* () {
+            yield* heldBy(authority)
+            const updated = yield* authority.database.db
+              .update(outerProgramReplayCalls)
+              .set({ outcomeJson: JSON.stringify(request.outcome) })
+              .where(
+                and(
+                  eq(outerProgramReplayCalls.taskId, authority.taskId),
+                  eq(outerProgramReplayCalls.callIndex, request.index),
+                  isNull(outerProgramReplayCalls.outcomeJson),
+                ),
+              )
+              .returning({ index: outerProgramReplayCalls.callIndex })
+              .get()
+            if (!updated)
+              return yield* Effect.fail(
+                new Error(
+                  "This program operation is missing or already settled.",
+                ),
+              )
+            return yield* Effect.void
+          }),
+          authority.database,
+        )
         const settled: ProgramReplayResult = { operation: "settle" }
         return settled
       }
@@ -262,12 +282,21 @@ export function handleRunnerProgramReplayRpc(
           return yield* Effect.fail(
             new Error("Only a program Task's own run is recorded."),
           )
-        yield* heldBy(authority)
-        yield* authority.database.db
+        const saved = yield* authority.database.db
           .update(outerProgramReplays)
           .set({ snapshotJson: JSON.stringify(request.snapshot) })
-          .where(eq(outerProgramReplays.taskId, authority.taskId))
-          .run()
+          .where(
+            and(
+              eq(outerProgramReplays.taskId, authority.taskId),
+              eq(outerProgramReplays.attemptId, authority.attemptId),
+            ),
+          )
+          .returning({ attempt: outerProgramReplays.attemptId })
+          .get()
+        if (!saved)
+          return yield* Effect.fail(
+            new Error("Only the current Attempt can save a program snapshot."),
+          )
         const checkpointed: ProgramReplayResult = { operation: "checkpoint" }
         return checkpointed
       }

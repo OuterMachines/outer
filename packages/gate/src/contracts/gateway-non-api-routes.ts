@@ -482,6 +482,22 @@ export const GATEWAY_NON_API_ROUTES = [
       "A shared Space guest reads the live summary, display metadata, and current role of a shared Space room.",
   },
   {
+    id: "sharedSpaces.rooms.resources",
+    method: "GET",
+    path: "/gateway/v1/rooms/{spaceId}/resources",
+    surface: "peer",
+    purpose:
+      "A signed-in room member lists only the read-only Versioned Folder aliases the owner has explicitly shared.",
+  },
+  {
+    id: "sharedSpaces.rooms.resources.read",
+    method: "POST",
+    path: "/gateway/v1/rooms/{spaceId}/resources/read",
+    surface: "peer",
+    purpose:
+      "A room member reads one verified committed file under the current Space and provider grants.",
+  },
+  {
     id: "sharedSpaces.rooms.snapshots",
     method: "POST",
     path: "/gateway/v1/rooms/{spaceId}/snapshots",

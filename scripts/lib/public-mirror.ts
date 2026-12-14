@@ -51,6 +51,12 @@ export const CRYO_MIRROR_SOURCE: MirrorSource = {
   standalone: { rootTools: [] },
 }
 
+export const VOLUME_MIRROR_SOURCE: MirrorSource = {
+  subtree: "packages/volume",
+  ignoreFile: "packages/volume/.mirrorignore",
+  standalone: { rootTools: [] },
+}
+
 export const VISOR_MIRROR_SOURCE: MirrorSource = {
   subtree: "packages/visor",
   ignoreFile: "packages/visor/.mirrorignore",

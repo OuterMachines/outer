@@ -1,3 +1,10 @@
+import {
+  standaloneModules,
+  moduleHostFingerprint,
+  type CryoModuleGraph,
+  type CryoHostModules,
+} from "#cryo/modules"
+import type { CryoModulePlan } from "#cryo/module-plan"
 import { Schema } from "effect"
 import {
   buildWrappedProgramScript,
@@ -57,6 +64,8 @@ export interface CryoErrorDetail {
 
 export interface CryoRunOptions {
   readonly host?: CryoHostMap
+  readonly hostModules?: CryoHostModules
+  readonly input?: CryoJsonValue
   readonly filename?: string
   readonly maxMemoryBytes?: number
   readonly maxStackBytes?: number
@@ -608,76 +617,77 @@ async function driveSession(params: {
   }
 }
 
-export const Cryo = {
-  inspectSnapshot,
+async function startCryo(
+  code: string | CryoModuleGraph,
+  options: CryoRunOptions,
+): Promise<CryoResult> {
+  const filename = options.filename ?? "program.ts"
+  let wrapped: string | CryoModulePlan
+  try {
+    const catalog = flattenHostCatalog(options.host ?? {})
+    if (typeof code === "string") {
+      wrapped = buildWrappedProgramScript({
+        jsCode: prepareCryoSource(code, filename),
+        catalog,
+        initialStore: options.store,
+      })
+    } else {
+      if (options.allowEval)
+        throw new TypeError(
+          "Modules require dynamic code evaluation to be disabled",
+        )
+      wrapped = standaloneModules(code, {
+        catalog,
+        store: options.store,
+        hostModules: options.hostModules,
+        input: options.input,
+      })
+    }
+  } catch (err) {
+    return {
+      status: "error",
+      console: [],
+      activeCpuMs: 0,
+      memoryUsedBytes: 0,
+      linearMemoryBytes: 0,
+      faults: [],
+      error: {
+        name: err instanceof Error ? err.name : "SyntaxError",
+        message: err instanceof Error ? err.message : String(err),
+        code: "syntax",
+      },
+    }
+  }
 
-  async run(code: string, options: CryoRunOptions = {}): Promise<CryoResult> {
-    const filename = options.filename ?? "program.ts"
-    let jsCode: string
-    try {
-      jsCode = prepareCryoSource(code, filename)
-    } catch (err) {
+  let client: CryoWorkerClient | null = null
+  let initialState: WorkerVmState
+  try {
+    const created = await CryoWorkerClient.createFresh({
+      maxMemoryBytes: options.maxMemoryBytes,
+      maxStackBytes: options.maxStackBytes,
+      allowEval: options.allowEval,
+      maxConsoleBytes: options.maxConsoleBytes,
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+      wasmPath: options.wasmPath,
+    })
+    client = created.client
+    initialState = await client.eval(wrapped, filename)
+  } catch (err) {
+    const latest = client?.getState()
+    client?.close()
+    if (err instanceof CryoTimeoutError) {
       return {
         status: "error",
-        console: [],
-        activeCpuMs: 0,
-        memoryUsedBytes: 0,
-        linearMemoryBytes: 0,
+        console: latest?.consoleEntries ?? [],
+        activeCpuMs: err.activeCpuMs,
+        memoryUsedBytes: latest?.memoryUsedBytes ?? 0,
+        linearMemoryBytes: latest?.linearMemoryBytes ?? 0,
         faults: [],
-        error: {
-          name: err instanceof Error ? err.name : "SyntaxError",
-          message: err instanceof Error ? err.message : String(err),
-          code: "syntax",
-        },
+        error: { name: err.name, message: err.message, code: "timeout" },
       }
     }
-
-    const catalog = flattenHostCatalog(options.host ?? {})
-    const wrapped = buildWrappedProgramScript({
-      jsCode,
-      catalog,
-      initialStore: options.store,
-    })
-
-    let client: CryoWorkerClient | null = null
-    let initialState: WorkerVmState
-    try {
-      const created = await CryoWorkerClient.createFresh({
-        maxMemoryBytes: options.maxMemoryBytes,
-        maxStackBytes: options.maxStackBytes,
-        allowEval: options.allowEval,
-        maxConsoleBytes: options.maxConsoleBytes,
-        timeoutMs: options.timeoutMs,
-        signal: options.signal,
-        wasmPath: options.wasmPath,
-      })
-      client = created.client
-      initialState = await client.eval(wrapped, filename)
-    } catch (err) {
-      const latest = client?.getState()
-      client?.close()
-      if (err instanceof CryoTimeoutError) {
-        return {
-          status: "error",
-          console: latest?.consoleEntries ?? [],
-          activeCpuMs: err.activeCpuMs,
-          memoryUsedBytes: latest?.memoryUsedBytes ?? 0,
-          linearMemoryBytes: latest?.linearMemoryBytes ?? 0,
-          faults: [],
-          error: { name: err.name, message: err.message, code: "timeout" },
-        }
-      }
-      if (err instanceof CryoAbortedError) {
-        return {
-          status: "error",
-          console: latest?.consoleEntries ?? [],
-          activeCpuMs: latest?.activeCpuMs ?? 0,
-          memoryUsedBytes: latest?.memoryUsedBytes ?? 0,
-          linearMemoryBytes: latest?.linearMemoryBytes ?? 0,
-          faults: [],
-          error: { name: err.name, message: err.message, code: "aborted" },
-        }
-      }
+    if (err instanceof CryoAbortedError) {
       return {
         status: "error",
         console: latest?.consoleEntries ?? [],
@@ -685,23 +695,38 @@ export const Cryo = {
         memoryUsedBytes: latest?.memoryUsedBytes ?? 0,
         linearMemoryBytes: latest?.linearMemoryBytes ?? 0,
         faults: [],
-        error: {
-          name: err instanceof Error ? err.name : "Error",
-          message: err instanceof Error ? err.message : String(err),
-          code: "runtime",
-        },
+        error: { name: err.name, message: err.message, code: "aborted" },
       }
     }
-
-    if (options.onConsole) {
-      for (const entry of initialState.consoleEntries) {
-        options.onConsole(entry)
-      }
+    return {
+      status: "error",
+      console: latest?.consoleEntries ?? [],
+      activeCpuMs: latest?.activeCpuMs ?? 0,
+      memoryUsedBytes: latest?.memoryUsedBytes ?? 0,
+      linearMemoryBytes: latest?.linearMemoryBytes ?? 0,
+      faults: [],
+      error: {
+        name: err instanceof Error ? err.name : "Error",
+        message: err instanceof Error ? err.message : String(err),
+        code: "runtime",
+      },
     }
+  }
 
-    return driveSession({ client, initialState, options })
-  },
+  if (options.onConsole) {
+    for (const entry of initialState.consoleEntries) {
+      options.onConsole(entry)
+    }
+  }
 
+  return driveSession({ client, initialState, options })
+}
+
+export const Cryo = {
+  inspectSnapshot,
+  run: (code: string, options: CryoRunOptions = {}) => startCryo(code, options),
+  runModule: (graph: CryoModuleGraph, options: CryoRunOptions = {}) =>
+    startCryo(graph, options),
   async resume(
     snapshotBytes: Uint8Array,
     options: CryoResumeOptions = {},
@@ -709,7 +734,19 @@ export const Cryo = {
     let client: CryoWorkerClient
     let initialState: WorkerVmState
     try {
+      const saved = inspectSnapshot(snapshotBytes)
+      const moduleHostSha256 = saved.modules
+        ? moduleHostFingerprint(
+            flattenHostCatalog(options.host ?? {}),
+            options.hostModules,
+          )
+        : undefined
+      if (saved.modules && saved.modules.hostSha256 !== moduleHostSha256)
+        throw new Error(
+          "Incompatible Cryo module host exports. Restore the matching host before resuming.",
+        )
       const restored = await CryoWorkerClient.fromBytes(snapshotBytes, {
+        moduleHostSha256,
         maxConsoleBytes: options.maxConsoleBytes,
         timeoutMs: options.timeoutMs,
         signal: options.signal,

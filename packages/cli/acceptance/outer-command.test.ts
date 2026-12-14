@@ -270,8 +270,13 @@ describe("the outer command", () => {
             requestId: first,
             actions: [
               {
-                tool: "send_message",
-                input: { text: "outer-cli-acceptance-reply" },
+                tool: "mcp__outer__program_run",
+                input: {
+                  source:
+                    "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+                  input: { text: "outer-cli-acceptance-reply" },
+                  yield_time_ms: 15_000,
+                },
               },
             ],
           }),

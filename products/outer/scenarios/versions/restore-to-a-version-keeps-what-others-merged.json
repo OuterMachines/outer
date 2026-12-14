@@ -99,9 +99,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; mkdir -p temporary/vn-repo && cd temporary/vn-repo && printf 'line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\nline 8\\nline 9\\nline 10\\nline 11\\nline 12\\nline 13\\nline 14\\nline 15\\nline 16\\nline 17\\nline 18\\nline 19\\nline 20\\n' > lines.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; mkdir -p temporary/vn-repo && cd temporary/vn-repo && printf 'line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\nline 8\\nline 9\\nline 10\\nline 11\\nline 12\\nline 13\\nline 14\\nline 15\\nline 16\\nline 17\\nline 18\\nline 19\\nline 20\\n' > lines.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -272,10 +276,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "vn-repo/lines.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "vn-repo/lines.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -298,7 +306,12 @@
           "$binding": "vn-task"
         },
         "match": {
-          "messageIncludes": ["[vn-task]", "line 20"]
+          "messageIncludes": [
+            "[vn-task]",
+            "status: completed",
+            "\"text\":",
+            "line 20"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -321,12 +334,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "vn-repo/lines.txt",
-              "old": "line 3\n",
-              "new": "first cut line 3\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "edit",
+                "path": "vn-repo/lines.txt",
+                "old": "line 3\n",
+                "new": "first cut line 3\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -349,7 +366,14 @@
           "$binding": "vn-task"
         },
         "match": {
-          "messageIncludes": ["[vn-task]", "Replaced 1 match of old"]
+          "messageIncludes": [
+            "[vn-task]",
+            "status: completed",
+            "\"path\": \"vn-repo/lines.txt\"",
+            "\"action\": \"edit\"",
+            "\"checkedOut\": false",
+            "\"replaced\": 1"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -372,10 +396,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "save",
-              "note": "first cut"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "save",
+                "note": "first cut"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -398,7 +426,13 @@
           "$binding": "vn-task"
         },
         "match": {
-          "messageIncludes": ["[vn-task]", "Saved v1 of your branch of"]
+          "messageIncludes": [
+            "[vn-task]",
+            "status: completed",
+            "\"version\": \"v1\"",
+            "\"baseVersionId\":",
+            "\"folder\": \"vn-repo\""
+          ]
         },
         "timeoutMs": 10000
       },
@@ -421,12 +455,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "vn-repo/lines.txt",
-              "old": "line 5\n",
-              "new": "later line 5\n"
+              "source": "export default async function main(input) { const edit = await tools.files.task(input); const file = await tools.files.task({ action: 'read', path: input.path }); return { edit, file } }",
+              "input": {
+                "action": "edit",
+                "path": "vn-repo/lines.txt",
+                "old": "line 5\n",
+                "new": "later line 5\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -449,7 +487,14 @@
           "$binding": "vn-task"
         },
         "match": {
-          "messageIncludes": ["[vn-task]", "No file was copied"]
+          "messageIncludes": [
+            "[vn-task]",
+            "status: completed",
+            "\"path\": \"vn-repo/lines.txt\"",
+            "\"action\": \"edit\"",
+            "\"checkedOut\": false",
+            "\"replaced\": 1"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -459,6 +504,24 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"action\": \"edit\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"checkedOut\": false" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"replaced\": 1" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "first cut line 3\\nline 4\\nlater line 5\\nline 6\\n"
           }
         }
       ]
@@ -534,10 +597,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "vn-repo/lines.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "vn-repo/lines.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -560,7 +627,12 @@
           "$binding": "vn-other"
         },
         "match": {
-          "messageIncludes": ["[vn-other]", "line 20"]
+          "messageIncludes": [
+            "[vn-other]",
+            "status: completed",
+            "\"text\":",
+            "line 20"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -583,12 +655,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "edit",
-              "path": "vn-repo/lines.txt",
-              "old": "line 15\n",
-              "new": "other line 15\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "edit",
+                "path": "vn-repo/lines.txt",
+                "old": "line 15\n",
+                "new": "other line 15\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -611,7 +687,14 @@
           "$binding": "vn-other"
         },
         "match": {
-          "messageIncludes": ["[vn-other]", "Replaced 1 match of old"]
+          "messageIncludes": [
+            "[vn-other]",
+            "status: completed",
+            "\"path\": \"vn-repo/lines.txt\"",
+            "\"action\": \"edit\"",
+            "\"checkedOut\": false",
+            "\"replaced\": 1"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -634,9 +717,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -661,7 +748,9 @@
         "match": {
           "messageIncludes": [
             "[vn-other]",
-            "Merged your changes into vn-repo as "
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"vn-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -726,11 +815,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "restore",
-              "to": "v1",
-              "paths": ["vn-repo/lines.txt"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "restore",
+                "to": "v1",
+                "paths": ["vn-repo/lines.txt"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -755,8 +848,10 @@
         "match": {
           "messageIncludes": [
             "[vn-task]",
-            "took back vn-repo/lines.txt to v1 of your branch.",
-            "What it replaced is kept as v2 of your branch"
+            "status: completed",
+            "\"saved\": \"v2\"",
+            "\"folder\": \"vn-repo\"",
+            "\"lines.txt\""
           ]
         },
         "timeoutMs": 10000
@@ -768,6 +863,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "\"saved\": \"v2\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "matches": "\"paths\":\\s*\\[\\s*\"lines.txt\"\\s*\\]" }
         }
       ]
     },
@@ -780,10 +883,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "vn-repo/lines.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "vn-repo/lines.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -806,7 +913,13 @@
           "$binding": "vn-task"
         },
         "match": {
-          "messageIncludes": ["[vn-task]", "first cut line 3", "other line 15"]
+          "messageIncludes": [
+            "[vn-task]",
+            "status: completed",
+            "\"text\":",
+            "first cut line 3",
+            "other line 15"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -817,6 +930,16 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "first cut line 3\\nline 4\\nline 5\\nline 6\\n"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": { "contains": "line 14\\nother line 15\\nline 16\\n" }
         }
       ]
     },
@@ -829,9 +952,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -856,7 +983,9 @@
         "match": {
           "messageIncludes": [
             "[vn-task]",
-            "Merged your changes into vn-repo as "
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"vn-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -921,9 +1050,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd temporary/vn-repo; echo first=$(grep -c 'first cut line 3' lines.txt)+other=$(grep -c 'other line 15' lines.txt)+later=$(grep -c 'later line 5' lines.txt)+lines=$(grep -c . lines.txt); cd ../.."
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd temporary/vn-repo; echo first=$(grep -c 'first cut line 3' lines.txt)+other=$(grep -c 'other line 15' lines.txt)+later=$(grep -c 'later line 5' lines.txt)+lines=$(grep -c . lines.txt); cd ../.."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -1,0 +1,674 @@
+{
+  "id": "a-read-only-folder-alias-ends-when-detached",
+  "lane": "L2",
+  "freshEnvironment": true,
+  "budgetMs": 160000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A review Space can read a Versioned Folder through its own alias. Its Task cannot use the editor’s alias or stage a change. Detaching the Folder ends access for that Task while the editor keeps the original file."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "fa-space",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.create",
+        "input": { "body": { "slug": "studio", "displayName": "Studio" } },
+        "select": "/data/space/id"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "fa-space-local-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": { "pluginId": "local-computer" },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "fa-space-local-computer",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": "studio"
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": "enable" } }]
+    },
+    {
+      "id": "fa-attach-sandbox",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "studio" },
+          "body": {
+            "kind": "attach_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "fa-sandbox-asks",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "studio" },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "fa-sandbox-default",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "studio" },
+          "body": {
+            "kind": "set_default_place",
+            "placeId": "local-computer-sandboxed"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "fa-detach-own-computer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "studio" },
+          "body": { "kind": "detach_place", "placeId": "local-computer" }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "fa-only-sandbox-attached",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.get",
+        "input": { "path": { "spaceSlug": "studio" } },
+        "select": "/data/places"
+      },
+      "retain": "/*/placeId",
+      "assert": [
+        {
+          "pointer": "/*/placeId",
+          "expect": {
+            "equals": [
+              "local-computer-sandboxed",
+              "local-computer-unsafe",
+              "local-computer"
+            ]
+          }
+        },
+        {
+          "pointer": "/*/attached",
+          "expect": { "equals": [true, false, false] }
+        },
+        {
+          "pointer": "/*/isDefault",
+          "expect": { "equals": [true, false, false] }
+        }
+      ]
+    },
+    {
+      "id": "fa-register",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.register",
+        "input": {
+          "body": {
+            "spaceId": { "$binding": "fa-space" },
+            "displayName": "Manuscript",
+            "mentionHandle": "manuscript",
+            "boundaryRequirement": null,
+            "family": "materializable_file_tree",
+            "kindId": "outer.native.managed-file-tree",
+            "descriptorSchemaVersion": "managed-file-tree-descriptor.v1",
+            "descriptor": {},
+            "credentialBinding": null
+          }
+        },
+        "select": "/data/folderId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "fa-editor-plan",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.planResources",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.resource-proposal.v1",
+            "spaceId": { "$binding": "fa-space" },
+            "changes": [
+              {
+                "kind": "attach",
+                "folderId": { "$binding": "fa-register" },
+                "alias": "drafts",
+                "access": "write",
+                "merge": true
+              }
+            ]
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/proposal/spaceId",
+          "expect": { "equals": { "$binding": "fa-space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fa-editor-deploy",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.deployResources",
+        "input": { "body": { "$binding": "fa-editor-plan" } },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": { "equals": { "$binding": "fa-space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fa-editor-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.resources",
+        "input": { "query": { "spaceId": { "$binding": "fa-space" } } },
+        "select": "/data/bindings"
+      },
+      "assert": [
+        { "pointer": "/0/alias", "expect": { "equals": "drafts" } },
+        {
+          "pointer": "/0/stamp/resource/id",
+          "expect": { "equals": { "$binding": "fa-register" } }
+        },
+        { "pointer": "/0/ceiling", "expect": { "equals": "read_write" } },
+        { "pointer": "/0/actions", "expect": { "contains": "merge" } },
+        { "pointer": "/0/actions", "expect": { "contains": "stage" } }
+      ]
+    },
+    {
+      "id": "fa-review-plan",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.planResources",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.resource-proposal.v1",
+            "spaceId": { "$binding": "space" },
+            "changes": [
+              {
+                "kind": "attach",
+                "folderId": { "$binding": "fa-register" },
+                "alias": "ready",
+                "access": "read",
+                "merge": false
+              }
+            ]
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/proposal/spaceId",
+          "expect": { "equals": { "$binding": "space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fa-review-deploy",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.deployResources",
+        "input": { "body": { "$binding": "fa-review-plan" } },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": { "equals": { "$binding": "space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fa-review-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.resources",
+        "input": { "query": { "spaceId": { "$binding": "space" } } },
+        "select": "/data/bindings"
+      },
+      "assert": [
+        { "pointer": "/0/alias", "expect": { "equals": "ready" } },
+        {
+          "pointer": "/0/stamp/resource/id",
+          "expect": { "equals": { "$binding": "fa-register" } }
+        },
+        { "pointer": "/0/ceiling", "expect": { "equals": "read_only" } },
+        { "pointer": "/0/actions", "expect": { "equals": ["list", "read"] } }
+      ]
+    },
+    {
+      "id": "fa-upload",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.files.mutate",
+        "input": {
+          "path": { "folderId": { "$binding": "fa-register" } },
+          "body": {
+            "kind": "upload",
+            "targetDir": "",
+            "files": [
+              {
+                "relativePath": "note.txt",
+                "dataBase64": "Rmlyc3QgZWRpdGlvbi4K"
+              }
+            ]
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/folderId",
+          "expect": { "equals": { "$binding": "fa-register" } }
+        },
+        { "pointer": "/paths", "expect": { "contains": "note.txt" } }
+      ]
+    },
+    {
+      "id": "fa-published",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.readResource",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.bound-folder-read.v1",
+            "binding": { "$binding": "fa-review-view", "pointer": "/0/stamp" },
+            "alias": "ready",
+            "path": "note.txt"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/contentBase64",
+          "expect": { "equals": "Rmlyc3QgZWRpdGlvbi4K" }
+        }
+      ]
+    },
+    {
+      "id": "fa-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fa-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fa-task",
+                "goal": {
+                  "statement": "Read note.txt as a reviewer and verify the review Space’s access.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "fa-started",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fa-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fa-sandbox",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "fa-task" } },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "fa-view",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fa-started" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return tools.files.read(input) }",
+              "input": { "alias": "ready", "path": "note.txt" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fa-view-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fa-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": [
+            "status: completed",
+            "\"contentBase64\": \"Rmlyc3QgZWRpdGlvbi4K\""
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fa-private",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fa-view-result" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return tools.files.read(input) }",
+              "input": { "alias": "drafts", "path": "note.txt" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fa-private-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fa-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": ["status: failed", "denied"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fa-read-only",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fa-private-result" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return { canStage: typeof tools.files.stage === 'function', canMerge: typeof tools.files.merge === 'function' } }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fa-read-only-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fa-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": [
+            "status: completed",
+            "\"canStage\": false",
+            "\"canMerge\": false"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fa-remove-plan",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.planResources",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.resource-proposal.v1",
+            "spaceId": { "$binding": "space" },
+            "changes": [
+              { "kind": "detach", "folderId": { "$binding": "fa-register" } }
+            ]
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/proposal/spaceId",
+          "expect": { "equals": { "$binding": "space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fa-remove-deploy",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.deployResources",
+        "input": { "body": { "$binding": "fa-remove-plan" } },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": { "equals": { "$binding": "space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "fa-remove-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.resources",
+        "input": { "query": { "spaceId": { "$binding": "space" } } },
+        "select": "/data/bindings"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": [] } }]
+    },
+    {
+      "id": "fa-after-detach",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fa-read-only-result" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return { canRead: typeof tools.files.read === 'function' } }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fa-after-detach-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fa-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": ["status: completed", "\"canRead\": false"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fa-old-grant",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.readResource",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.bound-folder-read.v1",
+            "binding": { "$binding": "fa-review-view", "pointer": "/0/stamp" },
+            "alias": "ready",
+            "path": "note.txt"
+          }
+        },
+        "select": "/data"
+      },
+      "expectRefusal": "not_found",
+      "assert": [
+        { "pointer": "/error/refusal/status", "expect": { "equals": 404 } }
+      ]
+    },
+    {
+      "id": "fa-original",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.readResource",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.bound-folder-read.v1",
+            "binding": { "$binding": "fa-editor-view", "pointer": "/0/stamp" },
+            "alias": "drafts",
+            "path": "note.txt"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/contentBase64",
+          "expect": { "equals": "Rmlyc3QgZWRpdGlvbi4K" }
+        }
+      ]
+    },
+    {
+      "id": "fa-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fa-after-detach-result" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fa-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "fa-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "fa-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "fa-after-settle" },
+        "actions": [{ "say": "Done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "fa-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "fa-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": { "equals": { "$binding": "fa-sandbox" } }
+        }
+      ]
+    }
+  ]
+}

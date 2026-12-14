@@ -60,7 +60,10 @@
         },
         "match": {
           "messageIncludes": ["[rn-task]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 40000
       },
@@ -100,9 +103,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let out = []; try { out.push('rn-remembered ' + JSON.stringify(await tools.mcp__outer__mcp_memory_remember({ id: 'journey-note', kind: 'preference', text: 'journey-fact-green-tea' }))) } catch (error) { out.push('rn-remember-refused ' + String(error && error.message)) } try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); out.push(found.includes('journey-fact-green-tea') ? 'rn-found-yes' : 'rn-found-no') } catch (error) { out.push('rn-search-refused ' + String(error && error.message)) } console.log(out.join(' | '))"
+              "source": "export default async function main() { let out = []; try { out.push('rn-remembered ' + JSON.stringify(await tools.memory.remember({ id: 'journey-note', kind: 'preference', text: 'journey-fact-green-tea' }))) } catch (error) { out.push('rn-remember-refused ' + String(error && error.message)) } try { const found = JSON.stringify(await tools.memory.search_memory({ query: 'green tea' })); out.push(found.includes('journey-fact-green-tea') ? 'rn-found-yes' : 'rn-found-no') } catch (error) { out.push('rn-search-refused ' + String(error && error.message)) } return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

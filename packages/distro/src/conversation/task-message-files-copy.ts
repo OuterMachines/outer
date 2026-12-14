@@ -210,6 +210,7 @@ export function copyMessageFilesIntoPlace(input: {
         attemptId: input.attemptId,
         path,
         sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
         chunks: store.stream(file),
       })
     }

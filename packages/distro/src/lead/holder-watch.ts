@@ -1,3 +1,11 @@
+import { installAgentChildPlacement } from "#outer/task/core/agent-child-placement"
+import { activeAgentChildren } from "#outer/execution-host/agent-child-capacity"
+import {
+  pendingJobKeys,
+  pendingTaskJob,
+  taskHasJobs,
+} from "#outer/execution-host/declared-job-store"
+import { automaticChild } from "#outer/task/core/agent-child"
 import {
   LEAD_CONNECTION_KEY_PREFIX,
   LEAD_HOLDER_GRACE_MS,
@@ -41,6 +49,7 @@ import { unnamedByRootGraph } from "#outer/roots/graph-revision-row"
 import { readTaskSpaceId } from "#outer/roots/root-space"
 import { spaceOwnerPrincipalOf } from "#outer/roots/tenancy-owner-repository"
 import { readSpaceIdentity } from "#outer/spaces/space-identity"
+import { SpaceRulesStore } from "#outer/spaces/space-rules"
 import { spaceRulesDerived } from "#outer/spaces/space-rules-derived"
 import { SpaceRulesError } from "#outer/spaces/space-rules-read"
 import { rankHere } from "#outer/task/core/claim-rank"
@@ -51,7 +60,7 @@ import {
   waitsOnCommand,
   waitsOnCommandFrom,
 } from "#outer/task/core/addressed-commands"
-import { taskHasWorkNow } from "#outer/task/core/task-work"
+import { taskHasTurnWork, taskHasWorkNow } from "#outer/task/core/task-work"
 import {
   answerKeptTurns,
   answerKeptTurnsWhenSettled,
@@ -77,6 +86,7 @@ const keyPrefixRange = (prefix: string) =>
 
 const FREE_RESTING_CONTROL_TABLES = [
   "outer_command_outbox",
+  "outer_declared_jobs",
   "outer_task_trigger_sources",
 ]
 import { OuterTaskRepository } from "#outer/task/persistence/repository"
@@ -101,12 +111,19 @@ const decodeStatement = Schema.decodeUnknownOption(
 
 type Removal = "told" | "noted"
 
+type JobGrace = {
+  readonly revision: number
+  readonly origin: string
+}
+
 export const startHolderWatch = Effect.gen(function* () {
   const watching = yield* Effect.scope
   const database = yield* SqliteGatewayDatabase
   const holders = yield* TaskHolders
+  const children = yield* installAgentChildPlacement
   const scheduler = yield* AttemptSchedulerService
   const queries = yield* TaskQueryService
+  const rulesStore = yield* SpaceRulesStore
   const context =
     yield* Effect.context<Effect.Services<ReturnType<typeof rankHere>>>()
   const keptTurnsServices = yield* Effect.context<Journal | TaskQueryService>()
@@ -122,6 +139,7 @@ export const startHolderWatch = Effect.gen(function* () {
   )
   const forgotten = yield* PubSub.subscribe(holders.lost)
   yield* PubSub.take(forgotten).pipe(
+    Effect.tap(({ taskId }) => Effect.sync(() => children.forget(taskId))),
     Effect.flatMap(({ taskId, version }) =>
       scheduler.endWorkTakenOver([taskId], version),
     ),
@@ -318,6 +336,7 @@ export const startHolderWatch = Effect.gen(function* () {
         if (place === undefined) return
         const space = yield* readSpaceIdentity(database, place.spaceId)
         if (space === undefined) return
+        if (automaticChild(task.value.origin)) return
         const here = {
           spaceId: place.spaceId,
           taskId,
@@ -458,17 +477,16 @@ export const startHolderWatch = Effect.gen(function* () {
       )
     })
   const rulesArriveWithin = (
-    input: { readonly leadOwner: LeadOwner; readonly spaceId: string },
+    input: { readonly spaceId: string },
     waitMs: number,
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const arrivals = yield* PubSub.subscribe(rulesDerived)
-        const ranked = yield* rankHere({
-          owner: input.leadOwner,
-          spaceId: input.spaceId,
-        }).pipe(Effect.provide(context), Effect.result)
-        if (Result.isSuccess(ranked)) return
+        const rules = yield* rulesStore
+          .current(input.spaceId)
+          .pipe(Effect.result)
+        if (Result.isSuccess(rules)) return
         yield* PubSub.take(arrivals).pipe(
           Effect.repeat({ until: (spaceId) => spaceId === input.spaceId }),
           Effect.timeoutOption(waitMs),
@@ -497,10 +515,13 @@ export const startHolderWatch = Effect.gen(function* () {
             taskId: input.taskId,
             computerId: yield* holders.computer,
           }))
-        const rule = yield* rankHere({
-          owner: input.leadOwner,
-          spaceId: input.spaceId,
-        }).pipe(Effect.provide(context), Effect.result)
+        const rule = yield* rulesStore
+          .current(input.spaceId)
+          .pipe(
+            Effect.andThen(rankHere({ owner: input.leadOwner })),
+            Effect.provide(context),
+            Effect.result,
+          )
         if (Result.isFailure(rule)) {
           const cause =
             rule.failure instanceof SpaceRulesError
@@ -825,10 +846,13 @@ export const startHolderWatch = Effect.gen(function* () {
         }
       }
       if (yield* taskRecordLeftUntaken(database, id, taskId)) return false
-      const ranked = yield* rankHere({ owner, spaceId }).pipe(
-        Effect.provide(context),
-        Effect.result,
-      )
+      const ranked = yield* rulesStore
+        .current(spaceId)
+        .pipe(
+          Effect.andThen(rankHere({ owner })),
+          Effect.provide(context),
+          Effect.result,
+        )
       return Result.isSuccess(ranked)
     })
   const freeWork = (owner: string) =>
@@ -880,18 +904,24 @@ export const startHolderWatch = Effect.gen(function* () {
       Effect.gen(function* () {
         const task = yield* queries.getTask(taskId)
         if (Option.isNone(task)) return undefined
-        if (
-          !(yield* taskHasWorkNow(task.value).pipe(
+        const turn =
+          (yield* taskHasTurnWork(task.value).pipe(
             Effect.provideService(SqliteGatewayDatabase, database),
-          )) &&
-          !(yield* waitsOnCommand(taskId)) &&
+          )) ||
+          (yield* waitsOnCommand(taskId)) ||
           (yield* keptTurnsOf(taskId).pipe(Effect.provide(keptTurnsServices)))
-            .length === 0
-        )
+            .length > 0
+        const job =
+          !turn && task.value.attempts.length > 0
+            ? yield* pendingTaskJob(taskId)
+            : undefined
+        if (!turn && !job)
           return {
             work: false,
             terminal: task.value.settlement?.lifecycle === "terminal",
           } as const
+        const child = automaticChild(task.value.origin) ? task.value : undefined
+        if (child && child.attempts.length > 0) return undefined
         if ((yield* unnamedByRootGraph(database, taskId)) !== undefined)
           return undefined
         const place = yield* readTaskSpaceId({ taskId })
@@ -900,24 +930,52 @@ export const startHolderWatch = Effect.gen(function* () {
         if (space === undefined) return undefined
         const owner = spaceOwnerPrincipalOf(space)
         const basis = yield* appliedBasisOf(leadOwnerId(owner), taskId)
-        return { work: true, owner, spaceId: place.spaceId, basis } as const
+        return {
+          work: true,
+          jobOrigin:
+            job?.stopAt === null &&
+            task.value.settlement?.lifecycle !== "terminal"
+              ? job.origin
+              : undefined,
+          owner,
+          spaceId: place.spaceId,
+          basis,
+          child,
+        } as const
       }),
       database,
     )
-  const claimFree = (key: string, revision: number) =>
+  const pendingChildren = new Set<string>()
+  const pendingJobs = new Set<string>()
+  const retryFree = (taskId: string, grace?: JobGrace) =>
+    Effect.gen(function* () {
+      const pending = grace ? pendingJobs : pendingChildren
+      if (pending.has(taskId)) return
+      pending.add(taskId)
+      yield* Effect.sleep(grace ? LEAD_HOLDER_GRACE_MS : 1200).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            pending.delete(taskId)
+          }),
+        ),
+        Effect.andThen(freeOne(taskId, grace)),
+        Effect.forkIn(watching),
+      )
+    })
+  const claimFree = (key: string, revision: number, grace?: JobGrace) =>
     Effect.gen(function* () {
       const taskId = key.slice(
         HOLDER_KEY_PREFIX.length,
         -HOLDER_KEY_SUFFIX.length,
       )
       if (
-        busyWith(taskId, "free", freeOne(taskId)) ||
+        busyWith(taskId, "free", freeOne(taskId, grace)) ||
         holders.startRefused(taskId)
       )
         return
       takingOver.add(taskId)
       let handedToFork = false
-      yield* evaluateFree(key, taskId, revision, () => {
+      yield* evaluateFree(key, taskId, revision, grace, () => {
         handedToFork = true
       }).pipe(
         Effect.ensuring(
@@ -929,14 +987,17 @@ export const startHolderWatch = Effect.gen(function* () {
     key: string,
     taskId: string,
     revision: number,
+    grace: JobGrace | undefined,
     handToFork: () => void,
   ) =>
     Effect.gen(function* () {
       const seen = yield* freeWorkSeen(taskId)
       if (seen === undefined) return
       if (!seen.work) {
-        if (seen.terminal) freeSeen.set(key, revision)
-        else
+        if (seen.terminal) {
+          children.forget(taskId)
+          freeSeen.set(key, revision)
+        } else
           freeRestingSeen.set(key, {
             revision,
             controlClock: lastWrittenAt(
@@ -946,6 +1007,7 @@ export const startHolderWatch = Effect.gen(function* () {
           })
         return
       }
+      if (seen.child) yield* retryFree(taskId)
       if (
         !(yield* readyToClaim({
           owner: seen.owner,
@@ -958,8 +1020,10 @@ export const startHolderWatch = Effect.gen(function* () {
       const decided = yield* freeWorkSeen(taskId)
       if (decided === undefined) return
       if (!decided.work) {
-        if (decided.terminal) freeSeen.set(key, revision)
-        else
+        if (decided.terminal) {
+          children.forget(taskId)
+          freeSeen.set(key, revision)
+        } else
           freeRestingSeen.set(key, {
             revision,
             controlClock: lastWrittenAt(
@@ -969,7 +1033,15 @@ export const startHolderWatch = Effect.gen(function* () {
           })
         return
       }
-      const { owner, spaceId, basis } = decided
+      const { owner, spaceId, basis, jobOrigin } = decided
+      if (
+        jobOrigin !== undefined &&
+        jobOrigin !== (yield* holders.computer) &&
+        (grace?.origin !== jobOrigin || grace.revision !== revision)
+      ) {
+        yield* retryFree(taskId, { origin: jobOrigin, revision })
+        return
+      }
       if (basis === null) {
         const pulled = yield* pullTaskOnDemand(
           database,
@@ -979,25 +1051,31 @@ export const startHolderWatch = Effect.gen(function* () {
         if (pulled.inserted) busyWith(taskId, "free", freeOne(taskId))
         return
       }
+      const take = holders.claim({
+        owner,
+        taskId,
+        basis,
+        ...(decided.child ? { atOnce: true } : {}),
+      })
+      const attempt = decided.child
+        ? children.claim(decided.child, take)
+        : take.pipe(Effect.as(true))
       handToFork()
-      yield* holders.claim({ owner, taskId, basis }).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
+      yield* attempt.pipe(
+        Effect.flatMap((acquired) =>
+          Effect.gen(function* () {
+            if (!acquired) return
             freeSeen.set(key, revision)
+            yield* scheduler.resumeAfterAway([taskId])
+            yield* holders.startHere(taskId)
+            yield* answerKeptTurns({ owner, taskId, spaceId }).pipe(
+              Effect.provide(keptTurnsServices),
+            )
+            yield* Effect.logInfo(
+              "This computer claimed a Task with work that nobody held, as the claiming rule names it.",
+              { code: "free_work_claimed", taskId },
+            )
           }),
-        ),
-        Effect.andThen(scheduler.resumeAfterAway([taskId])),
-        Effect.andThen(holders.startHere(taskId)),
-        Effect.andThen(
-          answerKeptTurns({ owner, taskId, spaceId }).pipe(
-            Effect.provide(keptTurnsServices),
-          ),
-        ),
-        Effect.andThen(
-          Effect.logInfo(
-            "This computer claimed a Task with work that nobody held, as the claiming rule names it.",
-            { code: "free_work_claimed", taskId },
-          ),
         ),
         Effect.catchCause(() =>
           appliedBasisOf(leadOwnerId(owner), taskId).pipe(
@@ -1020,9 +1098,18 @@ export const startHolderWatch = Effect.gen(function* () {
     })
   const freeOne = (
     taskId: string,
+    grace?: JobGrace,
   ): Effect.Effect<void, never, SqliteGatewayDatabase> =>
     Effect.gen(function* () {
-      if (shared.size === 0 || holders.holdsHere(taskId)) return
+      if (holders.holdsHere(taskId)) return
+      const needsLocalHolder = Effect.gen(function* () {
+        const task = yield* queries.getTaskRecord(taskId)
+        return (
+          Option.isSome(task) &&
+          (automaticChild(task.value.origin) || (yield* taskHasJobs(taskId)))
+        )
+      })
+      if (shared.size === 0 && !(yield* needsLocalHolder)) return
       const key = leadTaskHolderKey(taskId)
       freeSeen.delete(key)
       freeRestingSeen.delete(key)
@@ -1040,13 +1127,21 @@ export const startHolderWatch = Effect.gen(function* () {
         if (place === undefined) return
         const space = yield* readSpaceIdentity(database, place.spaceId)
         if (space === undefined) return
-        if (yield* alone(leadOwnerId(spaceOwnerPrincipalOf(space)))) return
-        yield* claimFree(key, 0)
+        if (
+          (yield* alone(leadOwnerId(spaceOwnerPrincipalOf(space)))) &&
+          !(yield* needsLocalHolder)
+        )
+          return
+        yield* claimFree(key, 0, grace)
         return
       }
       for (const row of rows) {
-        if (row.valueJson !== "null" || (yield* alone(row.owner))) continue
-        yield* claimFree(key, row.revision)
+        if (
+          row.valueJson !== "null" ||
+          ((yield* alone(row.owner)) && !(yield* needsLocalHolder))
+        )
+          continue
+        yield* claimFree(key, row.revision, grace)
       }
     }).pipe(
       Effect.catchCause((cause) =>
@@ -1133,6 +1228,36 @@ export const startHolderWatch = Effect.gen(function* () {
         ),
       ),
     )
+  yield* activeAgentChildren(database).pipe(
+    Effect.flatMap((tasks) =>
+      Effect.forEach(tasks, ({ taskId }) => freeOne(taskId), { discard: true }),
+    ),
+    Effect.catch((cause) =>
+      Effect.logWarning(
+        "Child Tasks waiting for capacity could not be read at startup.",
+        { cause },
+      ),
+    ),
+    afterGatewayStarted,
+    Effect.forkScoped,
+  )
+  yield* pendingJobKeys({}).pipe(
+    Effect.flatMap((jobs) =>
+      Effect.forEach(
+        new Set(jobs.map((job) => job.taskId)),
+        (taskId) => freeOne(taskId),
+        { discard: true },
+      ),
+    ),
+    Effect.catch((cause) =>
+      Effect.logWarning(
+        "Tasks with unfinished commands could not be read at startup.",
+        { cause },
+      ),
+    ),
+    afterGatewayStarted,
+    Effect.forkScoped,
+  )
   yield* Effect.forEach(shared, (owner) => freeWork(owner), {
     discard: true,
   }).pipe(
@@ -1211,7 +1336,22 @@ export const startHolderWatch = Effect.gen(function* () {
   )
   if (Option.isSome(committed))
     yield* committed.value.committed.pipe(
-      Stream.runForEach(freeOne),
+      Stream.runForEach((taskId) =>
+        Effect.gen(function* () {
+          if (holders.holdsHere(taskId)) {
+            const current = yield* queries
+              .getTaskRecord(taskId)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+            if (
+              Option.isSome(current) &&
+              current.value.settlement?.lifecycle === "terminal"
+            )
+              children.forget(taskId)
+            return
+          }
+          yield* freeOne(taskId)
+        }),
+      ),
       Effect.forkScoped,
     )
   yield* PubSub.take(moved).pipe(

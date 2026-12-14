@@ -80,10 +80,12 @@ function failureText(cause: unknown) {
 }
 
 const failure = (cause: unknown) =>
-  new CommandOutboxError({
-    message: "The command outbox operation failed.",
-    cause,
-  })
+  cause instanceof CommandOutboxError
+    ? cause
+    : new CommandOutboxError({
+        message: "The command outbox operation failed.",
+        cause,
+      })
 
 type DeliveryInFlight = {
   readonly done: Deferred.Deferred<void>
@@ -499,12 +501,15 @@ export function dispatchOutbox<E, R, Outcome>(input: {
         commit: Effect.Effect<void, E | CommandOutboxError, NoInfer<R>>,
       ) => Effect.Effect<void, E | CommandOutboxError, NoInfer<R>>)
     | undefined
-  readonly waitsUntilMadeDue?: (cause: unknown) => boolean
-  readonly finalRefusal?: (input: {
-    readonly cause: unknown
-    readonly command: OutboxCommand
-    readonly firstAttemptAt: string
-  }) => Effect.Effect<Option.Option<Outcome>, E, R>
+  readonly waitsUntilMadeDue?: ((cause: unknown) => boolean) | undefined
+  readonly withdrawOnFailure?: ((cause: unknown) => boolean) | undefined
+  readonly finalRefusal?:
+    | ((input: {
+        readonly cause: unknown
+        readonly command: OutboxCommand
+        readonly firstAttemptAt: string
+      }) => Effect.Effect<Option.Option<Outcome>, E, R>)
+    | undefined
 }) {
   return Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
@@ -716,6 +721,10 @@ export function dispatchOutbox<E, R, Outcome>(input: {
                 : yield* endWithRefusal(cause, row, input.finalRefusal)
             if (ended) {
               delivered += 1
+              return yield* Effect.void
+            }
+            if (input.withdrawOnFailure?.(cause) === true) {
+              yield* withdrawOutboxCommand(database, row.commandId)
               return yield* Effect.void
             }
             const refused = peerProtocolRefusedInCause(cause)

@@ -99,9 +99,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; mkdir -p temporary/pg-repo && cd temporary/pg-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; mkdir -p temporary/pg-repo && cd temporary/pg-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -289,10 +293,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["pg-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": ["pg-repo"] },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -317,7 +322,10 @@
         "match": {
           "messageIncludes": [
             "[pg-task]",
-            "Checked out pg-repo/ in local-computer-sandboxed: a working copy of your own branch of the Space's folder as it is now."
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"pg-repo/\"",
+            "\"made\": true"
           ]
         },
         "timeoutMs": 20000
@@ -341,11 +349,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pg-repo/mine.txt",
-              "text": "mine\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pg-repo/mine.txt",
+                "text": "mine\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -370,7 +382,12 @@
         "match": {
           "messageIncludes": [
             "[pg-task]",
-            "Made pg-repo/mine.txt in your own working copy of pg-repo/"
+            "status: completed",
+            "\"path\": \"pg-repo/mine.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pg-repo\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 5"
           ]
         },
         "timeoutMs": 10000
@@ -456,11 +473,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pg-repo/a.txt",
-              "text": "two\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pg-repo/a.txt",
+                "text": "two\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -485,8 +506,12 @@
         "match": {
           "messageIncludes": [
             "[pg-moves]",
-            "pg-repo/a.txt on your own branch of pg-repo/",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"pg-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pg-repo\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 4"
           ]
         },
         "timeoutMs": 10000
@@ -510,9 +535,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -537,7 +564,10 @@
         "match": {
           "messageIncludes": [
             "[pg-moves]",
-            "Merged your changes into pg-repo as "
+            "status: completed",
+            "\"folder\": \"pg-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -602,9 +632,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "pull"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "pull" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -629,8 +661,12 @@
         "match": {
           "messageIncludes": [
             "[pg-task]",
-            "copy of pg-repo/ now has what the Space's folder changed since it was taken: a.txt",
-            "The working copy is now based on the folder's current version, so a merge lands only its own changes."
+            "status: completed",
+            "\"folder\": \"pg-repo/\"",
+            "\"based\": \"moved\"",
+            "\"taken\": [",
+            "\"a.txt\"",
+            "\"clashes\": []"
           ]
         },
         "timeoutMs": 10000
@@ -694,9 +730,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd pg-repo; echo shown=$(git status --short | grep -c . | tr -d ' '); git status --short; cd ..; echo looked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd pg-repo; echo shown=$(git status --short | grep -c . | tr -d ' '); git status --short; cd ..; echo looked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -804,11 +844,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pg-repo/a.txt",
-              "text": "one\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pg-repo/a.txt",
+                "text": "one\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -833,8 +877,12 @@
         "match": {
           "messageIncludes": [
             "[pg-reverts]",
-            "pg-repo/a.txt on your own branch of pg-repo/",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"pg-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pg-repo\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 4"
           ]
         },
         "timeoutMs": 10000
@@ -858,9 +906,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -885,7 +935,10 @@
         "match": {
           "messageIncludes": [
             "[pg-reverts]",
-            "Merged your changes into pg-repo as "
+            "status: completed",
+            "\"folder\": \"pg-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -950,9 +1003,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -977,7 +1032,10 @@
         "match": {
           "messageIncludes": [
             "[pg-task]",
-            "Merged your changes into pg-repo as "
+            "status: completed",
+            "\"folder\": \"pg-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -1042,9 +1100,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd temporary/pg-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd temporary/pg-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

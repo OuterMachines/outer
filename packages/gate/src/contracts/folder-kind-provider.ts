@@ -11,6 +11,10 @@ export const FOLDER_KIND_PROVIDER_PROTOCOL_ID =
   "outer.folder-kind-provider" as const
 export const FOLDER_KIND_PROVIDER_PROTOCOL_VERSION = "15.0.0" as const
 export const FOLDER_KIND_PROVIDER_PROTOCOL_RANGE = "^15.0.0" as const
+export const VOLUME_FOLDER_PROVIDER_PROTOCOL_VERSION = "16.0.0" as const
+export const VolumeFolderFamilySchema = Schema.Literal("volume").annotate({
+  identifier: "VolumeFolderFamily",
+})
 export const FOLDER_DESCRIPTOR_MAX_BYTES = 64 * 1024
 export const FOLDER_PROVIDER_REF_MAX_BYTES = 64 * 1024
 

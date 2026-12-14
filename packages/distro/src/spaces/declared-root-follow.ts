@@ -15,6 +15,7 @@ import type {
 } from "@outer/gate/contracts/task-trigger"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { taskReceivesChannel } from "@outer/gate/contracts/channel-receiver"
+import { keepsAdmittedTools } from "#outer/task/persistence/task-tools-kept"
 import type { Types } from "effect"
 
 export type DeclaredRootRecord = StoredTask & {
@@ -58,7 +59,8 @@ export function declarationKeepsRoot(input: {
     (root.standing === true) === standingOf(declaration) &&
     (root.declaration.member !== undefined) ===
       (declaration.perMember === true) &&
-    taskReceivesChannel(root) === declaration.receives
+    taskReceivesChannel(root) === declaration.receives &&
+    keepsAdmittedTools({ stored: root, next: { tools: declaration.tools } })
   )
 }
 

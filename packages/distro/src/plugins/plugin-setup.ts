@@ -4,7 +4,16 @@ import type {
   UserPluginSetup,
   UserPluginSetupStartResult,
 } from "@outer/gate/contracts/user-plugins"
-import { Data, Effect, Option, Predicate, Redacted, Schema } from "effect"
+import {
+  Data,
+  Effect,
+  Option,
+  Predicate,
+  Redacted,
+  Schedule,
+  Schema,
+} from "effect"
+import { OuterMcpRuntime } from "#outer/apps/mcp-runtime"
 import { SpaceSecrets } from "#outer/credentials/space-secrets"
 import { accountSpaceOf } from "#outer/plugins/account-space"
 import { pluginAccountRows } from "#outer/plugins/plugin-accounts"
@@ -88,6 +97,119 @@ const spacesOfPlugin = (personId: string, plugin: LoadedPlugin) =>
         scope: null,
       }),
     })
+  })
+
+const remoteSetupServers = (plugin: LoadedPlugin) =>
+  (plugin.artifact.contributions.contributes.remoteMcpServers ?? []).filter(
+    (server) => server.auth === undefined && server.oauthClient === undefined,
+  )
+
+const remoteSetup = (
+  personId: string,
+  plugin: LoadedPlugin,
+  requested?: string,
+) =>
+  Effect.gen(function* () {
+    const servers = remoteSetupServers(plugin)
+    if (servers.length === 0) return null
+    const spaces = (yield* spacesOfPlugin(personId, plugin)).filter(
+      (space) =>
+        requested === undefined ||
+        space.spaceSlug === requested ||
+        space.spaceId === requested,
+    )
+    if (spaces.length === 0) return null
+    const runtime = yield* OuterMcpRuntime
+    for (const space of spaces) {
+      const statuses = yield* runtime.listStatuses({
+        personId,
+        spaceId: space.spaceId,
+      })
+      const server = servers.find(
+        (candidate) =>
+          !statuses.some(
+            (status) =>
+              status.serverId === candidate.id && status.state === "ready",
+          ),
+      )
+      if (server) {
+        const setup: UserPluginSetup = {
+          label: `Connect ${server.name} to ${space.spaceName || space.spaceSlug}`,
+          description:
+            "Sign in to let agents in this Space use the connected MCP server.",
+          state: "needed",
+          spaceFields: [],
+          auto: false,
+          spaceAvatar: false,
+          account: null,
+        }
+        return { setup, space, server }
+      }
+    }
+    return null
+  })
+
+const startRemoteSetup = (input: {
+  readonly personId: string
+  readonly plugin: LoadedPlugin
+  readonly space?: string
+  readonly redirectBaseUrl: string
+}) =>
+  Effect.gen(function* () {
+    const pending = yield* remoteSetup(
+      input.personId,
+      input.plugin,
+      input.space,
+    )
+    if (!pending)
+      return yield* refuse(
+        "no_setup",
+        "No enabled Space needs to connect this server.",
+      )
+    const { space, server, setup } = pending
+    const prepared = yield* prepareMcpServers(space.spaceSlug, {
+      spaceId: space.spaceId,
+      mcpOAuthRedirectBaseUrl: input.redirectBaseUrl,
+    })
+    if (
+      !prepared.servers.some(
+        (entry) =>
+          entry.serverId === server.id &&
+          entry.ownerPluginId === input.plugin.pluginId &&
+          entry.url === server.url,
+      )
+    )
+      return yield* refuse(
+        "unavailable",
+        "This Space does not have that plugin server enabled.",
+      )
+    const runtime = yield* OuterMcpRuntime
+    const status = yield* runtime
+      .listStatuses({ personId: input.personId, spaceId: space.spaceId })
+      .pipe(
+        Effect.map((statuses) =>
+          statuses.find((entry) => entry.serverId === server.id),
+        ),
+        Effect.repeat({
+          while: (entry) => entry?.state === "connecting" && !entry.authUrl,
+          times: 40,
+          schedule: Schedule.spaced("250 millis"),
+        }),
+      )
+    const current = status ?? prepared.statusesByServerId.get(server.id)
+    if (!current?.authUrl && current?.state !== "ready")
+      return yield* refuse(
+        "setup_failed",
+        `Could not connect to ${server.name}. Try again.`,
+      )
+    return {
+      pluginId: input.plugin.pluginId,
+      setup:
+        current.state === "ready"
+          ? { ...setup, state: "ready" as const }
+          : setup,
+      open: current.authUrl ?? null,
+    } satisfies UserPluginSetupStartResult
   })
 
 const remoteMcpSignIn = (input: {
@@ -211,7 +333,11 @@ export function installedPluginsOf(personId: string) {
   )
 }
 
-const installedPlugin = (personId: string, pluginId: string) =>
+const installedPlugin = (
+  personId: string,
+  pluginId: string,
+  step: "start" | "complete",
+) =>
   Effect.gen(function* () {
     const plugin = (yield* installedPluginsOf(personId)).find(
       (candidate) => candidate.pluginId === pluginId,
@@ -221,7 +347,10 @@ const installedPlugin = (personId: string, pluginId: string) =>
         "not_installed",
         `You have not installed the plugin ${pluginId}.`,
       )
-    if (Option.isNone(pluginSetupOf(plugin)))
+    if (
+      Option.isNone(pluginSetupOf(plugin)) &&
+      (step === "complete" || remoteSetupServers(plugin).length === 0)
+    )
       return yield* refuse(
         "no_setup",
         `${plugin.artifact.manifest.displayName} has nothing to set up.`,
@@ -238,7 +367,10 @@ const accountSpaceId = (personId: string) =>
   })
 
 export function pluginSetupFor(personId: string, plugin: LoadedPlugin) {
-  if (Option.isNone(pluginSetupOf(plugin))) return Effect.succeed(null)
+  if (Option.isNone(pluginSetupOf(plugin)))
+    return remoteSetup(personId, plugin).pipe(
+      Effect.map((pending) => pending?.setup ?? null),
+    )
   return isReady(personId, plugin).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("A plugin's setup could not be checked.", {
@@ -258,7 +390,13 @@ export function startPluginSetup(input: {
   readonly signIn?: boolean
 }) {
   return Effect.gen(function* () {
-    const plugin = yield* installedPlugin(input.personId, input.pluginId)
+    const plugin = yield* installedPlugin(
+      input.personId,
+      input.pluginId,
+      "start",
+    )
+    if (Option.isNone(pluginSetupOf(plugin)))
+      return yield* startRemoteSetup({ ...input, plugin })
     const signIn =
       input.space === undefined
         ? undefined
@@ -330,7 +468,11 @@ export function completePluginSetup(input: {
   readonly query: Record<string, string>
 }) {
   return Effect.gen(function* () {
-    const plugin = yield* installedPlugin(input.personId, input.pluginId)
+    const plugin = yield* installedPlugin(
+      input.personId,
+      input.pluginId,
+      "complete",
+    )
     const spaceId = yield* accountSpaceId(input.personId)
     const secrets = yield* SpaceSecrets
     const name = pendingSecretName(input.pluginId)

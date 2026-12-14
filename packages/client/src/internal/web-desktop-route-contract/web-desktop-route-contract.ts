@@ -103,6 +103,7 @@ const appSettingsSections = new Set([
   "apps",
   "appearance",
   "keyboard",
+  "developer",
   "updates",
   "data-retention",
   "servers",

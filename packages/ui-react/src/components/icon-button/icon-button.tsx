@@ -66,6 +66,7 @@ export function IconButton({
           round && s1.round,
           scrim && s1.scrim,
           pressed && s0.selected,
+          pressed && native && s1.nativePressed,
         )}
         type="button"
         aria-label={label}

@@ -159,7 +159,7 @@ export const McpTranscriptionRequestSchema = Schema.Struct({
 }).annotate({
   identifier: "McpTranscriptionRequest",
   description:
-    "A plugin MCP server's request, while it answers one tool call, to transcribe one audio file with the calling Task's Space's dictation service. The Gateway reads the file at path in the Task's folder in the named place, or in the Task's place in use when none is named, never following a link. The call id names the call in flight, so the Gateway reads and transcribes as that call's Task and its person; the request never names a service, a Space or a person.",
+    "A plugin MCP server can request one transcription from the Task’s Space. The Gateway reads the audio from the Task folder in the named Place or the Attempt’s selected Place without following links. The active call ID identifies the Task and person. The request cannot select a Space, person or service.",
 })
 export type McpTranscriptionRequest = Schema.Schema.Type<
   typeof McpTranscriptionRequestSchema

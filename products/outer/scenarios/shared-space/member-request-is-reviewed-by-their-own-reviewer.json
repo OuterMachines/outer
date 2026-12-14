@@ -297,17 +297,21 @@
         },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "cd '",
-                {
-                  "$binding": "mrr-running",
-                  "pointer": "/place/folder"
-                },
-                "/",
-                "folder",
-                "' && rm -f ask-check.old && uname -s > mrr-approved.txt"
-              ]
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "cd '",
+                    { "$binding": "mrr-running", "pointer": "/place/folder" },
+                    "/",
+                    "folder",
+                    "' && rm -f ask-check.old && uname -s > mrr-approved.txt"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

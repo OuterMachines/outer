@@ -1,6 +1,6 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { TaskRecord } from "@outer/gate/contracts/task"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { Effect } from "effect"
 import { storeFailure } from "#outer/execution-core/rows"
 import {
@@ -41,6 +41,27 @@ export function requestSettleAtTurnEnd(input: {
       .pipe(
         Effect.mapError(
           storeFailure("The request for the end of the turn was not recorded."),
+        ),
+      )
+  })
+}
+
+export function clearTurnEndSettle(taskId: string) {
+  return Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    yield* database.db
+      .update(executionTurnEndRequests)
+      .set({ settle: false })
+      .where(
+        and(
+          eq(executionTurnEndRequests.taskId, taskId),
+          eq(executionTurnEndRequests.settle, true),
+        ),
+      )
+      .run()
+      .pipe(
+        Effect.mapError(
+          storeFailure("The turn-end settle request could not be cleared."),
         ),
       )
   })

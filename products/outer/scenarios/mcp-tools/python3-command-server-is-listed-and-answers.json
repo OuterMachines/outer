@@ -315,7 +315,10 @@
         },
         "match": {
           "messageIncludes": ["[mi-second]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 40000
       },
@@ -338,9 +341,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "let out = []; for (const [n, f] of [['sh', () => tools.mcp__outer__mcp_sh_sh_echo({})], ['py', () => tools.mcp__outer__mcp_py_py_echo({})]]) { try { out.push(n + '-called ' + JSON.stringify(await f())) } catch (error) { out.push(n + '-refused ' + String(error && error.message)) } } console.log(out.join(' | '))"
+              "source": "export default async function main() { let out = []; for (const [n, f] of [['sh', () => tools.sh.sh_echo({})], ['py', () => tools.py.py_echo({})]]) { try { out.push(n + '-called ' + JSON.stringify(await f())) } catch (error) { out.push(n + '-refused ' + String(error && error.message)) } } return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

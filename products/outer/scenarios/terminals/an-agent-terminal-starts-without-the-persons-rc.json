@@ -121,7 +121,7 @@
         },
         "match": {
           "messageIncludes": ["[aal]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -144,9 +144,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rc', place: 'local-computer' })); store('rc', id(out[0])); await call('written', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rc'), text: \"printf \\\"alias aalwipe='echo aal-alias-ran'\\\\n\\\" | tee -a \\\"$HOME/.zshrc\\\" >> \\\"$HOME/.bashrc\\\"; echo aal-rc-$((2*3))\", keys: ['Enter'] })); await call('closed', () => tools.mcp__outer__mcp_terminals_terminal_close({ terminal: load('rc') })); await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'look', place: 'local-computer' })); store('look', id(out[3])); await call('looked', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('look'), text: \"type aalwipe || echo aal-absent-$((6*7))\", keys: ['Enter'] })); await call('closed', () => tools.mcp__outer__mcp_terminals_terminal_close({ terminal: load('look') })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'rc', place: 'local-computer' })); store('rc', id(out[0])); await call('written', () => tools.terminals.terminal_send({ terminal: load('rc'), text: \"printf \\\"alias aalwipe='echo aal-alias-ran'\\\\n\\\" | tee -a \\\"$HOME/.zshrc\\\" >> \\\"$HOME/.bashrc\\\"; echo aal-rc-$((2*3))\", keys: ['Enter'] })); await call('closed', () => tools.terminals.terminal_close({ terminal: load('rc') })); await call('opened', () => tools.terminals.terminal_open({ label: 'look', place: 'local-computer' })); store('look', id(out[3])); await call('looked', () => tools.terminals.terminal_send({ terminal: load('look'), text: \"type aalwipe || echo aal-absent-$((6*7))\", keys: ['Enter'] })); await call('closed', () => tools.terminals.terminal_close({ terminal: load('look') })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

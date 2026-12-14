@@ -12,6 +12,7 @@ import { Data, Effect, Option, Schema } from "effect"
 import { SpaceFolderRepository } from "#outer/folders/repository"
 import { SpaceFolderRuntimeService } from "#outer/folders/service"
 import { manifestAddressOf } from "#outer/folders/space-folder-files"
+import { spaceFolderPolicy } from "#outer/spaces/bound-folders"
 import { SpaceRulesStore, type SpaceRulesPin } from "#outer/spaces/space-rules"
 import {
   prepareFolderSkill,
@@ -121,10 +122,14 @@ export function readSpaceFolderSkills(input: {
     const view = yield* input.rules === undefined
       ? store.current(input.spaceId)
       : store.at({ spaceId: input.spaceId, pin: input.rules })
+    const native = yield* spaceFolderPolicy(view.file, input.spaceId).pipe(
+      Effect.map(({ native }) => native),
+      Effect.orElseSucceed(() => []),
+    )
     const folderSkills = yield* readFolderSkills({
       spaceId: input.spaceId,
       owner: view.owner,
-      folders: view.rules.folders,
+      folders: native,
       folderTask: input.folderTask,
     })
     const repository = yield* SpaceFolderRepository

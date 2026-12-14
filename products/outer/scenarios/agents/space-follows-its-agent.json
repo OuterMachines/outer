@@ -340,15 +340,19 @@
         },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "cd '",
-                {
-                  "$binding": "ag-running",
-                  "pointer": "/place/folder"
-                },
-                "/folder' && rm -f ask-check.old && uname -s > ag-review.txt"
-              ]
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "cd '",
+                    { "$binding": "ag-running", "pointer": "/place/folder" },
+                    "/folder' && rm -f ask-check.old && uname -s > ag-review.txt"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

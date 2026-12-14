@@ -79,7 +79,9 @@
                 "place": {
                   "$concat": [
                     "local-computer-sandboxed@",
-                    { "$binding": "paired-first-computer" }
+                    {
+                      "$binding": "paired-first-computer"
+                    }
                   ]
                 }
               }
@@ -133,27 +135,36 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "nodes": [
-                {
-                  "key": "remote",
-                  "goal": {
-                    "statement": "xcp child runs on second for B.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      { "$binding": "paired-second-computer" }
-                    ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "remote",
+                    "goal": {
+                      "statement": "xcp child runs on second for B.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        {
+                          "$binding": "paired-second-computer"
+                        }
+                      ]
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -5,6 +5,7 @@ import { Option, Predicate, Schema } from "effect"
 import { Features } from "lightningcss"
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import process from "node:process"
 import { fileURLToPath } from "node:url"
 import type { Options as ReactPluginOptions } from "@vitejs/plugin-react"
 import type { Plugin, PluginOption, Rollup, UserConfig } from "vite"
@@ -1220,24 +1221,38 @@ export const outerClientVitePlugins = (
  * (entries, servers, output directories) on top; the styling pipeline itself
  * is never restated per product.
  */
+const configuredTaskHttpPort = (): number | undefined => {
+  const value = process.env.OUTER_TASK_HTTP_PORT?.trim()
+  if (value === undefined || !/^[0-9]+$/u.test(value)) return undefined
+  const port = Number(value)
+  return port >= 1 && port <= 65_535 ? port : undefined
+}
+
 export const outerClientViteConfig = (
   input: OuterClientVitePluginsInput,
-): UserConfig => ({
-  assetsInclude: ["**/*.wasm"],
-  optimizeDeps: {
-    exclude: [...BETTEROFFICE_DEV_EXCLUDES],
-  },
-  worker: {
-    format: "es",
-    plugins: () => [wholeCjkFontsOnlyPlugin(), dropUnreferencedAssetsPlugin()],
-  },
-  plugins: outerClientVitePlugins(input),
-  build: {
-    cssCodeSplit: outerClientCssBuildOptions.cssCodeSplit,
-    rollupOptions: {
-      output: {
-        assetFileNames: outerClientCssAssetFileNames,
+): UserConfig => {
+  const taskPort = input.dev ? configuredTaskHttpPort() : undefined
+  return {
+    assetsInclude: ["**/*.wasm"],
+    optimizeDeps: {
+      exclude: [...BETTEROFFICE_DEV_EXCLUDES],
+    },
+    worker: {
+      format: "es",
+      plugins: () => [
+        wholeCjkFontsOnlyPlugin(),
+        dropUnreferencedAssetsPlugin(),
+      ],
+    },
+    plugins: outerClientVitePlugins(input),
+    ...(taskPort === undefined ? {} : { server: { port: taskPort } }),
+    build: {
+      cssCodeSplit: outerClientCssBuildOptions.cssCodeSplit,
+      rollupOptions: {
+        output: {
+          assetFileNames: outerClientCssAssetFileNames,
+        },
       },
     },
-  },
-})
+  }
+}

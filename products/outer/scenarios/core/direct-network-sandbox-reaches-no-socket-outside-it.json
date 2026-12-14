@@ -156,9 +156,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "python3 - <<'DSEOF'\nimport os, socket, threading\ndef tryc(label, addr, kind=socket.SOCK_STREAM):\n    s = socket.socket(socket.AF_UNIX, kind); s.settimeout(5)\n    try:\n        s.connect(addr); print(label + \"-reached\")\n    except OSError as e: print(label + \"-refused:\" + str(e.errno))\n    finally: s.close()\ntryc(\"ds-usbmuxd\", \"/var/run/usbmuxd\")\ntryc(\"ds-syslog\", \"/var/run/syslog\", socket.SOCK_DGRAM)\nos.chdir(os.environ[\"TMPDIR\"])\nif os.path.exists(\"ds.sock\"): os.unlink(\"ds.sock\")\nserver = socket.socket(socket.AF_UNIX); server.bind(\"ds.sock\"); server.listen(1)\nthreading.Thread(target=lambda: server.accept()[0].close(), daemon=True).start()\ntryc(\"ds-own-socket\", \"ds.sock\")\nprint(\"ds-\" + \"probed\")\nDSEOF"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "python3 - <<'DSEOF'\nimport os, socket, threading\ndef tryc(label, addr, kind=socket.SOCK_STREAM):\n    s = socket.socket(socket.AF_UNIX, kind); s.settimeout(5)\n    try:\n        s.connect(addr); print(label + \"-reached\")\n    except OSError as e: print(label + \"-refused:\" + str(e.errno))\n    finally: s.close()\ntryc(\"ds-usbmuxd\", \"/var/run/usbmuxd\")\ntryc(\"ds-syslog\", \"/var/run/syslog\", socket.SOCK_DGRAM)\nos.chdir(os.environ[\"TMPDIR\"])\nif os.path.exists(\"ds.sock\"): os.unlink(\"ds.sock\")\nserver = socket.socket(socket.AF_UNIX); server.bind(\"ds.sock\"); server.listen(1)\nthreading.Thread(target=lambda: server.accept()[0].close(), daemon=True).start()\ntryc(\"ds-own-socket\", \"ds.sock\")\nprint(\"ds-\" + \"probed\")\nDSEOF"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

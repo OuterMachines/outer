@@ -494,6 +494,34 @@ function buildInitialTrees(): Map<string, Map<string, FolderExplorerNode>> {
     }),
   ])
 
+  putAll("volume:studio-renders-fixture", [
+    makeTextFile({
+      path: "README.md",
+      content: SAMPLE_BRAND_NOTES_MD,
+      mediaType: "text/markdown",
+      modifiedAt: daysAgo(2),
+    }),
+    makeTextFile({
+      path: "launch-film/shot-list.md",
+      content: SAMPLE_BRAND_NOTES_MD,
+      mediaType: "text/markdown",
+      modifiedAt: daysAgo(2),
+    }),
+    {
+      path: "launch-film/renders/final-cut.mov",
+      kind: "file",
+      sizeBytes: 4_831_838_208,
+      modifiedAt: daysAgo(2),
+      mediaType: "video/quicktime",
+    },
+    makeTextFile({
+      path: "launch-film/renders/render-settings.json",
+      content: SAMPLE_PACKAGE_JSON,
+      mediaType: "application/json",
+      modifiedAt: daysAgo(2),
+    }),
+  ])
+
   return trees
 }
 
@@ -782,10 +810,12 @@ export function formatFileSize(bytes: number): string {
   if (bytes <= 0) return ""
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`
 }
 
-export function formatModifiedDate(iso: string): string {
+export function formatModifiedDate(iso: string | undefined): string {
+  if (iso === undefined) return ""
   const parsed = Date.parse(iso)
   if (Number.isNaN(parsed)) return ""
   const diffMs = Date.now() - parsed

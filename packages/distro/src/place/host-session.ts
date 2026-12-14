@@ -5,11 +5,13 @@ import {
 } from "@outer/services/runtime-executable/types"
 import {
   type PlacePoolPreparationInput,
+  PlaceError,
   placeError,
 } from "@outer/services/place"
 import {
   darwinDeveloperGitPath,
   type HostProcessPlacePayload,
+  HostSandboxUnavailable,
   ISOLATED_HOST_SANDBOX_HAS_OWN_LOOPBACK,
   type HostProcessFolderSandbox,
   hostDesktopSession,
@@ -64,8 +66,10 @@ import {
   MANAGER_COMPUTER_RUNNER_PROVIDER_ID,
 } from "#outer/execution-host/manager-computer-runner"
 import {
+  TASK_HTTP_PORT_ENVIRONMENT,
   localHttpPortIsFree,
   reserveInstanceLocalHttpPorts,
+  reserveTaskHttpPort,
 } from "#outer/execution-host/local-http-ports"
 import {
   forwardedServices,
@@ -586,7 +590,6 @@ const ownDesktopEnvironment = Effect.gen(function* () {
   })
 })
 
-const TASK_HTTP_PORT_ENVIRONMENT = "OUTER_TASK_HTTP_PORT"
 const PLACE_HTTP_PORTS_ENVIRONMENT = "OUTER_PLACE_HTTP_PORTS"
 const PLACE_LOCAL_HTTP_PORTS = 8
 const PLACE_INSTANCE_LOCAL_HTTP_PORTS = PLACE_LOCAL_HTTP_PORTS + 1
@@ -705,6 +708,33 @@ const servingPlaceFiles = (source: HostInstanceLaunchSource) =>
     }
   })
 
+function retryOccupiedBridgePort<A, E, R>(launch: Effect.Effect<A, E, R>) {
+  if (!ISOLATED_HOST_SANDBOX_HAS_OWN_LOOPBACK) return launch
+  return Effect.gen(function* () {
+    const attempt = yield* Scope.fork(yield* Effect.scope)
+    return yield* launch.pipe(
+      Scope.provide(attempt),
+      Effect.onError(() => Scope.close(attempt, Exit.void)),
+    )
+  }).pipe(
+    Effect.retry({
+      times: 2,
+      while: (error) => {
+        const cause = error instanceof PlaceError ? error.cause : undefined
+        if (
+          !(cause instanceof HostSandboxUnavailable) ||
+          cause.occupiedHostPort === undefined
+        )
+          return false
+        return Effect.logInfo(
+          "A reserved host port was taken before the sandbox bridge started.",
+          { port: cause.occupiedHostPort },
+        ).pipe(Effect.as(true))
+      },
+    }),
+  )
+}
+
 export const hostInstanceLauncher =
   (source: HostInstanceLaunchSource) =>
   (
@@ -712,7 +742,7 @@ export const hostInstanceLauncher =
     own: HostProcessFolderSandbox | null,
     crypto: Crypto.Crypto,
     sessionPorts: number,
-    serves: "sessions" | "place-files" = "sessions",
+    serves: "sessions" | "place-files" | "job" = "sessions",
   ) =>
   (slot: PlacePoolPreparationInput) =>
     Effect.gen(function* () {
@@ -810,7 +840,7 @@ export const hostInstanceLauncher =
           ? RUNNER_HOST_LOCAL_HTTP_PORTS
           : 0
       const ports = yield* reserveInstanceLocalHttpPorts(
-        confinement === null
+        confinement === null || serves === "job"
           ? 0
           : networkDenied &&
               serves === "place-files" &&
@@ -823,9 +853,8 @@ export const hostInstanceLauncher =
                   sessionPorts + hostPortCount,
                 ),
       ).pipe(Effect.provideService(FileSystem.FileSystem, fs))
-      yield* ports.release
       const placeFiles =
-        serves === "place-files"
+        serves !== "sessions"
           ? {
               [RUNTIME_EXECUTABLE_SERVES_ENVIRONMENT]:
                 RUNTIME_EXECUTABLE_SERVES_PLACE_FILES,
@@ -899,6 +928,7 @@ export const hostInstanceLauncher =
       )
       const payload: HostProcessPlacePayload =
         relayed === null ? unrelayed : { ...unrelayed, relays: [relayed.relay] }
+      yield* ports.release
       const physical = yield* Effect.acquireRelease(
         prepare({ preparation: slot, payload }),
         (launched) =>
@@ -926,7 +956,11 @@ export const hostInstanceLauncher =
         ),
       })
       yield* Effect.addFinalizer(() =>
-        worker.close.pipe(Effect.timeout("10 seconds"), Effect.ignore),
+        worker.close.pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
+          Effect.ignore,
+        ),
       )
       const endpoints: SharedInstanceEndpoints = {
         modelEndpoint,
@@ -945,6 +979,7 @@ export const hostInstanceLauncher =
       }
     }).pipe(
       Effect.provideService(Crypto.Crypto, crypto),
+      retryOccupiedBridgePort,
       Effect.mapError(hostInstanceFailure),
     )
 
@@ -1135,7 +1170,7 @@ export function makeHostSessions(input: {
             },
           )
         const services = keepsServicesOut ? [] : listed
-        const ownTaskPort = !pooled && confined && portCount === 0
+        const ownTaskPort = !pooled && confined
         const taskAndServicePorts = pooled
           ? 1 + services.length
           : ownTaskPort
@@ -1257,7 +1292,14 @@ export function makeHostSessions(input: {
           Effect.catch(() => input.invalidate.pipe(Effect.forkIn(ownerScope))),
           Effect.forkScoped,
         )
-        const taskPort = pooled || ownTaskPort ? taskAndServices[0] : undefined
+        const unconfinedTaskPort = confined
+          ? undefined
+          : yield* Effect.acquireRelease(
+              reserveTaskHttpPort().pipe(Effect.orElseSucceed(() => undefined)),
+              (reserved) => reserved?.release ?? Effect.void,
+            )
+        const taskPort =
+          pooled || ownTaskPort ? taskAndServices[0] : unconfinedTaskPort?.port
         const forwardPorts = pooled
           ? taskAndServices.slice(1)
           : services.map(() => 0)
@@ -1314,6 +1356,11 @@ export function makeHostSessions(input: {
                           egress?.attachment.environment ?? {},
                         ),
                         ...forwarded,
+                        ...(taskPort === undefined
+                          ? {}
+                          : {
+                              [TASK_HTTP_PORT_ENVIRONMENT]: String(taskPort),
+                            }),
                       },
                   endpoints: {
                     modelEndpoint: endpoints.modelEndpoint ?? undefined,
@@ -1557,7 +1604,7 @@ export function makeHostSessions(input: {
           taskId: place.taskId,
           key: place.key,
         })
-        const [taskPort, ...placePorts] =
+        const [confinedTaskPort, ...placePorts] =
           confined && execution.endpoints !== undefined
             ? yield* takePorts(
                 execution.endpoints.free,
@@ -1565,6 +1612,13 @@ export function makeHostSessions(input: {
                 sessionPortFree,
               )
             : []
+        const unconfinedTaskPort = confined
+          ? undefined
+          : yield* Effect.acquireRelease(
+              reserveTaskHttpPort().pipe(Effect.orElseSucceed(() => undefined)),
+              (reserved) => reserved?.release ?? Effect.void,
+            )
+        const taskPort = confined ? confinedTaskPort : unconfinedTaskPort?.port
         const environment: Record<string, string> = {}
         if (confined) {
           Object.assign(environment, egress?.environment, {
@@ -1577,12 +1631,15 @@ export function makeHostSessions(input: {
             environment[TASK_HTTP_PORT_ENVIRONMENT] = String(taskPort)
           if (placePorts.length > 0)
             environment[PLACE_HTTP_PORTS_ENVIRONMENT] = placePorts.join(",")
-        } else
+        } else {
           Object.assign(
             environment,
             yield* desktopEnvironment,
             egress?.environment,
           )
+          if (taskPort !== undefined)
+            environment[TASK_HTTP_PORT_ENVIRONMENT] = String(taskPort)
+        }
         return {
           execution,
           environment,

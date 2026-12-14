@@ -1,3 +1,7 @@
+import type {
+  SpaceFolderPolicy,
+  nativeFolderHandles,
+} from "#outer/spaces/bound-folders"
 import { createHash } from "node:crypto"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { storedTaskOfRow } from "#outer/execution-core/task-rows"
@@ -154,6 +158,8 @@ export type FolderBindingReads = {
   readonly heads: Map<string, SpaceFolderVersion>
   readonly custodies: Map<string, ReadyCustody | null>
   readonly restrictions: Map<string, ReadonlyArray<ActiveRestriction>>
+  readonly resourceBindings: Map<string, SpaceFolderPolicy>
+  readonly folderHandles: Map<string, ReturnType<typeof nativeFolderHandles>>
   readonly owners: Map<string, OwnerPrincipalRef>
   readonly sharing: Map<
     string,
@@ -173,6 +179,8 @@ export function freshFolderBindingReads(): Option.Option<FolderBindingReads> {
     heads: new Map(),
     custodies: new Map(),
     restrictions: new Map(),
+    resourceBindings: new Map(),
+    folderHandles: new Map(),
     owners: new Map(),
     sharing: new Map(),
     registrations: new Map(),

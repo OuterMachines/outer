@@ -58,7 +58,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "tr-root" },
+        "taskId": {
+          "$binding": "tr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -195,7 +197,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "tr-root" },
+        "taskId": {
+          "$binding": "tr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -245,23 +249,30 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "tr-create",
-              "space": {
-                "$binding": "ds-harbour"
+              "source": "export default async function main(input) { try { return await tools.tasks.create(input) } catch (error) { return error.message } }",
+              "input": {
+                "key": "tr-create",
+                "space": {
+                  "$binding": "ds-harbour"
+                },
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "tr-never",
+                    "goal": {
+                      "statement": "Never created.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
               },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "tr-never",
-                  "goal": {
-                    "statement": "Never created.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -280,7 +291,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "tr-root" },
+        "taskId": {
+          "$binding": "tr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -304,15 +317,23 @@
         {
           "pointer": "/0/conversation/messages/4/parts/0/text",
           "expect": {
-            "equals": {
+            "contains": {
               "$concat": [
+                "result: \"",
                 "outside_root: A turn typed inside root Task ",
                 {
                   "$binding": "tr-root"
                 },
-                " acts only within that root Task; it cannot create another root Task."
+                " acts only within that root Task; it cannot create another root Task.",
+                "\""
               ]
             }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "matches": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult: \"[^\"]+\"$"
           }
         }
       ]
@@ -366,7 +387,9 @@
       "id": "tr-quiet",
       "operation": "model.pending",
       "input": {
-        "taskId": { "$binding": "tr-root" },
+        "taskId": {
+          "$binding": "tr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"

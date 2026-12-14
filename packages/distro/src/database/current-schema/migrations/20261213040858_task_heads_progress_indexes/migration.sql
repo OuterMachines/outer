@@ -1,0 +1,4 @@
+CREATE INDEX `outer_lead_feed_task_progress_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`,`item_id`,`chain`,`previous_task_revision`);--> statement-breakpoint
+CREATE INDEX `outer_lead_feed_settled_item_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`,`item_id`) WHERE "kind" = 'record' AND json_extract("entry_json", '$.item.record.body.kind') = 'conversation/task.settled.v1';--> statement-breakpoint
+CREATE INDEX `outer_lead_task_heads_settled_idx` ON `outer_lead_task_heads` (`owner`,`settled`,`task`);--> statement-breakpoint
+CREATE INDEX `outer_records_receipt_idx` ON `outer_records` (`record_id`,`revision`,`state`);

@@ -58,7 +58,7 @@ function fetchedLine(folder: TaskFolderFetched, source: TaskCopyFetchSource) {
       ? "what changed since your working copy's base could not be listed"
       : changedSaid(folder.paths)
   return folder.fetched === null
-    ? `${sourceSaid(source)} of ${shown}: ${changed}. This kind of Folder has no commits to bring into your working copy; read its files with task_files read and ${source.kind === "task" ? "taskId" : "origin true"}.`
+    ? `${sourceSaid(source)} of ${shown}: ${changed}. This kind of Folder has no commits to bring into your working copy; read its files with tools.files.task action read and ${source.kind === "task" ? "taskId" : "origin true"}.`
     : `${sourceSaid(source)} of ${shown} is in your working copy as ${folder.fetched.named} (${folder.fetched.revision.slice(0, 12)}), and no file of the working copy changed; ${changed}.`
 }
 
@@ -95,7 +95,7 @@ export function fetchTaskFiles(input: {
     const { invocation, line, reader, taskId } = input
     if (input.version !== undefined && taskId === undefined)
       return yield* refused(
-        "task_files fetch takes version only with taskId, the Task whose version to bring in.",
+        "tools.files.task action fetch takes version only with taskId, the Task whose version to bring in.",
       )
     const version =
       input.version === undefined
@@ -103,13 +103,13 @@ export function fetchTaskFiles(input: {
         : (branchVersionNumber(input.version) ?? undefined)
     if (taskId !== undefined && line !== undefined)
       return yield* refused(
-        "task_files fetch takes another Task's branch with taskId or a named line with options, not both.",
+        "tools.files.task action fetch takes another Task's branch with taskId or a named line with options, not both.",
       )
     const other =
       taskId === undefined ? null : yield* reader.target(invocation, taskId)
     if (other !== null && other.taskId === invocation.task.taskId)
       return yield* refused(
-        "task_files fetch with taskId brings another Task's branch; your own is already your working copy.",
+        "tools.files.task action fetch with taskId brings another Task's branch; your own is already your working copy.",
       )
     if (other !== null)
       yield* reader.recordRead({
@@ -135,7 +135,7 @@ export function fetchTaskFiles(input: {
     const holder = fetched.holderTaskId
     if (fetched.folders.length === 0)
       return {
-        summary: `${holder === invocation.task.taskId ? "You have" : `Task ${holder}, whose files you work in, has`} no checkout to fetch into: task_files read, list and search already show the Space's folder as it is now${source.kind === "task" ? ", and with taskId that Task's files" : ""}.`,
+        summary: `${holder === invocation.task.taskId ? "You have" : `Task ${holder}, whose files you work in, has`} no checkout to fetch into: tools.files.task action read, list and search already show the Space's folder as it is now${source.kind === "task" ? ", and with taskId that Task's files" : ""}.`,
         evidenceRefs: [],
         output: { taskId: holder, folders: [] },
       }

@@ -245,7 +245,12 @@
         },
         "actions": [
           {
-            "shell": "echo uca-call-$((6*7))"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo uca-call-$((6*7))" },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -336,7 +341,12 @@
         },
         "actions": [
           {
-            "shell": "echo uca-call-$((6*7))"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo uca-call-$((6*7))" },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },

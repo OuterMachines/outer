@@ -139,6 +139,11 @@ export function accept<P, E0, R0, E1, R1>(input: {
             }
             return held
           }
+          yield* tasks.closeEndedWaits({
+            taskId: input.taskId,
+            excludeAttemptId: input.attemptId,
+            at,
+          })
           const attempt = yield* insertAttempt({
             attempt: {
               attemptId: input.attemptId,

@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[el]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -85,8 +85,15 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -109,8 +116,9 @@
         },
         "match": {
           "messageIncludes": [
-            "\"placeId\":\"apple-virtualization-linux\"",
-            "\"placeId\":\"local-computer-sandboxed\""
+            "\"placeId\": \"apple-virtualization-linux\"",
+            "\"placeId\": \"local-computer-sandboxed\"",
+            "status: completed"
           ]
         },
         "timeoutMs": 10000
@@ -142,7 +150,7 @@
           "select": "/data/items",
           "filter": {
             "pointer": "/name",
-            "equals": "places"
+            "equals": "program_run"
           }
         },
         "pointer": "/0/outputs/result",
@@ -160,21 +168,27 @@
           }
         },
         {
-          "pointer": "/0/outputs/result",
+          "pointer": "/0/outputs/program/operations/0/name",
           "expect": {
-            "matches": "local-computer-sandboxed \\(in use\\) \\(the Space's default\\): (?:macOS(?=[\\s\\S]*\"placeId\":\"local-computer-sandboxed\",[^}]*\"os\":\"darwin\")|Linux(?=[\\s\\S]*\"placeId\":\"local-computer-sandboxed\",[^}]*\"os\":\"linux\")), running"
+            "equals": "tools.places.list"
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/operations/0/status",
+          "expect": {
+            "equals": "completed"
           }
         },
         {
           "pointer": "/0/outputs/result",
           "expect": {
-            "matches": "\"placeId\":\"local-computer-sandboxed\",[^}]*\"os\":\"(?:darwin|linux)\",[^}]*\"default\":true"
+            "matches": "\\{(?=[^{}]*\"placeId\":\\s*\"local-computer-sandboxed\")(?=[^{}]*\"os\":\\s*\"(?:darwin|linux)\")(?=[^{}]*\"state\":\\s*\"running\")(?=[^{}]*\"default\":\\s*true)"
           }
         },
         {
           "pointer": "/0/outputs/result",
           "expect": {
-            "matches": "\"placeId\":\"apple-virtualization-linux\",[^}]*\"name\":\"Linux VM on this Mac\",[^}]*\"os\":\"linux\",[^}]*\"state\":\"(running|idle|asleep)\",[^}]*\"default\":false"
+            "matches": "\\{(?=[^{}]*\"placeId\":\\s*\"apple-virtualization-linux\")(?=[^{}]*\"name\":\\s*\"Linux VM on this Mac\")(?=[^{}]*\"os\":\\s*\"linux\")(?=[^{}]*\"state\":\\s*\"(?:running|idle|asleep)\")(?=[^{}]*\"default\":\\s*false)"
           }
         }
       ]

@@ -1,0 +1,405 @@
+{
+  "id": "volume-publication-keeps-the-stage-private",
+  "lane": "L2",
+  "freshEnvironment": true,
+  "budgetMs": 140000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "core",
+    "shows": "A Task sees only its Space’s Volume, inspects its writer, stages a private file, then publishes it. The owner can read the file only after publication."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "vp-sandbox-access",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": { "spaceSlug": "scenarios" },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [{ "pointer": "", "expect": { "equals": 200 } }]
+    },
+    {
+      "id": "vp-register",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.volumes",
+        "input": {
+          "path": {
+            "folderId": { "$concat": ["volume:", { "$binding": "space" }] }
+          },
+          "body": {
+            "protocol": 1,
+            "action": "register",
+            "displayName": "Studio previews"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/resource/id",
+          "expect": {
+            "equals": { "$concat": ["volume:", { "$binding": "space" }] }
+          }
+        },
+        { "pointer": "/generation", "expect": { "equals": 1 } },
+        { "pointer": "/writer", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "vp-unbound",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.volumes",
+        "input": {
+          "path": {
+            "folderId": {
+              "$concat": ["volume:unbound-", { "$binding": "space" }]
+            }
+          },
+          "body": {
+            "protocol": 1,
+            "action": "register",
+            "displayName": "Private archive"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/family", "expect": { "equals": "volume" } },
+        { "pointer": "/resource/id", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "vp-renders-plan",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.planResources",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.resource-proposal.v1",
+            "spaceId": { "$binding": "space" },
+            "changes": [
+              {
+                "kind": "attach",
+                "folderId": { "$concat": ["volume:", { "$binding": "space" }] },
+                "alias": "renders",
+                "access": "write",
+                "merge": false,
+                "publish": true
+              }
+            ]
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/proposal/spaceId",
+          "expect": { "equals": { "$binding": "space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "vp-renders-deploy",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.deployResources",
+        "input": { "body": { "$binding": "vp-renders-plan" } },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/spaceId",
+          "expect": { "equals": { "$binding": "space" } }
+        },
+        { "pointer": "/revision", "expect": { "present": true } }
+      ]
+    },
+    {
+      "id": "vp-renders-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.resources",
+        "input": { "query": { "spaceId": { "$binding": "space" } } },
+        "select": "/data/bindings"
+      },
+      "assert": [
+        { "pointer": "/0/alias", "expect": { "equals": "renders" } },
+        {
+          "pointer": "/0/stamp/resource/id",
+          "expect": {
+            "equals": { "$concat": ["volume:", { "$binding": "space" }] }
+          }
+        },
+        { "pointer": "/0/ceiling", "expect": { "equals": "read_write" } },
+        { "pointer": "/0/actions", "expect": { "contains": "publish" } },
+        { "pointer": "/0/actions", "expect": { "contains": "stage" } }
+      ]
+    },
+    {
+      "id": "vp-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "vp-task",
+            "space": { "$binding": "space" },
+            "roots": true,
+            "trees": [
+              {
+                "key": "vp-task",
+                "goal": {
+                  "statement": "Find the preview Volume, stage preview.txt privately and publish it when ready.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "vp-started",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "vp-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "vp-sandbox",
+      "operation": "inspect",
+      "input": { "taskId": { "$binding": "vp-task" } },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        }
+      ]
+    },
+    {
+      "id": "vp-locate",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "vp-started" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { const { aliases } = await tools.volumes.list(); const { writer, generation, replicas } = await tools.volumes.describe({ alias: input.alias }); return { visible: aliases.join(','), writer, generation, replicas } }",
+              "input": { "alias": "renders" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "vp-locate-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "vp-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": [
+            "status: completed",
+            "\"visible\": \"renders\"",
+            { "$binding": "vp-register", "pointer": "/writer" },
+            "\"generation\": 1",
+            "\"replicas\": []"
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "vp-stage",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "vp-locate-result" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { const change = await tools.files.stage(input); await tools.files.writeText({ path: 'temporary/receipt', content: change.stageId }); return change }",
+              "input": {
+                "alias": "renders",
+                "path": "preview.txt",
+                "contentBase64": "cHJldmlldwo="
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "vp-stage-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "vp-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": [
+            "status: completed",
+            "\"status\": \"staged\"",
+            "\"path\": \"preview.txt\""
+          ]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "vp-private",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.volumes",
+        "input": {
+          "path": {
+            "folderId": { "$concat": ["volume:", { "$binding": "space" }] }
+          },
+          "body": { "protocol": 1, "action": "resolve", "path": "preview.txt" }
+        },
+        "select": "/data"
+      },
+      "assert": [{ "pointer": "/code", "expect": { "equals": "not_found" } }]
+    },
+    {
+      "id": "vp-publish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "vp-stage-result" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { const stageId = await tools.files.readText({ path: 'temporary/receipt' }); return tools.files.publish({ ...input, stageId }) }",
+              "input": { "alias": "renders", "path": "preview.txt" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "vp-publish-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "vp-task" },
+        "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": ["status: completed", "\"status\": \"published\""]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "vp-published",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.readResource",
+        "input": {
+          "body": {
+            "schemaVersion": "outer.bound-folder-read.v1",
+            "binding": { "$binding": "vp-renders-view", "pointer": "/0/stamp" },
+            "alias": "renders",
+            "path": "preview.txt"
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        { "pointer": "/contentBase64", "expect": { "equals": "cHJldmlldwo=" } }
+      ]
+    },
+    {
+      "id": "vp-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "vp-publish-result" },
+        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "vp-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "vp-task" },
+        "match": { "$binding": "harness", "pointer": "/turn" },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "vp-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "vp-after-settle" },
+        "actions": [{ "say": "Done." }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "vp-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "vp-task" },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": { "equals": "local-computer-sandboxed" }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": { "equals": { "$binding": "vp-sandbox" } }
+        }
+      ]
+    }
+  ]
+}

@@ -125,22 +125,46 @@
       "id": "rw-helper-asks-to-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "rw-helper-request" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "rw-helper-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "rw-helper-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "rw-helper" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "rw-helper"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "rw-helper-answer",
@@ -190,7 +214,10 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["\"Raise check root\" raised a problem: A run of"]
+          "messageIncludes": [
+            "\"Raise check root\" raised a problem: A run of"
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -201,6 +228,27 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
+        }
+      ],
+      "capture": [
+        {
+          "as": "rw-raise-id",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"Raise check root\" raised a problem[\\s\\S]*?call tools\\.tasks\\.raise with \\{\"raiseId\": \"(raise:[a-f0-9]{64})\""
         }
       ]
     },
@@ -213,10 +261,14 @@
         },
         "actions": [
           {
-            "tool": "raise",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "handled": true,
-              "note": "Retried the helper; the next run will pass."
+              "source": "export default async function main(input) { return tools.tasks.raise(input) }",
+              "input": {
+                "handled": true,
+                "note": "Retried the helper; the next run will pass."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -236,7 +288,20 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["Recorded that you handled it"]
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
+          "messageIncludes": [
+            "\"Raise check root\" raised a problem",
+            "status: completed",
+            {
+              "$concat": [
+                "result:\n{\n  \"raiseId\": \"",
+                {
+                  "$binding": "rw-raise-id"
+                },
+                "\",\n  \"handled\": true\n}"
+              ]
+            }
+          ]
         },
         "timeoutMs": 20000
       },

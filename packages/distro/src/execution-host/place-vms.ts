@@ -1,6 +1,8 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { OUTER_VM_HANDLE_SERVER_ID } from "@outer/gate/contracts/handles"
-import { and, desc, eq, isNull } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm"
+import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
+import { taskRows } from "#outer/execution-core/task-row-schema"
 import { Effect, Random } from "effect"
 import {
   outerHandleAttachments,
@@ -222,58 +224,82 @@ export function holdPlaceVm(
     readonly at: number
   },
 ) {
-  return Effect.gen(function* () {
-    const known = (yield* database.db
-      .select()
-      .from(outerHandleAttachments)
-      .where(
-        and(
-          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
-          eq(outerHandleAttachments.handleId, hold.vmName),
-          eq(outerHandleAttachments.taskId, hold.taskId),
-        ),
-      )
-      .all())[0]
-    if (known === undefined) {
+  return withSqliteTransaction(
+    Effect.gen(function* () {
+      const [active] = yield* database.db
+        .select({ taskId: taskRows.taskId })
+        .from(taskRows)
+        .where(
+          and(
+            eq(taskRows.taskId, hold.taskId),
+            sql`json_extract(${taskRows.settlementJson}, '$.lifecycle') IS NOT 'terminal'`,
+          ),
+        )
+        .all()
+      if (!active)
+        return yield* Effect.fail(
+          new Error("The Task no longer accepts VM holds."),
+        )
+      const vm = yield* placeVmNamed(database, hold.vmName)
+      if (!vm || vm.goneAtMillis !== null)
+        return yield* Effect.fail(
+          new Error("The named VM is no longer available."),
+        )
+      const known = (yield* database.db
+        .select()
+        .from(outerHandleAttachments)
+        .where(
+          and(
+            eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+            eq(outerHandleAttachments.handleId, hold.vmName),
+            eq(outerHandleAttachments.taskId, hold.taskId),
+          ),
+        )
+        .all())[0]
+      if (known === undefined) {
+        yield* database.db
+          .insert(outerHandleAttachments)
+          .values({
+            serverId: OUTER_VM_HANDLE_SERVER_ID,
+            handleId: hold.vmName,
+            taskId: hold.taskId,
+            role: hold.kind,
+            inherit: "none",
+            releaseOn: "task_end",
+            attachedAtMillis: hold.at,
+            usedAtMillis: hold.at,
+            detachedReason: null,
+            stopOwedWhy: null,
+            endedListed: false,
+          })
+          .run()
+        return hold.kind
+      }
+      const kind =
+        known.detachedReason === null && known.role === "use"
+          ? "use"
+          : hold.kind
       yield* database.db
-        .insert(outerHandleAttachments)
-        .values({
-          serverId: OUTER_VM_HANDLE_SERVER_ID,
-          handleId: hold.vmName,
-          taskId: hold.taskId,
-          role: hold.kind,
-          inherit: "none",
-          releaseOn: "task_end",
-          attachedAtMillis: hold.at,
+        .update(outerHandleAttachments)
+        .set({
+          role: kind,
           usedAtMillis: hold.at,
           detachedReason: null,
           stopOwedWhy: null,
           endedListed: false,
         })
+        .where(
+          and(
+            eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+            eq(outerHandleAttachments.handleId, hold.vmName),
+            eq(outerHandleAttachments.taskId, hold.taskId),
+          ),
+        )
         .run()
-      return hold.kind
-    }
-    const kind =
-      known.detachedReason === null && known.role === "use" ? "use" : hold.kind
-    yield* database.db
-      .update(outerHandleAttachments)
-      .set({
-        role: kind,
-        usedAtMillis: hold.at,
-        detachedReason: null,
-        stopOwedWhy: null,
-        endedListed: false,
-      })
-      .where(
-        and(
-          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
-          eq(outerHandleAttachments.handleId, hold.vmName),
-          eq(outerHandleAttachments.taskId, hold.taskId),
-        ),
-      )
-      .run()
-    return kind
-  })
+      return kind
+    }),
+    database,
+  )
 }
 
 export function usedPlaceVm(
@@ -293,49 +319,46 @@ export function usedPlaceVm(
     .run()
 }
 
-export function releasePlaceVm(
-  database: SqliteGatewayDatabaseService,
-  input: { readonly vmName: string; readonly taskId: string },
-) {
-  return database.db
-    .delete(outerHandleAttachments)
-    .where(
-      and(
-        eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
-        eq(outerHandleAttachments.handleId, input.vmName),
-        eq(outerHandleAttachments.taskId, input.taskId),
-      ),
-    )
-    .run()
-}
-
 export function releaseTaskPlaceVms(
   database: SqliteGatewayDatabaseService,
   taskId: string,
+  at: number,
+  only?: { readonly placeId: string; readonly vm?: string | undefined },
 ) {
-  return Effect.gen(function* () {
-    const held = yield* database.db
-      .select()
-      .from(outerHandleAttachments)
-      .where(
-        and(
-          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
-          eq(outerHandleAttachments.taskId, taskId),
-        ),
-      )
-      .all()
-    if (held.length > 0)
-      yield* database.db
+  return withSqliteTransaction(
+    Effect.gen(function* () {
+      const held = yield* database.db
         .delete(outerHandleAttachments)
         .where(
           and(
             eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
             eq(outerHandleAttachments.taskId, taskId),
+            only &&
+              inArray(
+                outerHandleAttachments.handleId,
+                database.db
+                  .select({ id: outerHandles.handleId })
+                  .from(outerHandles)
+                  .where(
+                    and(
+                      eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
+                      eq(outerHandles.placeKey, only.placeId),
+                      only.vm === undefined
+                        ? undefined
+                        : eq(outerHandles.handleId, only.vm),
+                      isNull(outerHandles.goneAtMillis),
+                    ),
+                  ),
+              ),
           ),
         )
-        .run()
-    return held.map((hold) => hold.handleId)
-  })
+        .returning({ name: outerHandleAttachments.handleId })
+        .all()
+      for (const { name } of held) yield* placeVmGone(database, { name, at })
+      return held.map(({ name }) => name)
+    }),
+    database,
+  )
 }
 
 export function taskIdsHoldingPlaceVms(database: SqliteGatewayDatabaseService) {
@@ -351,26 +374,31 @@ export function placeVmGone(
   database: SqliteGatewayDatabaseService,
   input: { readonly name: string; readonly at: number },
 ) {
-  return Effect.gen(function* () {
-    yield* database.db
-      .delete(outerHandleAttachments)
-      .where(
-        and(
-          eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
-          eq(outerHandleAttachments.handleId, input.name),
-        ),
-      )
-      .run()
-    yield* database.db
-      .update(outerHandles)
-      .set({ endedReason: "gone", goneAtMillis: input.at })
-      .where(
-        and(
-          eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
-          eq(outerHandles.handleId, input.name),
-          isNull(outerHandles.goneAtMillis),
-        ),
-      )
-      .run()
-  })
+  return withSqliteTransaction(
+    Effect.gen(function* () {
+      if ((yield* holdsOfPlaceVm(database, input.name)).length) return false
+      yield* database.db
+        .delete(outerHandleAttachments)
+        .where(
+          and(
+            eq(outerHandleAttachments.serverId, OUTER_VM_HANDLE_SERVER_ID),
+            eq(outerHandleAttachments.handleId, input.name),
+          ),
+        )
+        .run()
+      yield* database.db
+        .update(outerHandles)
+        .set({ endedReason: "gone", goneAtMillis: input.at })
+        .where(
+          and(
+            eq(outerHandles.serverId, OUTER_VM_HANDLE_SERVER_ID),
+            eq(outerHandles.handleId, input.name),
+            isNull(outerHandles.goneAtMillis),
+          ),
+        )
+        .run()
+      return true
+    }),
+    database,
+  )
 }

@@ -56,7 +56,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "kq01-task" },
+        "taskId": {
+          "$binding": "kq01-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -117,29 +119,36 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "question": {
-                "prompt": "Choose the proof color.",
-                "fields": [
-                  {
-                    "kind": "choice",
-                    "id": "color",
-                    "label": "Color",
-                    "options": [
-                      {
-                        "id": "blue",
-                        "label": "Baby blue"
-                      },
-                      {
-                        "id": "green",
-                        "label": "Green"
-                      }
-                    ]
-                  }
-                ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "question": {
+                  "prompt": "Choose the proof color.",
+                  "fields": [
+                    {
+                      "kind": "choice",
+                      "id": "color",
+                      "label": "Color",
+                      "options": [
+                        {
+                          "id": "blue",
+                          "label": "Baby blue"
+                        },
+                        {
+                          "id": "green",
+                          "label": "Green"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "text": "Please choose the proof color."
               },
-              "text": "Please choose the proof color."
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -204,7 +213,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "kq01-task" },
+        "taskId": {
+          "$binding": "kq01-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -346,7 +357,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "kq01-task" },
+        "taskId": {
+          "$binding": "kq01-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -525,7 +538,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "kq01-task" },
+        "taskId": {
+          "$binding": "kq01-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"

@@ -6,6 +6,12 @@ import (
 	"github.com/outermachines/visor/guest"
 )
 
+func reportExecServerBuild(server *visor.Server) {
+	build := newExecServerBuild()
+	go build.digestSelf()
+	server.SetAgentDigest(build.ownDigest)
+}
+
 type execServerBuild struct {
 	known  chan struct{}
 	digest string

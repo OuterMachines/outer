@@ -28,6 +28,11 @@ export type PlaceCapacityLease = {
   readonly touch: Effect.Effect<void>
 }
 
+export type PlaceCapacityCharge = {
+  readonly units: number
+  readonly limit: number
+}
+
 export type PlaceCapacityKindLimit = {
   readonly places: number | undefined
 }
@@ -70,6 +75,8 @@ type CapacityRequest = {
   readonly id: string
   readonly taskId: string
   readonly source?: string
+  readonly charge?: PlaceCapacityCharge
+  readonly room?: "free" | "occupied" | "reclaim"
   readonly keeps?: string | undefined
   keepHeld: boolean
   priority: PlaceCapacityPriority
@@ -103,11 +110,21 @@ export function makePlaceCapacity(input?: {
     const kindLimits = new Map<string, PlaceCapacityKindLimit>()
     const heldOfKind = (source: string) =>
       [...held.values()].filter((entry) => entry.request.source === source)
-    const kindShortfall = (request: CapacityRequest): number => {
-      const source = request.source
-      const limits = source === undefined ? undefined : kindLimits.get(source)
-      if (source === undefined || limits?.places === undefined) return 0
-      return Math.max(0, heldOfKind(source).length + 1 - limits.places)
+    const shortfallOf = (request: CapacityRequest) => {
+      const { source, charge } = request
+      if (source === undefined) return { places: 0, units: 0 }
+      const limit = kindLimits.get(source)?.places
+      const active = heldOfKind(source)
+      const places =
+        limit === undefined ? 0 : Math.max(0, active.length + 1 - limit)
+      const units =
+        charge === undefined
+          ? 0
+          : active.reduce(
+              (needed, entry) => needed + (entry.request.charge?.units ?? 0),
+              charge.units - charge.limit,
+            )
+      return { places, units: Math.max(0, units) }
     }
     const keepingFor = (request: CapacityRequest) =>
       request.priority === "work" && request.keepHeld
@@ -211,12 +228,22 @@ export function makePlaceCapacity(input?: {
               !kept.has(entry.id),
           )
           .sort((left, right) => left.lastUsed - right.lastUsed)
-        const covering = (from: ReadonlyArray<HeldCapacity>, places: number) =>
-          from.length < places ? undefined : from.slice(0, places)
+        const covering = (
+          from: ReadonlyArray<HeldCapacity>,
+          needed: ReturnType<typeof shortfallOf>,
+        ) => {
+          let units = 0
+          for (const [index, entry] of from.entries()) {
+            units += entry.request.charge?.units ?? 0
+            if (index + 1 >= needed.places && units >= needed.units)
+              return from.slice(0, index + 1)
+          }
+          return undefined
+        }
         const reclaimFor = (
           request: CapacityRequest,
           from: ReadonlyArray<HeldCapacity>,
-          places: number,
+          places: ReturnType<typeof shortfallOf>,
         ) =>
           covering(
             from.filter((entry) => entry.id !== request.keeps),
@@ -230,8 +257,8 @@ export function makePlaceCapacity(input?: {
           return chosen
         }
         for (const request of candidates) {
-          const shortfall = kindShortfall(request)
-          if (shortfall === 0) {
+          const shortfall = shortfallOf(request)
+          if (shortfall.places === 0 && shortfall.units === 0) {
             yield* grant(request)
             return []
           }
@@ -244,6 +271,17 @@ export function makePlaceCapacity(input?: {
             shortfall,
           )
           if (chosen !== undefined) return reclaiming(chosen)
+          if (request.room === "reclaim") {
+            queued.delete(request.id)
+            yield* Deferred.fail(
+              request.ready,
+              new PlaceCapacityError({
+                message:
+                  "This job would need capacity held by an active Place.",
+              }),
+            )
+            continue
+          }
           if (input?.roomWanted !== undefined) yield* input.roomWanted
         }
         const nextWake = Math.min(
@@ -313,9 +351,10 @@ export function makePlaceCapacity(input?: {
       readonly id: string
       readonly taskId: string
       readonly source?: string
+      readonly charge?: PlaceCapacityCharge
       readonly keeps?: string | undefined
       readonly priority: PlaceCapacityPriority
-      readonly room?: "free" | "occupied"
+      readonly room?: CapacityRequest["room"]
     }) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -348,14 +387,29 @@ export function makePlaceCapacity(input?: {
                 yield* new PlaceCapacityError({
                   message: "Capacity requires a unique live request.",
                 })
-              if (request.room === undefined) {
+              const charge = request.charge
+              if (
+                charge &&
+                (!request.source ||
+                  !Number.isSafeInteger(charge.limit) ||
+                  !Number.isSafeInteger(charge.units) ||
+                  charge.units < 0 ||
+                  charge.units > charge.limit)
+              )
+                yield* new PlaceCapacityError({
+                  message:
+                    "The provider cannot admit this Place within its capacity.",
+                })
+              if (request.room === undefined || request.room === "reclaim") {
                 queued.set(request.id, ticket)
                 yield* notify
                 return
               }
+              const shortfall = shortfallOf(ticket)
               if (
                 request.room === "free" &&
-                (kindShortfall(ticket) > 0 ||
+                (shortfall.places > 0 ||
+                  shortfall.units > 0 ||
                   (request.source !== undefined &&
                     kindLimits.has(request.source) &&
                     [...queued.values()].some(

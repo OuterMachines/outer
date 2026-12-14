@@ -1,6 +1,9 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import type { Readable } from "node:stream"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayVolumeSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { spawn } from "@outer/process-environment/native"
 import { type Duration, Effect, Schema } from "effect"
 import {
@@ -21,6 +24,7 @@ export const driverEnvironment = (
     purpose: "environment_driver",
     managedPlatform: process.env,
     launchDeclaration: {
+      ...gatewayVolumeSettings(process.env),
       OUTER_PRODUCT_DISTRIBUTION_FILE:
         process.env.OUTER_PRODUCT_DISTRIBUTION_FILE,
       OUTER_PRODUCT_DISTRIBUTION_ROOT:

@@ -176,6 +176,7 @@ func serveDial(config dialConfiguration, credential visor.DialCredential) error 
 	if err != nil {
 		return err
 	}
+	reportExecServerBuild(server)
 	place.server = server
 	defer server.Shutdown()
 	signals, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

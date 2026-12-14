@@ -124,19 +124,21 @@ export const vmBaseToolsImageCommands = (input: {
   ...vmBaseToolsLinkCommands(input.rootfs),
 ]
 
-const guestArchive = (input: {
+const guestArchives = (input: {
   readonly architecture: VmBaseToolsArchitecture
   readonly machine: string
+  readonly nodeSha256: string
+  readonly bunSha256: string
 }) => {
-  const node = VM_BASE_TOOLS_NODE[input.architecture]
-  const bun = VM_BASE_TOOLS_BUN[input.architecture]
+  const node =
+    input.architecture === "amd64" ? "node-linux-x64" : "node-linux-arm64"
+  const bun = VM_BASE_TOOLS_BUN[input.architecture].directory
   return [
     `  ${input.machine})`,
-    `    node_url='${node.url}'`,
-    `    node_sha256='${node.sha256}'`,
-    `    bun_url='${bun.url}'`,
-    `    bun_sha256='${bun.sha256}'`,
-    `    bun_directory='${bun.directory}'`,
+    `    node_url='https://registry.npmjs.org/${node}/-/${node}-${VM_BASE_TOOLS_NODE_VERSION.slice(1)}.tgz'`,
+    `    node_sha256='${input.nodeSha256}'`,
+    `    bun_url='https://registry.npmjs.org/@oven/${bun}/-/${bun}-${VM_BASE_TOOLS_BUN_VERSION}.tgz'`,
+    `    bun_sha256='${input.bunSha256}'`,
     "    ;;",
   ]
 }
@@ -153,8 +155,22 @@ export const vmBaseToolsGuestInstallScript = [
   "  apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends $missing",
   "fi",
   'case "$(uname -m)" in',
-  ...guestArchive({ architecture: "amd64", machine: "x86_64" }),
-  ...guestArchive({ architecture: "arm64", machine: "aarch64" }),
+  ...guestArchives({
+    architecture: "amd64",
+    machine: "x86_64",
+    nodeSha256:
+      "61ecf27ad70afee991b671c28561eb497028294a67d132f9bbaac9ad73f81d3b",
+    bunSha256:
+      "0c72edca57b0cbf0a07a242daf0ea8ea96711827f042b80a1c383ce1cc51c771",
+  }),
+  ...guestArchives({
+    architecture: "arm64",
+    machine: "aarch64",
+    nodeSha256:
+      "fba3076c16d21e5d814577436bdcb782b9b66bed09c6fa8278298e8933288bbb",
+    bunSha256:
+      "c3cd56594c9d5d025df87f77c68ad4699a49b52551f0f3232be6f727533fe08c",
+  }),
   "  *)",
   `    echo "base-tools: no pinned Node and Bun for $(uname -m)." >&2`,
   "    exit 1",
@@ -162,15 +178,11 @@ export const vmBaseToolsGuestInstallScript = [
   "esac",
   'work="$(mktemp -d)"',
   "trap 'rm -rf \"$work\"' EXIT",
-  'curl -fsSL --proto =https --connect-timeout 30 --retry 5 --retry-all-errors -o "$work/node.tar.xz" "$node_url"',
-  'printf \'%s  %s\\n\' "$node_sha256" "$work/node.tar.xz" | sha256sum -c -',
-  'mkdir -p "$work/node"',
-  'tar -xJf "$work/node.tar.xz" -C "$work/node" --strip-components=1 --no-same-owner',
-  'for directory in bin include lib share; do mkdir -p "/usr/local/$directory"; cp -a "$work/node/$directory/." "/usr/local/$directory/"; done',
-  'curl -fsSL --proto =https --connect-timeout 30 --retry 5 --retry-all-errors -o "$work/bun.zip" "$bun_url"',
-  'printf \'%s  %s\\n\' "$bun_sha256" "$work/bun.zip" | sha256sum -c -',
-  'unzip -p "$work/bun.zip" "$bun_directory/bun" > /usr/local/bin/bun',
-  "chmod 0755 /usr/local/bin/bun",
+  'outer_vm_setup_fetch "$node_url" "$work/node.tgz" "$node_sha256"',
+  'outer_vm_setup_fetch "$bun_url" "$work/bun.tgz" "$bun_sha256"',
+  "mkdir -p /usr/local/bin",
+  'tar -xzf "$work/node.tgz" -C /usr/local --strip-components=1 --no-same-owner package/bin/node package/include package/share',
+  'tar -xzf "$work/bun.tgz" -C /usr/local --strip-components=1 --no-same-owner package/bin/bun',
   "ln -sfn bun /usr/local/bin/bunx",
   ...vmBaseToolsLinkCommands(""),
   "",

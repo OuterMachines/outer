@@ -296,15 +296,19 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "text": "A program in this Space asks to run a command. [pc]",
-              "question": {
-                "passOn": {
-                  "$binding": "pc-card",
-                  "pointer": "/items/0/escalation/requestTaskId"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "A program in this Space asks to run a command. [pc]",
+                "question": {
+                  "passOn": {
+                    "$binding": "pc-card",
+                    "pointer": "/items/0/escalation/requestTaskId"
+                  }
                 }
-              }
+              },
+              "yield_time_ms": 15000
             }
           }
         ],

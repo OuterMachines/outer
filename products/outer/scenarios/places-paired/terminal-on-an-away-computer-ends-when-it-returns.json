@@ -73,7 +73,7 @@
         },
         "match": {
           "messageIncludes": ["[ra]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -96,24 +96,20 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": {
-                "$concat": [
-                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
-                  "await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rabox', place: '",
-                  {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      {
-                        "$binding": "paired-second-computer"
-                      }
-                    ]
-                  },
-                  "' })); store('ra', id(out[0])); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('ra'), text: 'echo ra-on-$(uname -s) $PWD', keys: ['Enter'] }));",
-                  " console.log(out.join(' | '))"
-                ]
-              }
+              "source": "export default async function main({ label, place, text }) { const opened = await tools.terminals.terminal_open({ label, place }); const terminal = opened.content[0].text.match(/\\bt-[a-z0-9]{6}\\b/)?.[0]; if (!terminal) throw new Error('Missing terminal ID'); store('terminal', terminal); const sent = await tools.terminals.terminal_send({ terminal, text, keys: ['Enter'] }); return 'opened ' + JSON.stringify(opened) + ' | set ' + JSON.stringify(sent) }",
+              "input": {
+                "label": "rabox",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                },
+                "text": "echo ra-on-$(uname -s) $PWD"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

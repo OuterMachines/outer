@@ -94,7 +94,7 @@
         },
         "match": {
           "messageIncludes": ["[lcs]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -117,9 +117,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'lcs-term', command: 'echo lcs-$((7*6)); sleep 8' })); store('lcs', id(out[0])); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'lcs-term', command: 'echo lcs-$((7*6)); sleep 8' })); store('lcs', id(out[0])); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -237,9 +238,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('lcs'), for: 'prompt', seconds: 20 })); await call('listed', () => tools.mcp__outer__mcp_terminals_terminal_list({})); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('waited', () => tools.terminals.terminal_wait({ terminal: load('lcs'), for: 'prompt', seconds: 20 })); await call('listed', () => tools.terminals.terminal_list({})); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -306,7 +308,7 @@
           "$binding": "lcs-task"
         },
         "match": {
-          "messageIncludes": ["You settle when this turn ends"]
+          "messageIncludes": ["status: completed", "\"settle\": true"]
         },
         "timeoutMs": 20000
       },

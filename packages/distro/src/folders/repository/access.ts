@@ -1,3 +1,10 @@
+import { readCurrentSpaceRules } from "#outer/spaces/space-rules-read"
+import {
+  availableFolderHandle,
+  nativeFolderHandles,
+  spaceFolderPolicy,
+  type SpaceFolderPolicy,
+} from "#outer/spaces/bound-folders"
 import type { FleetFactJsonValue } from "@outer/gate/contracts/fleet-fact"
 import {
   folderAttachmentSetKind,
@@ -14,7 +21,6 @@ import {
   type SpaceFolder,
   SpaceFolderError,
   type SpaceFolderId,
-  SpaceFolderMentionHandleSchema,
   type SpaceFolderSpaceId,
 } from "@outer/gate/contracts/space-folders"
 import { and, asc, eq, inArray } from "drizzle-orm"
@@ -145,10 +151,43 @@ export function makeRepositoryAccess(scope: RepositoryRecordsScope) {
         )
       : Effect.void
 
+  const folderPolicy = (spaceId: string) =>
+    readOnceInFolderBinding(
+      (reads) => reads.resourceBindings,
+      spaceId,
+      readCurrentSpaceRules(database, spaceId).pipe(
+        Effect.flatMap(({ file }) => spaceFolderPolicy(file, spaceId)),
+        Effect.mapError((cause) =>
+          failure(
+            "provider_unavailable",
+            "The Space’s Folder permissions are unavailable.",
+            { cause },
+          ),
+        ),
+      ),
+    )
+
+  const assertLegacyAttachment = (
+    spaceId: string,
+    row: typeof outerSpaceFolders.$inferSelect,
+  ) =>
+    Effect.gen(function* () {
+      if (row.spaceId === spaceId && ownFolder(row.role)) return
+      if ((yield* folderPolicy(spaceId)).scoped.has(row.folderId))
+        yield* Effect.fail(
+          failure(
+            "folder_authorization_denied",
+            "This Folder uses the permissions set in Space settings.",
+            { folderId: decodeFolderId(row.folderId) },
+          ),
+        )
+    })
+
   const attachedAccess = (registration: FolderSpaceRegistration) =>
     Effect.gen(function* () {
       const folderId = decodeFolderId(registration.source.folderId)
       const row = yield* requireFolderRow(folderId)
+      yield* assertLegacyAttachment(registration.destination.spaceId, row)
       const attached =
         (ownFolder(row.role) &&
           row.spaceId === registration.destination.spaceId) ||
@@ -233,42 +272,49 @@ export function makeRepositoryAccess(scope: RepositoryRecordsScope) {
           }),
         )
 
-  const freeMentionHandle = (destinationSpaceId: string, base: string) =>
-    db
-      .select({
-        handle: outerSpaceRegistrationRevisions.folderMentionHandle,
-      })
-      .from(outerSpaceCurrentRegistrations)
-      .innerJoin(
-        outerSpaceRegistrationRevisions,
-        eq(
-          outerSpaceCurrentRegistrations.registrationRevisionId,
-          outerSpaceRegistrationRevisions.registrationRevisionId,
-        ),
-      )
-      .where(
-        and(
-          eq(
-            outerSpaceCurrentRegistrations.destinationSpaceId,
-            destinationSpaceId,
-          ),
-          eq(outerSpaceRegistrationRevisions.family, "folder"),
-          eq(outerSpaceRegistrationRevisions.status, "active"),
-        ),
-      )
-      .all()
-      .pipe(
-        Effect.orDie,
-        Effect.map((rows) => {
-          const taken = new Set(rows.map((row) => row.handle))
-          let candidate = base
-          for (let suffix = 2; taken.has(candidate); suffix++)
-            candidate = `${base.slice(0, 60)}-${suffix}`
-          return Schema.decodeUnknownSync(SpaceFolderMentionHandleSchema)(
-            candidate,
+  const destinationHandles = (spaceId: string, current?: SpaceFolderPolicy) =>
+    readOnceInFolderBinding(
+      (reads) => reads.folderHandles,
+      spaceId,
+      Effect.gen(function* () {
+        const policy = current ?? (yield* folderPolicy(spaceId))
+        const registered = yield* db
+          .select({
+            folderId: outerSpaceRegistrationRevisions.folderId,
+            handle: outerSpaceRegistrationRevisions.folderMentionHandle,
+          })
+          .from(outerSpaceCurrentRegistrations)
+          .innerJoin(
+            outerSpaceRegistrationRevisions,
+            eq(
+              outerSpaceCurrentRegistrations.registrationRevisionId,
+              outerSpaceRegistrationRevisions.registrationRevisionId,
+            ),
           )
-        }),
-      )
+          .where(
+            and(
+              eq(outerSpaceCurrentRegistrations.destinationSpaceId, spaceId),
+              eq(outerSpaceRegistrationRevisions.family, "folder"),
+              eq(outerSpaceRegistrationRevisions.status, "active"),
+            ),
+          )
+          .orderBy(asc(outerSpaceRegistrationRevisions.folderId))
+          .all()
+          .pipe(
+            Effect.mapError((cause) =>
+              failure("provider_unavailable", "Folder names are unavailable.", {
+                cause,
+              }),
+            ),
+          )
+        return nativeFolderHandles(policy, registered)
+      }),
+    )
+
+  const freeMentionHandle = (destinationSpaceId: string, base: string) =>
+    destinationHandles(destinationSpaceId).pipe(
+      Effect.map(({ taken }) => availableFolderHandle(base, taken)),
+    )
 
   const attachedFolders = (spaceId: SpaceFolderSpaceId) =>
     attachmentCandidates(spaceId).pipe(
@@ -357,10 +403,21 @@ export function makeRepositoryAccess(scope: RepositoryRecordsScope) {
   ) =>
     Effect.gen(function* () {
       const attached: Array<{ readonly folder: SpaceFolder }> = []
+      if (!candidates.length) return attached
+      const policy = yield* folderPolicy(spaceId).pipe(Effect.option)
+      if (Option.isNone(policy)) return attached
+      const handles = yield* destinationHandles(spaceId, policy.value)
+      const taken = new Set(handles.taken)
       for (const row of candidates) {
+        if (policy.value.scoped.has(row.folderId)) continue
         const current = yield* folderSharingOf(decodeFolderId(row.folderId))
-        if (current.attachedTo(spaceId))
-          attached.push({ folder: yield* hydrateFolder(row) })
+        if (!current.attachedTo(spaceId)) continue
+        const folder = yield* hydrateFolder(row)
+        const mentionHandle =
+          handles.names.get(row.folderId)?.local ??
+          availableFolderHandle(row.mentionHandle, taken)
+        taken.add(mentionHandle)
+        attached.push({ folder: { ...folder, mentionHandle } })
       }
       return attached
     })
@@ -447,6 +504,9 @@ export function makeRepositoryAccess(scope: RepositoryRecordsScope) {
     activeRestrictions,
     ownerForFolder,
     refuseSpaceFolder,
+    assertLegacyAttachment,
+    folderPolicy,
+    destinationHandles,
     attachedAccess,
     landingRefusals,
     commitSharingEntry,

@@ -1,3 +1,4 @@
+import type { PlaceGpusSchema } from "@outer/gate/contracts/place-requirements"
 import type { ExecutionWorkspaceLease } from "@outer/gate/contracts/execution-host"
 import type { WorkspaceIsolationOwner } from "@outer/gate/contracts/place"
 import type { OfferedJoinedPlace } from "@outer/gate/contracts/space-places"
@@ -32,7 +33,16 @@ const PlaceDiscoveryInFlight = EffectContext.Reference<ReadonlySet<string>>(
 
 const FIRST_REPORT_GRACE = Duration.millis(100)
 
+export type JobGpuDiscovery = {
+  readonly inventory: Effect.Effect<typeof PlaceGpusSchema.Type | undefined>
+  readonly available: (
+    device: string,
+    minimumMemoryBytes?: number,
+  ) => Effect.Effect<boolean>
+}
+
 export type RegisteredPlace = {
+  readonly jobGpus?: (profile: PlaceProfile) => JobGpuDiscovery | undefined
   readonly registrationId: string
   readonly pluginId?: string
   readonly displayName?: string

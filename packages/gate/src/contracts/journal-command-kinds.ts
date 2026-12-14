@@ -10,7 +10,7 @@ import {
   PlaceInstanceScopeSchema,
   RecordedTaskPlaceRequestSchema,
   TaskPlaceChoiceSchema,
-  TaskPlacePinSchema,
+  TaskPlacePreferenceSchema,
 } from "@outer/gate/contracts/place"
 import { ExecutionSelectionTupleSchema } from "@outer/gate/contracts/execution-selection"
 import { FolderCommitsMadeSchema } from "@outer/gate/contracts/folder-commits"
@@ -106,6 +106,8 @@ export const TASK_COMMAND_RELAY_SCHEMA_VERSION =
 export const TASK_RUN_COMMAND_SCHEMA_VERSION = "task-run-command.v1" as const
 export const TASK_RAISE_COMMAND_SCHEMA_VERSION =
   "task-raise-command.v1" as const
+export const TASK_RAISE_DECIDE_COMMAND_SCHEMA_VERSION =
+  "task-raise-decide-command.v1" as const
 
 const NonEmpty = Schema.Trim.check(Schema.isMinLength(1))
 
@@ -367,6 +369,40 @@ export const TaskRaiseResultSchema = Schema.Union([
   }),
 ])
 export type TaskRaiseResult = Schema.Schema.Type<typeof TaskRaiseResultSchema>
+
+export const TASK_RAISE_DECIDE_COMMAND = "task.raise.decide"
+
+export const TaskRaiseDecideCommandSchema = Schema.Struct({
+  schemaVersion: Schema.Literal(TASK_RAISE_DECIDE_COMMAND_SCHEMA_VERSION),
+  commandId: Schema.NonEmptyString,
+  raiseId: Schema.NonEmptyString,
+  raiserTaskId: Schema.NonEmptyString,
+  catcherTaskId: Schema.NonEmptyString,
+  spaceId: Schema.NonEmptyString,
+  person: ContextIdentityOwnerPrincipalRefSchema,
+  outcome: Schema.Literals(["handled", "passed_on"]),
+  reason: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.NonEmptyString),
+  at: Schema.NonEmptyString,
+}).annotate({
+  description:
+    "A catcher's decision on a raise whose raising Task is held by another computer: the holder records the decision on the raising Task's stream and routes it on if passed on.",
+})
+export type TaskRaiseDecideCommand = Schema.Schema.Type<
+  typeof TaskRaiseDecideCommandSchema
+>
+
+export const TaskRaiseDecideResultSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("decided") }),
+  Schema.Struct({
+    kind: Schema.Literal("refused"),
+    code: Schema.NonEmptyString,
+    message: Schema.NonEmptyString,
+  }),
+])
+export type TaskRaiseDecideResult = Schema.Schema.Type<
+  typeof TaskRaiseDecideResultSchema
+>
 
 export const MEMBER_TURN_COMMAND = "member.turn"
 
@@ -860,12 +896,28 @@ export type TaskSourceEventResult = Schema.Schema.Type<
 >
 
 export const TASK_ASK_COMMAND = "task.ask"
+export const TASK_ASK_AGENT_COMMAND = "task.ask-agent"
+export const TASK_ASK_AGENT_GATEWAY_COMMAND = "task.ask-agent.gateway"
+
+export function isTaskAskCommand(kind: string) {
+  return (
+    kind === TASK_ASK_COMMAND ||
+    kind === TASK_ASK_AGENT_COMMAND ||
+    kind === TASK_ASK_AGENT_GATEWAY_COMMAND
+  )
+}
 
 const TaskAskRelatedSchema = Schema.Struct({
   kind: Schema.Literal("related"),
   key: NonEmpty,
   label: NonEmpty,
-  plan: AdmitSubmissionTaskPlanSchema,
+  plan: AdmitSubmissionTaskPlanSchema.mapFields(
+    (fields) => ({
+      ...fields,
+      place: Schema.optional(TaskPlacePreferenceSchema),
+    }),
+    { unsafePreserveChecks: true },
+  ),
   opening: Schema.optional(Schema.String),
   selection: Schema.optional(ExecutionSelectionTupleSchema),
   title: Schema.optional(Schema.String),
@@ -892,8 +944,8 @@ const TaskAskGraphSchema = Schema.Struct({
   authorityRefs: Schema.Array(NonEmpty),
   proposedAt: NonEmpty,
   forkedConversation: Schema.Array(TaskForkedTurnSchema),
-  creatorPlacement: Schema.optional(TaskPlacePinSchema),
-  placements: Schema.Record(NonEmpty, TaskPlacePinSchema),
+  creatorPlacement: Schema.optional(TaskPlacePreferenceSchema),
+  placements: Schema.Record(NonEmpty, TaskPlacePreferenceSchema),
   delivery: Schema.optional(TaskDeliverySchema),
   senderPersonId: Schema.optional(NonEmpty),
   forwarded: Schema.optional(
@@ -906,12 +958,36 @@ const TaskAskGraphSchema = Schema.Struct({
   ),
 })
 
+const AutomaticChildrenSchema = Schema.Array(NonEmpty).check(
+  Schema.isMinLength(1),
+  Schema.isUnique(),
+)
+
+const AutomaticGatewayHandles = Schema.Array(
+  Schema.Struct({
+    key: NonEmpty,
+    digest: Schema.NullOr(GatewayContentAddressSchema),
+  }),
+).check(Schema.isMinLength(1))
+
 export const TaskAskSchema = Schema.Union([
   TaskAskRelatedSchema,
   TaskAskRequestSchema,
-  TaskAskGraphSchema,
+  Schema.Struct({
+    ...TaskAskGraphSchema.fields,
+    automatic: Schema.optionalKey(AutomaticChildrenSchema),
+    gatewayHandles: Schema.optionalKey(AutomaticGatewayHandles),
+  }),
 ])
 export type TaskAsk = Schema.Schema.Type<typeof TaskAskSchema>
+
+export function taskAskCommandKind(ask: TaskAsk) {
+  if (ask.kind !== "graph" || ask.automatic === undefined)
+    return TASK_ASK_COMMAND
+  return ask.gatewayHandles === undefined
+    ? TASK_ASK_AGENT_COMMAND
+    : TASK_ASK_AGENT_GATEWAY_COMMAND
+}
 
 export const TaskAskCommandSchema = Schema.Struct({
   schemaVersion: Schema.Literal(TASK_ASK_SCHEMA_VERSION),
@@ -1022,7 +1098,35 @@ export const ADDRESSED_COMMAND_KIND_SCHEMAS = {
     result: RequestTaskAnswerResultSchema,
   },
   [TASK_ASK_COMMAND]: {
-    payload: TaskAskCommandSchema,
+    payload: Schema.Struct({
+      ...TaskAskCommandSchema.fields,
+      ask: Schema.Union([
+        TaskAskRelatedSchema,
+        TaskAskRequestSchema,
+        TaskAskGraphSchema,
+      ]),
+    }),
+    result: TaskAskResultSchema,
+  },
+  [TASK_ASK_AGENT_COMMAND]: {
+    payload: Schema.Struct({
+      ...TaskAskCommandSchema.fields,
+      ask: Schema.Struct({
+        ...TaskAskGraphSchema.fields,
+        automatic: AutomaticChildrenSchema,
+      }),
+    }),
+    result: TaskAskResultSchema,
+  },
+  [TASK_ASK_AGENT_GATEWAY_COMMAND]: {
+    payload: Schema.Struct({
+      ...TaskAskCommandSchema.fields,
+      ask: Schema.Struct({
+        ...TaskAskGraphSchema.fields,
+        automatic: AutomaticChildrenSchema,
+        gatewayHandles: AutomaticGatewayHandles,
+      }),
+    }),
     result: TaskAskResultSchema,
   },
   [TASK_SOURCE_EVENT_COMMAND]: {
@@ -1032,6 +1136,10 @@ export const ADDRESSED_COMMAND_KIND_SCHEMAS = {
   [TASK_RAISE_COMMAND]: {
     payload: TaskRaiseCommandSchema,
     result: TaskRaiseResultSchema,
+  },
+  [TASK_RAISE_DECIDE_COMMAND]: {
+    payload: TaskRaiseDecideCommandSchema,
+    result: TaskRaiseDecideResultSchema,
   },
   "task.return": {
     payload: TaskReturnDeliverySchema,

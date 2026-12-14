@@ -1,5 +1,12 @@
+import { Schema } from "effect"
 import type { TaskPlacePin } from "@outer/gate/contracts/place"
 import type { TaskAttemptRef, TaskRecord } from "@outer/gate/contracts/task"
+
+export const commandAdoptionKey = Schema.is(
+  Schema.String.check(
+    Schema.isPattern(/^command-adopt:sha256:[a-f0-9]{64}(?::[a-f0-9]{64})?$/u),
+  ),
+)
 
 export function isCommandChildOf(
   task: Pick<TaskRecord, "executor" | "place">,

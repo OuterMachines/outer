@@ -282,48 +282,6 @@
       ]
     },
     {
-      "id": "hq-second-leads",
-      "operation": "api.invoke",
-      "input": {
-        "operationId": "users.me.spaces.moduleMutations.apply",
-        "input": {
-          "path": {
-            "spaceSlug": "scenarios"
-          },
-          "body": {
-            "mutations": [
-              {
-                "type": "runtime.managerComputers.set",
-                "managerComputers": [
-                  {
-                    "kind": "computer",
-                    "computer": {
-                      "$binding": "paired-second-computer"
-                    }
-                  },
-                  {
-                    "kind": "computer",
-                    "computer": {
-                      "$binding": "paired-first-computer"
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        },
-        "select": "/status"
-      },
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "equals": 200
-          }
-        }
-      ]
-    },
-    {
       "id": "hq-first-releases",
       "gateway": "first",
       "operation": "env.desktop",
@@ -573,49 +531,6 @@
           "pointer": "/error",
           "expect": {
             "present": true
-          }
-        }
-      ],
-      "gateway": "second"
-    },
-    {
-      "id": "hq-first-leads",
-      "operation": "api.invoke",
-      "input": {
-        "operationId": "users.me.spaces.moduleMutations.apply",
-        "input": {
-          "path": {
-            "spaceSlug": "scenarios"
-          },
-          "body": {
-            "mutations": [
-              {
-                "type": "runtime.managerComputers.set",
-                "managerComputers": [
-                  {
-                    "kind": "computer",
-                    "computer": {
-                      "$binding": "paired-first-computer"
-                    }
-                  },
-                  {
-                    "kind": "computer",
-                    "computer": {
-                      "$binding": "paired-second-computer"
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        },
-        "select": "/status"
-      },
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "equals": 200
           }
         }
       ],

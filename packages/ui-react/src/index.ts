@@ -347,3 +347,7 @@ export {
   type OuterUpdateComputerKind,
   type OuterUpdateComputerStatus,
 } from "#components/outer-updates-dialog/outer-updates-dialog"
+export {
+  LeadDisconnectDialog,
+  type LeadTakeOverMode,
+} from "#components/lead-disconnect-dialog/lead-disconnect-dialog"

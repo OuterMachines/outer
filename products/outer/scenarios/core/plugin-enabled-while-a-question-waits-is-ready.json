@@ -74,23 +74,27 @@
         "requestId": { "$binding": "pwq-request" },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "question": {
-                "prompt": "Choose the proof shape.",
-                "fields": [
-                  {
-                    "kind": "choice",
-                    "id": "shape",
-                    "label": "Shape",
-                    "options": [
-                      { "id": "circle", "label": "Circle" },
-                      { "id": "square", "label": "Square" }
-                    ]
-                  }
-                ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "question": {
+                  "prompt": "Choose the proof shape.",
+                  "fields": [
+                    {
+                      "kind": "choice",
+                      "id": "shape",
+                      "label": "Shape",
+                      "options": [
+                        { "id": "circle", "label": "Circle" },
+                        { "id": "square", "label": "Square" }
+                      ]
+                    }
+                  ]
+                },
+                "text": "Please choose the proof shape."
               },
-              "text": "Please choose the proof shape."
+              "yield_time_ms": 15000
             }
           }
         ]

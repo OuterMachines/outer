@@ -10,7 +10,14 @@ type UnplacedPlace = {
   readonly reason: string
 }
 
-export const PLACES_USE_ID = "outer.places.use"
+export const ATTEMPT_PLACE_ID = "outer.places.use"
+
+export const PROGRAM_ATTEMPT_PLACE: PromptContribution = {
+  contributionId: ATTEMPT_PLACE_ID,
+  version: "6",
+  content:
+    "run() and read() use this Attempt’s Place. List alternatives with tools.places.list({}). A named call leaves the default unchanged. The Task holds each on-demand VM from first use until release, settlement or cancellation. Clean up outside your checkout.",
+}
 
 export function placeSection(input: {
   readonly placed: ReadonlyArray<TaskPlaceEntry>
@@ -27,35 +34,35 @@ export function placeSection(input: {
             ...(offered.displayName === entry.placeId
               ? []
               : [offered.displayName]),
-            ...(offered.unbound ? [] : [`on the computer ${offered.hostName}`]),
+            ...(offered.unbound ? [] : [offered.hostName]),
           ]
     return `${input.nameOf(entry)}${about.length === 0 ? "" : ` (${about.join(", ")})`}`
   }
   const listed = input.placed.map(
-    (entry, index) =>
-      `${named(entry)}${index === 0 ? ", the Space's default" : ""}`,
+    (entry, index) => `${named(entry)}${index === 0 ? ", default" : ""}`,
   )
   if (listed.length === 0 && input.unplaced.length === 0) return []
   const order =
     listed.length === 0
-      ? "No place of this Space can take its Tasks right now."
-      : `This Space's places, in the order its Tasks try them: ${listed.join("; ")}.`
+      ? "No attached place can take Tasks now."
+      : `Space places (order): ${listed.join("; ")}.`
   const skipped =
     input.unplaced.length === 0
       ? ""
-      : ` Also attached, but its Tasks are not placed there: ${input.unplaced
+      : ` Unplaced: ${input.unplaced
           .map(({ entry, reason }) => `${named(entry)} (${reason})`)
           .join("; ")}.`
   return [
     {
       contributionId: "outer.places",
-      version: "11",
+      version: "12",
       content: `${order}${skipped}`,
     },
     {
-      contributionId: PLACES_USE_ID,
-      version: "3",
-      content: `Your shell and file tools, a program's run() and read(), and every tool of a plugin's server act in your place in use, unless a call names another place with its place argument; places use changes the place in use, and places says what each place is and has. Work in your checkout: anything you write elsewhere in a place stays there after you end, and deleting it is your job.`,
+      contributionId: ATTEMPT_PLACE_ID,
+      version: "5",
+      content:
+        "Calls default to this Attempt's Place. Naming another applies only to that call. Clean up outside your checkout.",
     },
   ]
 }

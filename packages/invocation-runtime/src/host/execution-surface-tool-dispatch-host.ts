@@ -7,6 +7,7 @@ import type {
 } from "@outer/processor"
 import { decodeProcessorModelContentOption } from "@outer/processor"
 import { Executor } from "@outer/processor/executor"
+import { StoredToolFileSchema } from "@outer/gate/contracts/task-files"
 import type {
   ToolDispatchHost,
   ToolDispatchResult,
@@ -28,6 +29,8 @@ import { Option, Predicate, Result, Schema } from "effect"
 import type { ToolProgramHostResolutionCommand } from "@outer/services/execution-surface"
 import { toolFileReferencePath } from "@outer/processor"
 import { hostStoppedAnsweringIn } from "#runner-host/host-stopped-answering"
+import { ProgramAccountDenied } from "#runner-host/program-account"
+import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 import { normalizePiExecutionResult } from "./processor-contract.js"
 import {
   binaryOfMcpItem,
@@ -55,6 +58,7 @@ interface RunnerToolDispatchCatalogInvokeInput {
 
 interface RunnerToolDispatchCatalogEntry {
   path: string
+  readonly workspaceRead?: boolean
   descriptor: ProcessorToolDescriptor
   invoke(
     input: RunnerToolDispatchCatalogInvokeInput,
@@ -101,6 +105,7 @@ type ToolDispatchPendingToolCall = {
   args: ToolDispatchRecord
   contentIndex: number
   started: boolean
+  startedAt: number
   title?: string
   source?: ToolDispatchSource
 }
@@ -127,6 +132,7 @@ type PausedToolDispatch = {
   readonly transcript?: ToolDispatchTranscript
   readonly contentIndex: number
   readonly resolvedToolName: string
+  readonly startedAt: number
   readonly title?: string
 }
 type ToolExecutionErrorValue = Extract<ToolExecutionValue, { ok: false }>
@@ -290,12 +296,6 @@ const ImageReferenceSchema = Schema.Struct({
   type: Schema.Literal("input_image"),
   imageUrl: Schema.String,
 })
-const ToolFileSchema = Schema.Struct({
-  type: Schema.Literal("file"),
-  path: Schema.String,
-  mimeType: Schema.String,
-  bytes: Schema.Finite,
-})
 const decodeInlineDataUrlImage = Schema.decodeUnknownOption(
   InlineDataUrlImageSchema,
 )
@@ -305,7 +305,7 @@ const decodeMcpBinaryItemText = Schema.decodeUnknownOption(
 const decodeInputText = Schema.decodeUnknownOption(InputTextSchema)
 const decodeImageReference = Schema.decodeUnknownOption(ImageReferenceSchema)
 const decodeToolFileText = Schema.decodeUnknownOption(
-  Schema.fromJsonString(ToolFileSchema),
+  Schema.fromJsonString(StoredToolFileSchema),
 )
 
 type InlineBinary = { readonly base64: string; readonly mimeType: string }
@@ -469,7 +469,7 @@ function generatedSource(input: {
 }
 
 function toolName(entry: RunnerToolDispatchCatalogEntry): string {
-  return entry.descriptor.name
+  return entry.descriptor.toolName?.trim() || entry.descriptor.name
 }
 
 function toolTitle(entry: RunnerToolDispatchCatalogEntry): string | undefined {
@@ -609,7 +609,7 @@ function normalizeToolFailure(input: {
 
   return attemptError({
     code: "TOOL_ERROR",
-    message,
+    message: redactCredentialTextForModel(message),
     status: "error",
     ...(details ? { details } : {}),
     retryable: false,
@@ -672,11 +672,33 @@ function normalizeTranscriptResult(input: {
   return normalized
 }
 
+function workspaceReadLength(result: ToolDispatchRecord | undefined) {
+  if (!result || result.isError === true || !Array.isArray(result.content))
+    return undefined
+  let length = 0
+  for (const item of result.content) {
+    const part = asRecord(item)
+    if (part?.type !== "input_text" || !Schema.is(Schema.String)(part.text))
+      return undefined
+    length += part.text.length
+  }
+  return length
+}
+
 function normalizeToolCallResultForTranscript(input: {
+  entry: RunnerToolDispatchCatalogEntry
   rawResult: ToolDispatchBoundaryValue
   structuredResult?: ToolDispatchRecord
   source?: ToolDispatchSource
 }): ToolDispatchRecord {
+  if (input.entry.workspaceRead && input.source?.kind === "tool_program") {
+    const length = workspaceReadLength(input.structuredResult)
+    if (length !== undefined)
+      return normalizeTranscriptResult({
+        result: canonicalTextResult(`${length} chars`),
+        source: input.source,
+      })
+  }
   const transcriptResult = input.structuredResult
     ? attachSourceToResult({
         result: input.structuredResult,
@@ -746,6 +768,7 @@ function completePendingToolCallsAsCancelled(input: {
         toolName: toolCall.toolName,
         args: toolCall.args,
         contentIndex: toolCall.contentIndex,
+        timestamp: toolCall.startedAt,
         ...(toolCall.title ? { title: toolCall.title } : {}),
       })
     }
@@ -867,7 +890,10 @@ export function createToolDispatchHost(
       toolDescriptors:
         stream.toolDescriptors && stream.toolDescriptors.length > 0
           ? stream.toolDescriptors
-          : catalog.map((entry) => entry.descriptor),
+          : catalog.map((entry) => ({
+              ...entry.descriptor,
+              name: toolName(entry),
+            })),
     })
     if (stream.target) {
       seedTargetAssistantItem({
@@ -994,12 +1020,13 @@ export function createToolDispatchHost(
       ? AbortSignal.any([runtimeFields.signal, hostCancellation.signal])
       : hostCancellation.signal
     const contentIndex = transcript?.nextContentIndex ?? 0
+    const startedAt = Date.now()
     let transcriptStarted = false
     let acknowledgeHostSettlement: (() => void) | undefined
     const hostSettlement = new Promise<void>((resolve) => {
       acknowledgeHostSettlement = resolve
     })
-    const startTranscript = async () => {
+    const startTranscript = async (invocationStartedAt = startedAt) => {
       if (!transcript || transcript.completed || transcriptStarted) return
       transcriptStarted = true
       transcript.emitter.beginToolCall({
@@ -1007,6 +1034,7 @@ export function createToolDispatchHost(
         toolName: resolvedToolName,
         args,
         contentIndex,
+        timestamp: invocationStartedAt,
         ...(title ? { title } : {}),
       })
       const pending = transcript.pendingToolCalls.get(toolCallId)
@@ -1021,6 +1049,7 @@ export function createToolDispatchHost(
         args,
         contentIndex,
         started: false,
+        startedAt,
         ...titleFields(title),
         ...sourceFields(source),
       })
@@ -1032,7 +1061,7 @@ export function createToolDispatchHost(
       path: invocation.path,
       ...sourceFields(source),
     })
-    if (source?.kind !== "tool_program") await startTranscript()
+    if (source?.kind !== "tool_program") await startTranscript(startedAt)
 
     try {
       const rawHostResult = await invokeWithAbort(effectiveSignal, () =>
@@ -1053,7 +1082,7 @@ export function createToolDispatchHost(
             ? rawHostResult
             : await withSavedToolFiles(rawHostResult, options.toolFiles),
         )
-        await startTranscript()
+        await startTranscript(startedAt)
       }
       const structuredResult = normalizeStructuredToolResult(rawResult)
       const pause = pauseRequestFromStructuredResult({
@@ -1090,6 +1119,7 @@ export function createToolDispatchHost(
           ...(transcript === undefined ? {} : { transcript }),
           contentIndex,
           resolvedToolName,
+          startedAt,
           ...titleFields(title),
         })
       } else if (transcript && transcriptStarted && !transcript.completed) {
@@ -1099,6 +1129,7 @@ export function createToolDispatchHost(
           toolName: resolvedToolName,
           args,
           result: normalizeToolCallResultForTranscript({
+            entry,
             rawResult,
             ...structuredResultFields(structuredResult),
             ...sourceFields(source),
@@ -1132,17 +1163,23 @@ export function createToolDispatchHost(
         throw cause
       }
       const stopped = hostStoppedAnsweringIn(cause)
-      const normalized = normalizeToolException(
-        Option.getOrElse(stopped, () => cause),
-      )
+      const denied = cause instanceof ProgramAccountDenied
+      const normalized = denied
+        ? attemptError({
+            code: "permission_denied",
+            message: cause.message,
+            retryable: false,
+          })
+        : normalizeToolException(Option.getOrElse(stopped, () => cause))
       const toolProgramDefect =
+        !denied &&
         source?.kind === "tool_program" &&
         !effectiveSignal.aborted &&
         Option.isNone(stopped)
       const publicExceptionMessage = toolProgramDefect
         ? "A tool failed unexpectedly."
         : normalized.error.message
-      await startTranscript()
+      await startTranscript(startedAt)
       if (
         transcript &&
         transcriptStarted &&
@@ -1289,12 +1326,25 @@ export function createToolDispatchHost(
         : attemptSuccess(structuredResult ?? rawResult)
       const transcript = paused.transcript
       if (transcript && !transcript.completed) {
+        const pending = transcript.pendingToolCalls.get(paused.toolCallId)
+        if (pending && !pending.started) {
+          pending.started = true
+          transcript.emitter.beginToolCall({
+            toolCallID: paused.toolCallId,
+            toolName: paused.resolvedToolName,
+            args: paused.args,
+            contentIndex: paused.contentIndex,
+            timestamp: paused.startedAt,
+            ...titleFields(paused.title),
+          })
+        }
         transcript.pendingToolCalls.delete(paused.toolCallId)
         transcript.emitter.completeToolCall({
           toolCallID: paused.toolCallId,
           toolName: paused.resolvedToolName,
           args: paused.args,
           result: normalizeToolCallResultForTranscript({
+            entry: paused.entry,
             rawResult,
             ...structuredResultFields(structuredResult),
             ...sourceFields(paused.source),

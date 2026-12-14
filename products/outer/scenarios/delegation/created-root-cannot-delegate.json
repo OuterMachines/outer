@@ -58,7 +58,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cr-root" },
+        "taskId": {
+          "$binding": "cr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -108,23 +110,30 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "cr-create",
-              "space": {
-                "$binding": "ds-harbour"
+              "source": "export default async function main(input) { try { return await tools.tasks.create(input) } catch (error) { return error.message } }",
+              "input": {
+                "key": "cr-create",
+                "space": {
+                  "$binding": "ds-harbour"
+                },
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "cr-never",
+                    "goal": {
+                      "statement": "Never created.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
               },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "cr-never",
-                  "goal": {
-                    "statement": "Never created.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -143,7 +152,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cr-root" },
+        "taskId": {
+          "$binding": "cr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -167,7 +178,13 @@
         {
           "pointer": "/0/conversation/messages/2/parts/0/text",
           "expect": {
-            "equals": "not_space_conversation: Subtree commands are offered only to a Space conversation turn or to a turn typed inside a root Task."
+            "contains": "result: \"not_space_conversation: Subtree commands are offered only to a Space conversation turn or to a turn typed inside a root Task.\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "matches": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult: \"[^\"]+\"$"
           }
         }
       ]
@@ -221,7 +238,9 @@
       "id": "cr-quiet",
       "operation": "model.pending",
       "input": {
-        "taskId": { "$binding": "cr-root" },
+        "taskId": {
+          "$binding": "cr-root"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"

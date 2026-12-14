@@ -22,7 +22,10 @@ import {
 import { NO_DUE_TIME, roundsOnTableWrites } from "#outer/database/table-writes"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
 import { LeadClients, LeadSigner } from "#outer/lead/lead-client"
-import { LeadContentChannels } from "#outer/lead/lead-content-channels"
+import {
+  LeadContentChannelFailure,
+  LeadContentChannels,
+} from "#outer/lead/lead-content-channels"
 import {
   isOwnerSyncingTip,
   tipSyncDoneHub,
@@ -412,6 +415,7 @@ export const startPluginBuildContent = (follow: Effect.Effect<void>) =>
       const pending = new Map<string, string>()
       let syncingTip = false
       const active = new Set<string>()
+      const unreachedOwners = new Set<string>()
       for (const install of installs.values()) {
         if (!install.installed) continue
         const installOwnerId = leadOwnerId(personRef(install.decidedBy))
@@ -471,15 +475,24 @@ export const startPluginBuildContent = (follow: Effect.Effect<void>) =>
           if (published.get(key) === version) continue
           if (!(yield* personIsGatewayAdmin(database, install.decidedBy)))
             continue
+          if (unreachedOwners.has(id)) {
+            retryPublish = true
+            continue
+          }
           const sent = yield* publish(owner, checksum).pipe(
             Effect.timeout("5 minutes"),
             Effect.as(true),
-            Effect.catch((cause) =>
-              Effect.logWarning(
+            Effect.catch((cause) => {
+              if (
+                cause instanceof LeadContentChannelFailure ||
+                ("_tag" in cause && cause._tag === "TimeoutError")
+              )
+                unreachedOwners.add(id)
+              return Effect.logWarning(
                 "A plugin build could not reach this person's lead. This computer will try again.",
                 { pluginId, checksum, cause: String(cause) },
-              ).pipe(Effect.as(false)),
-            ),
+              ).pipe(Effect.as(false))
+            }),
           )
           if (sent) published.set(key, version)
           else retryPublish = true

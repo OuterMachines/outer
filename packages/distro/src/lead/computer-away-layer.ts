@@ -11,11 +11,13 @@ import {
   type LeadComputerState,
 } from "@outer/gate/contracts/lead-computer-status"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, max } from "drizzle-orm"
 import { Clock, Effect, Layer, Option, Schema } from "effect"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import {
   ENDED_AWAY_AFTER_MILLIS,
+  GOING_NOTICE_AFTER_MILLIS,
+  GOING_NOTICE_BEFORE_MILLIS,
   SLEEP_AWAY_AFTER_MILLIS,
   STOPPING_NOT_AWAY_MILLIS,
 } from "#outer/lead/away-rule"
@@ -25,7 +27,11 @@ import {
   type PairedComputer,
 } from "#outer/lead/computer-away"
 import { LeadConnections } from "#outer/lead/lead-connections"
-import { outerLeadFeed, outerLeadObjects } from "#outer/lead/lead-schema"
+import {
+  outerLeadFeed,
+  outerLeadObjects,
+  outerLeadTerms,
+} from "#outer/lead/lead-schema"
 
 const PRESENCE_READ_FOR_MILLIS = 500
 const PAIRS_READ_FOR_MILLIS = 5_000
@@ -40,9 +46,36 @@ type Presence = {
   readonly since: number | undefined
   readonly connected: boolean
   readonly endedAt: number | undefined
+  readonly statedTerm: number | undefined
+  readonly currentTerm: number | undefined
   readonly going: LeadComputerGoing | undefined
   readonly goingStampedAt: number | undefined
+  readonly goingTerm: number | undefined
   readonly ready: boolean
+}
+
+const goingMatchesEnding = (said: Presence) => {
+  const { going, goingStampedAt } = said
+  if (going === undefined || goingStampedAt === undefined) return undefined
+  if (said.endedAt !== undefined) {
+    if (
+      said.statedTerm !== undefined &&
+      said.goingTerm !== undefined &&
+      said.goingTerm !== said.statedTerm
+    )
+      return undefined
+    return goingStampedAt >= said.endedAt - GOING_NOTICE_BEFORE_MILLIS &&
+      goingStampedAt <= said.endedAt + GOING_NOTICE_AFTER_MILLIS
+      ? going.kind
+      : undefined
+  }
+  if (
+    said.currentTerm !== undefined &&
+    said.goingTerm !== undefined &&
+    said.goingTerm !== said.currentTerm
+  )
+    return undefined
+  return going.kind
 }
 
 const decodeStatement = Schema.decodeUnknownOption(
@@ -89,6 +122,7 @@ export const computerAwayLayer = Layer.effect(
       string,
       { readonly presence: Presence; readonly at: number }
     >()
+    const presentAt = new Map<string, number>()
     const presenceOf = (owner: string, computerId: string) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -101,6 +135,7 @@ export const computerAwayLayer = Layer.effect(
             key: outerLeadObjects.key,
             valueJson: outerLeadObjects.valueJson,
             stampedAt: outerLeadFeed.at,
+            term: outerLeadFeed.term,
           })
           .from(outerLeadObjects)
           .leftJoin(
@@ -121,12 +156,24 @@ export const computerAwayLayer = Layer.effect(
           )
           .all()
           .pipe(Effect.orElseSucceed(() => []))
-        const statement = Option.flatMap(
-          Option.fromUndefinedOr(
-            rows.find((row) => row.key === leadConnectionKey(computerId)),
-          ),
-          (row) => decodeStatement(row.valueJson),
+        const terms = yield* database.db
+          .select({ term: max(outerLeadTerms.term) })
+          .from(outerLeadTerms)
+          .where(eq(outerLeadTerms.owner, owner))
+          .all()
+          .pipe(Effect.orElseSucceed(() => []))
+        const currentTerm = terms[0]?.term ?? undefined
+        const statementRow = rows.find(
+          (row) => row.key === leadConnectionKey(computerId),
         )
+        const statedTerm = statementRow?.term ?? undefined
+        const statement =
+          statementRow === undefined ||
+          (statedTerm !== undefined &&
+            currentTerm !== undefined &&
+            statedTerm !== currentTerm)
+            ? Option.none()
+            : decodeStatement(statementRow.valueJson)
         const statusRow = Option.fromUndefinedOr(
           rows.find((row) => row.key === leadComputerStatusKey(computerId)),
         )
@@ -140,16 +187,22 @@ export const computerAwayLayer = Layer.effect(
             : undefined,
           connected:
             Option.isSome(statement) && statement.value.state === "connected",
-          endedAt: Option.match(statement, {
-            onNone: () => undefined,
-            onSome: (said) => Date.parse(said.at),
-          }),
+          endedAt:
+            Option.isSome(statement) && statement.value.state === "ended"
+              ? Date.parse(statement.value.at)
+              : undefined,
+          statedTerm,
+          currentTerm,
           going: Option.isSome(status) ? status.value.going : undefined,
           ready: Option.isSome(status) && status.value.state === "ready",
           goingStampedAt: Option.match(statusRow, {
             onNone: () => undefined,
             onSome: (row) =>
               row.stampedAt === null ? undefined : Date.parse(row.stampedAt),
+          }),
+          goingTerm: Option.match(statusRow, {
+            onNone: () => undefined,
+            onSome: (row) => row.term ?? undefined,
           }),
         }
         presenceRead.set(key, { presence, at: now })
@@ -170,7 +223,7 @@ export const computerAwayLayer = Layer.effect(
       }
       const found = unstatedSince.get(key) ?? now
       unstatedSince.set(key, found)
-      return Math.min(found, termSince)
+      return presence.connected ? found : Math.min(found, termSince)
     }
     const judged = (computerId: string, personId?: string) =>
       Effect.gen(function* () {
@@ -185,7 +238,7 @@ export const computerAwayLayer = Layer.effect(
         const standing = yield* connections.standingOf(owner)
         const now = yield* Clock.currentTimeMillis
         const stopping = (said: Presence) =>
-          said.going?.kind === "stopping" &&
+          goingMatchesEnding(said) === "stopping" &&
           said.goingStampedAt !== undefined &&
           now - said.goingStampedAt < STOPPING_NOT_AWAY_MILLIS
         if (standing.state !== "leading" && standing.state !== "following") {
@@ -198,8 +251,17 @@ export const computerAwayLayer = Layer.effect(
             ? { ...unjudged, since: standing.since, leadComing: true }
             : { ...unjudged, since: standing.since, leadLost: true }
         }
-        const presence = yield* presenceOf(leadOwnerId(owner), computerId)
-        if (standing.lead === computerId || presence.connected)
+        const ownerId = leadOwnerId(owner)
+        const key = `${ownerId}|${computerId}`
+        const presence = yield* presenceOf(ownerId, computerId)
+        if (
+          standing.state === "leading" &&
+          (yield* connections.present(owner)).some(
+            (present) => present.computer === computerId,
+          )
+        ) {
+          unstatedSince.delete(key)
+          presentAt.set(key, now)
           return {
             ...unjudged,
             heard: true,
@@ -207,27 +269,46 @@ export const computerAwayLayer = Layer.effect(
             state: presence.state ?? "starting",
             since: presence.since ?? standing.since,
           }
-        const endedFor =
-          now -
-          endedSince(
-            leadOwnerId(owner),
-            computerId,
-            presence,
-            standing.since,
-            now,
-          )
-        const going = presence.going
+        }
+        if (
+          standing.state === "following" &&
+          (standing.lead === computerId || presence.connected)
+        ) {
+          unstatedSince.delete(key)
+          return {
+            ...unjudged,
+            heard: true,
+            ready: presence.ready,
+            state: presence.state ?? "starting",
+            since: presence.since ?? standing.since,
+          }
+        }
+        const ended = endedSince(
+          ownerId,
+          computerId,
+          presence,
+          standing.since,
+          now,
+        )
+        const endedAt =
+          standing.state === "leading"
+            ? Math.max(ended, presentAt.get(key) ?? Number.NEGATIVE_INFINITY)
+            : ended
+        const endedFor = now - endedAt
+        const going = goingMatchesEnding(presence)
         if (stopping(presence))
           return {
             ...unjudged,
-            since: now - endedFor,
-            state: presence.state === "updating" ? "updating" : "starting",
+            since: endedAt,
+            ...(presence.state === "updating"
+              ? { state: "updating" as const }
+              : {}),
           } satisfies AwayJudgement
         return {
           ...unjudged,
-          since: now - endedFor,
+          since: endedAt,
           away:
-            going?.kind === "sleep"
+            going === "sleep"
               ? endedFor >= SLEEP_AWAY_AFTER_MILLIS
               : endedFor >= ENDED_AWAY_AFTER_MILLIS,
         }

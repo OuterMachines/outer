@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[apc]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'pc', command: 'echo apc-ready; bc -q' })); store('pc', id(out[0])); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('pc'), text: \"1+\\u200b1\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'pc', command: 'echo apc-ready; bc -q' })); store('pc', id(out[0])); await call('typed', () => tools.terminals.terminal_send({ terminal: load('pc'), text: \"1+\\u200b1\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -227,7 +228,7 @@
           "$binding": "apc-task"
         },
         "match": {
-          "messageIncludes": ["typed {", "denied"]
+          "messageIncludes": ["typed threw ", "denied"]
         },
         "timeoutMs": 8000
       },

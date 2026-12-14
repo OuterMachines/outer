@@ -1,3 +1,4 @@
+import { ProgramActivitySchema } from "@outer/gate/contracts/program-activity"
 import { SpaceThreadRowSchema } from "@outer/gate/contracts/space-thread"
 import {
   ConversationReactionTargetSchema,
@@ -97,6 +98,38 @@ export const TaskTranscriptModelCallSchema = Schema.Struct({
   ),
 })
 
+export const TaskJobSchema = Schema.Struct({
+  programExecutionId: Schema.optionalKey(Schema.NonEmptyString),
+  receiptId: Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u)),
+  revision: Count,
+  state: Schema.Literals([
+    "starting",
+    "admitted",
+    "running",
+    "cancel_pending",
+    "completed",
+    "failed",
+    "canceled",
+    "needs_review",
+    "unconfirmed",
+  ]),
+  computerId: Text,
+  computerName: Schema.optionalKey(Text),
+  placeId: Text,
+  gpu: Schema.optionalKey(Text),
+  command: Text,
+  startedAt: Text,
+  endedAt: Schema.optionalKey(Text),
+  stdout: Schema.optionalKey(Schema.String),
+  stderr: Schema.optionalKey(Schema.String),
+  stdoutTruncated: Schema.optionalKey(Schema.Boolean),
+  stderrTruncated: Schema.optionalKey(Schema.Boolean),
+  exitCode: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+  error: Schema.optionalKey(Text),
+  canCancel: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "TaskJob" })
+export type TaskJob = typeof TaskJobSchema.Type
+
 export const TaskTranscriptToolCallSchema = Schema.Struct({
   kind: Schema.Literal("tool_call"),
   ...entryFields,
@@ -109,6 +142,8 @@ export const TaskTranscriptToolCallSchema = Schema.Struct({
   inputs: Schema.NullOr(ModelJsonObjectSchema),
   outputs: Schema.NullOr(
     Schema.Struct({
+      program: Schema.optionalKey(ProgramActivitySchema),
+      job: Schema.optionalKey(TaskJobSchema),
       summary: Schema.String,
       result: Schema.NullOr(FleetFactJsonValueSchema),
       body: Schema.optional(Schema.String),

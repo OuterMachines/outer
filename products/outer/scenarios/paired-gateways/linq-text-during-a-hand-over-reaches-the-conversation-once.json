@@ -146,29 +146,6 @@
       ]
     },
     {
-      "id": "hl-greeting-answered",
-      "operation": "model.respond",
-      "input": {
-        "requestId": {
-          "$binding": "hl-greeting",
-          "pointer": "/0/requestId"
-        },
-        "actions": [
-          {
-            "say": "Hello."
-          }
-        ]
-      },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
-    },
-    {
       "id": "hl-visit-closed",
       "operation": "socket.close",
       "input": {
@@ -244,22 +221,15 @@
       "gateway": "second",
       "operation": "api.invoke",
       "input": {
-        "operationId": "users.me.spaces.executionSettings.configure",
+        "operationId": "computers.lead.order.set",
         "input": {
-          "path": {
-            "spaceSlug": "scenarios"
-          },
           "body": {
-            "kind": "set_manager_computers",
-            "managerComputers": [
+            "order": [
               {
-                "kind": "computer",
-                "computer": {
-                  "$binding": "paired-second-computer"
-                }
+                "$binding": "paired-second-computer"
               },
               {
-                "kind": "lead"
+                "$binding": "paired-first-computer"
               }
             ]
           }
@@ -271,6 +241,62 @@
           "pointer": "",
           "expect": {
             "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "hl-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hl-first-follows",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
           }
         }
       ]
@@ -751,6 +777,29 @@
       ]
     },
     {
+      "id": "hl-greeting-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "hl-greeting",
+          "pointer": "/0/requestId"
+        },
+        "actions": [
+          {
+            "say": "Hello."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
       "id": "hl-turn",
       "operation": "wait",
       "input": {
@@ -772,6 +821,15 @@
           "pointer": "/0/gateway",
           "expect": {
             "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "hl-greeting",
+              "pointer": "/0/taskId"
+            }
           }
         }
       ]
@@ -1020,6 +1078,33 @@
           "pointer": "/cursor",
           "expect": {
             "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hl-still-on-first",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.inspection.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "hl-turn",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/holder/computer"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
           }
         }
       ]

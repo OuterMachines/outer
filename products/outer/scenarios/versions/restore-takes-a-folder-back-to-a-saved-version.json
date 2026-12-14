@@ -99,9 +99,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; mkdir -p temporary/vs-repo && cd temporary/vs-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; mkdir -p temporary/vs-repo && cd temporary/vs-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -272,11 +276,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "vs-repo/a.txt",
-              "text": "a at the first cut\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "vs-repo/a.txt",
+                "text": "a at the first cut\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -301,7 +309,11 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "vs-repo/a.txt on your own branch of vs-repo/"
+            "status: completed",
+            "\"path\": \"vs-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 19"
           ]
         },
         "timeoutMs": 10000
@@ -325,11 +337,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "save",
-              "folders": ["vs-repo"],
-              "note": "first cut"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "save",
+                "folders": ["vs-repo"],
+                "note": "first cut"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -354,9 +370,10 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "Saved v1 of your branch of vs-repo, ",
-            "first cut",
-            "it is your branch's version, not the Folder's"
+            "status: completed",
+            "\"version\": \"v1\"",
+            "\"baseVersionId\":",
+            "\"folder\": \"vs-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -380,11 +397,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "vs-repo/a.txt",
-              "text": "a after the first cut\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "vs-repo/a.txt",
+                "text": "a after the first cut\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -407,7 +428,14 @@
           "$binding": "vs-task"
         },
         "match": {
-          "messageIncludes": ["[vs-task]", "No file was copied"]
+          "messageIncludes": [
+            "[vs-task]",
+            "status: completed",
+            "\"path\": \"vs-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 22"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -430,11 +458,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "vs-repo/b.txt",
-              "text": "b after the first cut\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "vs-repo/b.txt",
+                "text": "b after the first cut\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -459,7 +491,11 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "Made vs-repo/b.txt on your own branch of vs-repo/"
+            "status: completed",
+            "\"path\": \"vs-repo/b.txt\"",
+            "\"action\": \"write\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 22"
           ]
         },
         "timeoutMs": 10000
@@ -483,10 +519,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "save",
-              "folders": ["vs-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "save",
+                "folders": ["vs-repo"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -511,7 +551,10 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "Saved v2 of your branch of vs-repo."
+            "status: completed",
+            "\"version\": \"v2\"",
+            "\"baseVersionId\":",
+            "\"folder\": \"vs-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -535,9 +578,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "versions"
+              "source": "export default async function main(input) { const { versions } = await tools.files.task(input); return { order: versions.map(v => v.name + ' ' + v.kind).join(', '), versions } }",
+              "input": {
+                "action": "versions"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -562,9 +609,10 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "Your branch's versions, newest first; these are yours, not the Folder's own versions. v2 saved",
-            "; v1 saved in turn 1 ",
-            "first cut"
+            "status: completed",
+            "\"order\": \"v2 saved, v1 saved\"",
+            "\"turn\": 1",
+            "\"note\": \"first cut\""
           ]
         },
         "timeoutMs": 10000
@@ -588,11 +636,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "restore",
-              "to": "v1",
-              "paths": ["vs-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "restore",
+                "to": "v1",
+                "paths": ["vs-repo"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -617,8 +669,9 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "to v1 of your branch.",
-            "What it replaced is kept as v3 of your branch"
+            "status: completed",
+            "\"saved\": \"v3\"",
+            "\"folder\": \"vs-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -642,10 +695,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "vs-repo/a.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "vs-repo/a.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -668,7 +725,12 @@
           "$binding": "vs-task"
         },
         "match": {
-          "messageIncludes": ["[vs-task]", "a at the first cut"]
+          "messageIncludes": [
+            "[vs-task]",
+            "status: completed",
+            "\"text\":",
+            "a at the first cut"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -691,10 +753,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "vs-repo/b.txt"
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { missing: String(error) } } }",
+              "input": {
+                "action": "read",
+                "path": "vs-repo/b.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -717,7 +783,12 @@
           "$binding": "vs-task"
         },
         "match": {
-          "messageIncludes": ["[vs-task]", "vs-repo/b.txt does not exist"]
+          "messageIncludes": [
+            "[vs-task]",
+            "status: completed",
+            "\"missing\":",
+            "vs-repo/b.txt does not exist"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -740,9 +811,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "versions"
+              "source": "export default async function main(input) { const { versions } = await tools.files.task(input); return { order: versions.map(v => v.name + ' ' + v.kind).join(', '), versions } }",
+              "input": {
+                "action": "versions"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -765,7 +840,11 @@
           "$binding": "vs-task"
         },
         "match": {
-          "messageIncludes": ["[vs-task]", "v3 what a restore replaced"]
+          "messageIncludes": [
+            "[vs-task]",
+            "status: completed",
+            "\"order\": \"v3 before_restore"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -788,11 +867,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "restore",
-              "to": "v3",
-              "paths": ["all"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "restore",
+                "to": "v3",
+                "paths": ["all"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -817,8 +900,9 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "to v3 of your branch.",
-            "What it replaced is kept as v4 of your branch"
+            "status: completed",
+            "\"saved\": \"v4\"",
+            "\"folder\": \"vs-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -842,10 +926,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "vs-repo/b.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "vs-repo/b.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -868,7 +956,12 @@
           "$binding": "vs-task"
         },
         "match": {
-          "messageIncludes": ["[vs-task]", "b after the first cut"]
+          "messageIncludes": [
+            "[vs-task]",
+            "status: completed",
+            "\"text\":",
+            "b after the first cut"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -891,9 +984,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -918,7 +1015,9 @@
         "match": {
           "messageIncludes": [
             "[vs-task]",
-            "Merged your changes into vs-repo as "
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"vs-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -983,9 +1082,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd temporary/vs-repo; echo holds=$(cat a.txt)+$(cat b.txt); cd ../.."
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd temporary/vs-repo; echo holds=$(cat a.txt)+$(cat b.txt); cd ../.."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

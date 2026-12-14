@@ -207,10 +207,11 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/answer.txt",
-              "content": "41"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": { "path": "folder/answer.txt", "content": "41" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -259,22 +260,26 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "cf-check-one",
-                  "goal": {
-                    "statement": "Check the answer in answer.txt.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed:parent"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "cf-check-one",
+                    "goal": {
+                      "statement": "Check the answer in answer.txt.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed:parent"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -614,10 +619,11 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/answer.txt",
-              "content": "42"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": { "path": "folder/answer.txt", "content": "42" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -666,22 +672,26 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "cf-check-two",
-                  "goal": {
-                    "statement": "Check the answer in answer.txt.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed:parent"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "cf-check-two",
+                    "goal": {
+                      "statement": "Check the answer in answer.txt.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed:parent"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -928,7 +938,11 @@
           "pointer": "/0/taskId"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 20000
       },

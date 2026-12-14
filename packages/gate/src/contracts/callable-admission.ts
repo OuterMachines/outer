@@ -78,6 +78,7 @@ export const ToolExposureSchema = Schema.Literals([
 export type ToolExposure = Schema.Schema.Type<typeof ToolExposureSchema>
 
 export const OUTER_TOOL_ADDRESS_PREFIX = "outer://system/task/callables/"
+const OUTER_SEND_MESSAGE_ADDRESS = `${OUTER_TOOL_ADDRESS_PREFIX}send_message`
 
 export function isOuterTool(address: string): boolean {
   return address.startsWith(OUTER_TOOL_ADDRESS_PREFIX)
@@ -91,7 +92,11 @@ export function defaultToolExposure(input: {
 }): ToolExposure {
   if (input.group === "processor_native") return "direct"
   if (input.group === "program_runtime") return "code_mode"
-  if (isOuterTool(input.address)) return "direct"
+  if (
+    isOuterTool(input.address) &&
+    (input.defersTools !== true || input.address === OUTER_SEND_MESSAGE_ADDRESS)
+  )
+    return "direct"
   if (input.defersTools === true) return "search"
   return input.codeMode ? "code_mode" : "direct"
 }

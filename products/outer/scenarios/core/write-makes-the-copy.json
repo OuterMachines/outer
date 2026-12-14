@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "A Task with no copy writes a file with task_files write and checkout: the Folder is checked out first, and the file is in the Task's folder the sandbox works in"
+    "shows": "A Task with no copy writes a file with tools.files.task write and checkout: the Folder is checked out first, and the file is in the Task's folder the sandbox works in"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -83,12 +83,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/wm-note.txt",
-              "text": "wm\n",
-              "checkout": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/wm-note.txt",
+                "text": "wm\n",
+                "checkout": ["folder"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -112,8 +116,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Checked out folder/ in",
-            "Made folder/wm-note.txt in your own working copy of folder/ (your own branch of it): 3 bytes"
+            "status: completed",
+            "\"path\": \"folder/wm-note.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 3"
           ]
         },
         "timeoutMs": 10000

@@ -1,5 +1,6 @@
 import type { GatewayUnknownValue } from "@outer/gate"
 import {
+  leadConnectionKey,
   leadOwnerId,
   leadTaskOfHolderKey,
   type LeadObject,
@@ -14,6 +15,7 @@ import {
   LeadAppendAnswerSchema,
   LeadBackfillAnswerSchema,
   LeadOpenAnswerSchema,
+  LeadReadAnswerSchema,
   LeadWriteAnswerSchema,
   type LeadAppend,
   type LeadAppendAnswer,
@@ -76,6 +78,7 @@ const AWAY =
 const decodeAppendAnswer = Schema.decodeUnknownOption(LeadAppendAnswerSchema)
 const decodeWriteAnswer = Schema.decodeUnknownOption(LeadWriteAnswerSchema)
 const decodeOpenAnswer = Schema.decodeUnknownOption(LeadOpenAnswerSchema)
+const decodeReadAnswer = Schema.decodeUnknownOption(LeadReadAnswerSchema)
 const decodeBackfillAnswer = Schema.decodeUnknownOption(
   LeadBackfillAnswerSchema,
 )
@@ -485,10 +488,41 @@ export const routedLeadClientsLayer = Layer.effect(
               }
               return yield* ownerClient.write(request)
             }),
-          read: (request) =>
-            here
-              .read(request)
-              .pipe(Effect.map((answer) => withSent(owner, request, answer))),
+          read: (request, freshness) =>
+            Effect.gen(function* () {
+              const link =
+                freshness === "currentIfConnected" && request.at === undefined
+                  ? yield* connections.linkOf(owner)
+                  : Option.none()
+              if (Option.isNone(link))
+                return withSent(owner, request, yield* here.read(request))
+              const head = yield* remote<LeadReadAnswer | null>(
+                owner,
+                "read",
+                { keys: [leadConnectionKey(yield* computer)] },
+                decodeReadAnswer,
+                () => null,
+                (answer) => (answer?.outcome === "read" ? answer.revision : 0),
+              ).pipe(
+                Effect.catchTag("LeadOutcomeUnknown", (error) =>
+                  Effect.fail(new LeadError({ message: error.message })),
+                ),
+              )
+              if (head === null) return yield* new LeadError({ message: AWAY })
+              if (head.outcome !== "read") return head
+              const answer = yield* here.read(request)
+              const current = yield* connections.linkOf(owner)
+              if (
+                Option.isNone(current) ||
+                current.value !== link.value ||
+                (answer.outcome === "read" && answer.revision < head.revision)
+              )
+                return yield* new LeadError({
+                  message:
+                    "This computer has not caught up with the current lead.",
+                })
+              return withSent(owner, request, answer)
+            }),
           watch: here.watch,
           backfill: (request) =>
             Effect.gen(function* () {

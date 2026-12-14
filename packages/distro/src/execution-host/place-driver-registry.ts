@@ -38,7 +38,10 @@ import {
 } from "effect"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
-import { hostPersonPluginAccountSecrets } from "#outer/fleet/provider-credentials"
+import {
+  hostPersonPluginAccountSecrets,
+  hostPersonPluginOptions,
+} from "#outer/fleet/provider-credentials"
 import {
   openPlaceDriverClient,
   type PlaceDriverClient,
@@ -148,6 +151,7 @@ export const placeDriverRegistryLayer = Layer.effect(
     )
     const localComputer = yield* Effect.serviceOption(LocalComputerIdentity)
     const credentialFor = yield* hostPersonPluginAccountSecrets
+    const settingsFor = yield* hostPersonPluginOptions
     const services = Context.pick(
       FileSystem.FileSystem,
       Path.Path,
@@ -406,7 +410,10 @@ export const placeDriverRegistryLayer = Layer.effect(
                         ),
                       )
                   }),
-                accountSecret: credentialFor(pluginId).pipe(
+                accountSecret: credentialFor(
+                  pluginId,
+                  declaration.account,
+                ).pipe(
                   Effect.map((secret) =>
                     Option.match(secret, {
                       onNone: () => null,
@@ -414,12 +421,25 @@ export const placeDriverRegistryLayer = Layer.effect(
                     }),
                   ),
                 ),
+                accountSettings: settingsFor(pluginId).pipe(
+                  Effect.map((options) =>
+                    Option.match(options, {
+                      onNone: () => null,
+                      onSome: (value) =>
+                        Option.getOrNull(
+                          Schema.decodeUnknownOption(
+                            Schema.Record(Schema.String, Schema.Json),
+                          )(value),
+                        ),
+                    }),
+                  ),
+                ),
                 dialIn: (request) =>
                   localPlaceHub.pipe(
                     Effect.flatMap((hub) =>
                       hub.dialIn({
+                        ...request,
                         owner: declaration.providerId,
-                        instanceKey: request.instanceKey,
                       }),
                     ),
                   ),

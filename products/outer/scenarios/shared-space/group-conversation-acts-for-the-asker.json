@@ -5,13 +5,14 @@
   "prerequisites": [
     "The harness's configure unit has completed in this environment",
     "member-reads-the-shared-space has made the second person a member of scenarios",
-    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox"
+    "member-work-waits-for-a-place-that-runs-it has let people in scenarios run work in the owner's sandbox",
+    "member-work-waits-for-a-place-that-runs-it has opened the sandbox to Space members"
   ],
   "artifacts": {
     "suite": "shared-space",
     "shows": "When the owner sets the Coordinator's Conversation to one for everyone, the member's own conversation ends and the Space has one conversation with no member, which both people type into: each person's message reaches the agent with a From line naming them, and the agent's search answers on the member's turn. A Task it creates without forwarding a message is refused with group_forward_required; one that forwards the member's message acts for the member, runs in the sandbox, takes the agent's follow-up sent while it answers the member, and the member stops it. On the owner's later turn, a message to the member's Task is refused with group_message_current and forwarding the member's earlier message with group_forward_current. Setting the Conversation back to one per person ends the group conversation"
   },
-  "requires": ["space", "harness", "sap-person", "msp-first"],
+  "requires": ["space", "harness", "sap-person", "msp-first", "mw-opened"],
   "steps": [
     {
       "id": "gca-group",
@@ -308,9 +309,16 @@
         },
         "actions": [
           {
-            "tool": "search_tasks",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "query": "shopping"
+              "source": "export default async function main(input) { return tools.tasks.search(input) }",
+              "input": {
+                "query": "shopping"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -332,7 +340,9 @@
         "match": {
           "messageIncludes": [
             "[gca-member]",
-            "Task item(s) in this Space's subtree"
+            "\"items\": []",
+            "\"snapshotRevision\": \"sha256:",
+            "\"schemaVersion\": \"space-subtree-command.v2\""
           ],
           "toolName": {
             "$binding": "harness",
@@ -360,20 +370,27 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "gca-unforwarded",
-              "nodes": [
-                {
-                  "key": "gca-list",
-                  "title": "Shopping list",
-                  "goal": {
-                    "statement": "Write the shopping list.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { try { return await tools.tasks.create(input) } catch (error) { return error.message } }",
+              "input": {
+                "key": "gca-unforwarded",
+                "nodes": [
+                  {
+                    "key": "gca-list",
+                    "title": "Shopping list",
+                    "goal": {
+                      "statement": "Write the shopping list.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -407,6 +424,18 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "group_forward_required"
           }
         }
       ]
@@ -452,25 +481,32 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "gca-forwarded",
-              "nodes": [
-                {
-                  "key": "gca-list",
-                  "title": "Shopping list",
-                  "goal": {
-                    "statement": "Write the shopping list.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed",
-                  "forward": [
-                    {
-                      "$binding": "gca-message"
-                    }
-                  ]
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "gca-forwarded",
+                "nodes": [
+                  {
+                    "key": "gca-list",
+                    "title": "Shopping list",
+                    "goal": {
+                      "statement": "Write the shopping list.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed",
+                    "forward": [
+                      {
+                        "$binding": "gca-message"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -490,7 +526,15 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["[gca-member]", "Created 1 Task"],
+          "messageIncludes": [
+            "[gca-member]",
+            "\"created\": [",
+            "\"key\": \"gca-list\"",
+            {
+              "$binding": "gca-member-says",
+              "pointer": "/taskId"
+            }
+          ],
           "toolName": {
             "$binding": "harness",
             "pointer": "/turn/toolName"
@@ -504,6 +548,33 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"key\": \"gca-list\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"parentTaskId\":"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "gca-member-says",
+              "pointer": "/taskId"
+            }
           }
         }
       ]
@@ -558,12 +629,20 @@
         },
         "actions": [
           {
-            "tool": "update_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "taskId": {
-                "$binding": "gca-child"
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": {
+                "action": "message",
+                "taskId": {
+                  "$binding": "gca-child"
+                },
+                "text": "Add eggs too."
               },
-              "text": "Add eggs too."
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -583,7 +662,13 @@
       "input": {
         "kind": "model",
         "match": {
-          "messageIncludes": ["[gca-member]", "Sent a turn to Task"],
+          "messageIncludes": [
+            "[gca-member]",
+            "\"accepted\": \"steered\"",
+            {
+              "$binding": "gca-child"
+            }
+          ],
           "toolName": {
             "$binding": "harness",
             "pointer": "/turn/toolName"
@@ -597,6 +682,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"accepted\": \"steered\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"status\": \"running\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "gca-child"
+            }
           }
         }
       ]
@@ -816,12 +927,20 @@
         },
         "actions": [
           {
-            "tool": "update_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "taskId": {
-                "$binding": "gca-child"
+              "source": "export default async function main(input) { try { return await tools.tasks.update(input) } catch (error) { return error.message } }",
+              "input": {
+                "action": "message",
+                "taskId": {
+                  "$binding": "gca-child"
+                },
+                "text": "Add bread."
               },
-              "text": "Add bread."
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -856,6 +975,26 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "result: \"group_message_current:"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "gca-child"
+            }
+          }
         }
       ]
     },
@@ -868,25 +1007,32 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "gca-old-forward",
-              "nodes": [
-                {
-                  "key": "gca-old",
-                  "title": "Shopping list again",
-                  "goal": {
-                    "statement": "Write the shopping list again.",
-                    "details": null
-                  },
-                  "forward": [
-                    {
-                      "$binding": "gca-message"
-                    }
-                  ],
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { try { return await tools.tasks.create(input) } catch (error) { return error.message } }",
+              "input": {
+                "key": "gca-old-forward",
+                "nodes": [
+                  {
+                    "key": "gca-old",
+                    "title": "Shopping list again",
+                    "goal": {
+                      "statement": "Write the shopping list again.",
+                      "details": null
+                    },
+                    "forward": [
+                      {
+                        "$binding": "gca-message"
+                      }
+                    ],
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -920,6 +1066,26 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": "result: \"group_forward_current:"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "gca-message"
+            }
           }
         }
       ]

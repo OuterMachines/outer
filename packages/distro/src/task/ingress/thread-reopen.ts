@@ -17,6 +17,7 @@ export function reopenThread(input: {
   readonly taskId: string
   readonly key: string
   readonly text: string
+  readonly clientMessageId?: string
 }) {
   return Effect.gen(function* () {
     const intake = yield* TurnIntake
@@ -29,6 +30,9 @@ export function reopenThread(input: {
       submission: {
         kind: "prompt",
         parts: [{ kind: "text", text: input.text }],
+        ...(input.clientMessageId === undefined
+          ? {}
+          : { metadata: { clientMessageId: input.clientMessageId } }),
       },
       requestedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
       start: { kind: "agent" },
@@ -45,7 +49,12 @@ export function reopenThread(input: {
     )
     if (thread.resolved) return yield* intake.submit(turn)
     if (thread.tasks.length > 1) {
-      const replayed = yield* intake.admitted(turn)
+      const replayed = yield* intake.admitted(turn).pipe(
+        Effect.catchIf(
+          (refused) => refused.code === "conflict",
+          () => Effect.succeed(Option.none()),
+        ),
+      )
       if (Option.isSome(replayed)) return replayed.value
     }
     return yield* new ThreadOpen({

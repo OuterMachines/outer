@@ -708,7 +708,7 @@ export function runtimePackOperationAuthorityLayer(
         requirements: ReadonlyArray<RuntimePackRequirement>,
       ) =>
         Effect.gen(function* () {
-          if ((yield* RuntimePackAcquisitionPatience) === "wait") return
+          if ((yield* RuntimePackAcquisitionPatience) !== "none") return
           for (const { packId } of requirements) {
             if (yield* acquisitions.acquiring({ packId, target: hostTarget }))
               yield* Effect.fail(

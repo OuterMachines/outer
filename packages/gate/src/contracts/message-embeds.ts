@@ -200,6 +200,10 @@ export function resolveMessageEmbedLink<Link extends MessageEmbedLink>(
   return undefined
 }
 
+const BLOCKQUOTE_PREFIX_RE = /^(?:[ ]{0,3}>[ \t]?)+/u
+const stripBlockquotePrefix = (line: string): string =>
+  line.replace(BLOCKQUOTE_PREFIX_RE, "")
+
 const normalizeTextBlock = (lines: ReadonlyArray<string>): string =>
   lines
     .join("\n")
@@ -271,16 +275,17 @@ export function parseMessageEmbeds<
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? ""
+    const unquoted = stripBlockquotePrefix(line)
 
     if (activeFenceChar !== undefined) {
       textLines.push(line)
-      const close = CODE_FENCE_RE.exec(line)
+      const close = CODE_FENCE_RE.exec(unquoted)
       const marker = close?.[1]
       if (
         marker !== undefined &&
         marker[0] === activeFenceChar &&
         marker.length >= activeFenceLen &&
-        line.trim().slice(marker.length).trim().length === 0
+        unquoted.trim().slice(marker.length).trim().length === 0
       ) {
         activeFenceChar = undefined
         activeFenceLen = 0
@@ -288,7 +293,7 @@ export function parseMessageEmbeds<
       continue
     }
 
-    const fence = CODE_FENCE_RE.exec(line)
+    const fence = CODE_FENCE_RE.exec(unquoted)
     if (fence !== null) {
       const marker = fence[1] ?? "```"
       activeFenceChar = marker[0] === "~" ? "~" : "`"
@@ -297,20 +302,25 @@ export function parseMessageEmbeds<
       continue
     }
 
-    const compareOpen = COMPARE_OPEN_RE.exec(line)
+    const compareOpen = COMPARE_OPEN_RE.exec(unquoted)
     if (compareOpen !== null) {
       const colonLen = compareOpen[1]?.length ?? 3
       const title = compareOpen[2]?.trim() || undefined
       let closeIndex = -1
       for (let j = i + 1; j < lines.length; j += 1) {
-        const closeMatch = DIRECTIVE_CLOSE_RE.exec(lines[j] ?? "")
+        const closeMatch = DIRECTIVE_CLOSE_RE.exec(
+          stripBlockquotePrefix(lines[j] ?? ""),
+        )
         if (closeMatch !== null && (closeMatch[1]?.length ?? 0) >= colonLen) {
           closeIndex = j
           break
         }
       }
       if (closeIndex > i) {
-        const body = lines.slice(i + 1, closeIndex).join("\n")
+        const body = lines
+          .slice(i + 1, closeIndex)
+          .map(stripBlockquotePrefix)
+          .join("\n")
         const items: Array<MessageEmbedItem<File>> = []
         for (const match of body.matchAll(INLINE_EMBED_RE)) {
           const href = (match[2] ?? match[3] ?? "").trim()
@@ -333,7 +343,7 @@ export function parseMessageEmbeds<
       }
     }
 
-    const single = STANDALONE_EMBED_RE.exec(line)
+    const single = STANDALONE_EMBED_RE.exec(unquoted)
     if (single !== null) {
       const href = (single[2] ?? single[3] ?? "").trim()
       const resolved = resolveMessageEmbedFile(files, href)

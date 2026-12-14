@@ -122,9 +122,16 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Glad you are both here. [gs-agent]"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Glad you are both here. [gs-agent]"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

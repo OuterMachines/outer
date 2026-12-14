@@ -51,6 +51,7 @@ import type {
   TaskRecord,
 } from "@outer/gate/contracts/task"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { clearTurnEndSettle } from "#outer/execution-core/turn-end-requests"
 import {
   Cause,
   Data,
@@ -1186,11 +1187,15 @@ export const taskInteractionServiceLayerBase = Layer.effect(
                         subtreeDelegationProposalFromInteraction(interaction),
                       ) ||
                       interaction.payload.wait === true
-                    )
+                    ) {
                       yield* requestTasks.waitForRequest({
                         taskId: task.taskId,
                         requestId: interaction.id,
                       })
+                      yield* clearTurnEndSettle(task.taskId).pipe(
+                        Effect.provideService(SqliteGatewayDatabase, sqlite),
+                      )
+                    }
                     yield* requestCheckpoint("dependency_recorded")
                     if (input.commitWithRequest !== undefined)
                       yield* input

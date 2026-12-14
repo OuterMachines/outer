@@ -79,11 +79,6 @@
       "development": "./src/host/guest-runtime-packs.ts",
       "default": "./dist/host/guest-runtime-packs.js"
     },
-    "./host/harness-code-mode-port": {
-      "types": "./src/host/harness-code-mode-port.ts",
-      "development": "./src/host/harness-code-mode-port.ts",
-      "default": "./dist/host/harness-code-mode-port.js"
-    },
     "./host/tool-files": {
       "types": "./src/host/tool-files.ts",
       "development": "./src/host/tool-files.ts",

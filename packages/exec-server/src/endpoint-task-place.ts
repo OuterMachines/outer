@@ -1,3 +1,5 @@
+import { PLACE_RUNTIME_ENVIRONMENT } from "@outer/gate/contracts/vm-setup"
+import { execRuntimeGuestLaunch } from "#exec-server/runtime-launch"
 import type { ExecFolderDisks } from "#exec-server/place-copies"
 import {
   placeErrorFromVisor,
@@ -115,6 +117,22 @@ export const makeEndpointTaskPlace = (input: EndpointTaskPlaceInput) =>
     const prepared = input.prepared
     const target = prepared.target
     const fence = target.fence
+    const baseLaunch = execRuntimeGuestLaunch(target.guestPlatform)
+    const runtimeEnvPrefix = `${PLACE_RUNTIME_ENVIRONMENT}=`
+    const currentLaunch = input.guestLaunch ?? baseLaunch
+    const guestLaunch: ExecGuestLaunch | undefined =
+      target.runtimeRoot === undefined ||
+      currentLaunch.environment.some((entry) =>
+        entry.startsWith(runtimeEnvPrefix),
+      )
+        ? input.guestLaunch
+        : {
+            ...currentLaunch,
+            environment: [
+              ...currentLaunch.environment,
+              `${runtimeEnvPrefix}${target.runtimeRoot.replace(/\/+$/u, "")}/${input.artifact.manifest.identity.sha256.slice("sha256:".length)}`,
+            ],
+          }
     const endpoint = yield* makeLocalExecEndpoint({
       endpoint: target.endpoint,
       reask: input.reask,
@@ -223,7 +241,7 @@ export const makeEndpointTaskPlace = (input: EndpointTaskPlaceInput) =>
       folderDisks: input.folderDisks,
       attachOptions: endpointAttachOptions(alive, quietForMs),
       leaving: input.leaving,
-      guestLaunch: input.guestLaunch,
+      guestLaunch,
       readOnlyProcesses: input.readOnlyProcesses,
       jobEnvironment: input.jobEnvironment,
       workspaceSession: input.workspaceSession,

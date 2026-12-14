@@ -1,9 +1,11 @@
+import { FolderAccessDetails, folderUses } from "#folder-access"
 import { useAction, useResource } from "@outer/constellation/react-dom"
 import {
   AttachFolderDialog,
   Button,
   CreateFolderDialog,
   FolderSyncDialog,
+  IconButton,
   LogoLoader,
   MarketplacePage,
   RenameFolderDialog,
@@ -74,15 +76,12 @@ const kindsOf = (folders: ReadonlyArray<AccountFolderEntry>) =>
 
 const spaceSummary = (
   folder: AccountFolderEntry,
-  spaces: AccountFolderList["spaces"],
+  list: AccountFolderList | undefined,
 ) => {
-  const names = folder.spaceIds.flatMap(
-    (id) => spaces.find((space) => space.id === id)?.displayName ?? [],
-  )
-  if (folder.spaceIds.length === 0) return "Not in a Space"
-  if (names.length === folder.spaceIds.length && names.length <= 2)
-    return names.join(", ")
-  return `${folder.spaceIds.length} ${folder.spaceIds.length === 1 ? "Space" : "Spaces"}`
+  if (!list) return ""
+  const names = folderUses(folder, list).map((entry) => entry.space.displayName)
+  if (names.length === 0) return "Not in a Space"
+  return names.length <= 2 ? names.join(", ") : String(names.length) + " Spaces"
 }
 
 export const takenFolderName =
@@ -163,8 +162,12 @@ const deletionDetail = (folder: AccountFolderEntry) =>
     ? "It leaves every Space it's in, and Tasks can no longer use it. Any synced folders on your computers stay where they are."
     : "It leaves every Space it's in, and Tasks can no longer use it. This can't be undone."
 
-const useAccountFolders = () => {
-  const listed = useResource(AccountFoldersResource, { version: 1 })
+const useAccountFolders = (view: "list" | "details" | "hidden" = "list") => {
+  const listed = useResource(AccountFoldersResource, {
+    version: 1,
+    details: view === "details",
+    hidden: view === "hidden",
+  })
   return {
     list:
       listed.status === "ready" || listed.status === "refreshing"
@@ -181,7 +184,7 @@ export function OuterAccountFoldersSidebar(props: {
   readonly width?: number
 }) {
   const [filter, setFilter] = useState("")
-  const folders = useAccountFolders().list?.folders ?? []
+  const folders = useAccountFolders("details").list?.folders ?? []
   const kinds = kindsOf(folders)
   return (
     <SectionSidebar
@@ -246,6 +249,7 @@ export function OuterAccountFolders(props: {
   const [attaching, setAttaching] = useState<string>()
   const [exploringFolderId, setExploringFolderId] = useState<string>()
   const [explorerQuery, setExplorerQuery] = useState("")
+  const [filesShown, setFilesShown] = useState<boolean>()
   const [previewingFile, setPreviewingFile] = useState<{
     readonly attachment: SpaceThreadAttachment
     readonly meta?: string
@@ -260,7 +264,11 @@ export function OuterAccountFolders(props: {
   const [query, setQuery] = useState("")
   const [unattachedOnly, setUnattachedOnly] = useState(false)
   const [ownership, setOwnership] = useState<Ownership>("all")
-  const { list, failed } = useAccountFolders()
+  const { list, failed } = useAccountFolders(
+    props.listOpen || props.attachSpaceSlug !== undefined
+      ? "details"
+      : "hidden",
+  )
   const attach = useAction(FolderAttachAction)
   const remove = useAction(FolderRemoveAction)
   const reveal = useAction(RevealPathAction)
@@ -327,7 +335,6 @@ export function OuterAccountFolders(props: {
       ? latest.presentation.label
       : undefined
   const folders = list?.folders ?? []
-  const spaces = list?.spaces ?? []
   const renamed =
     renaming === undefined
       ? undefined
@@ -340,6 +347,19 @@ export function OuterAccountFolders(props: {
     exploringFolderId === undefined
       ? undefined
       : folders.find((folder) => folder.folderId === exploringFolderId)
+  const browsable =
+    exploringFolder !== undefined &&
+    (!exploringFolder.boundOnly ||
+      (exploringFolder.mode === "volume" && exploringFolder.owned))
+  const filesOpen =
+    browsable && (filesShown ?? exploringFolder.boundOnly !== true)
+  const openFolder = (folderId: string) => {
+    setExplorerQuery("")
+    setFilesShown(undefined)
+    setExploringFolderId(folderId)
+  }
+  const unattachedFolder = (folder: AccountFolderEntry) =>
+    list !== undefined && folderUses(folder, list).length === 0
   const kinds = kindsOf(folders)
   const shownKind = kinds.includes(props.kind) ? props.kind : ALL_FOLDER_KINDS
   const needle = query.trim().toLowerCase()
@@ -347,16 +367,14 @@ export function OuterAccountFolders(props: {
     .filter(
       (folder) =>
         (shownKind === ALL_FOLDER_KINDS || folder.kind === shownKind) &&
-        (!unattachedOnly || folder.spaceIds.length === 0) &&
+        (!unattachedOnly || unattachedFolder(folder)) &&
         (ownership === "all" || (ownership === "yours") === folder.owned) &&
         (needle.length === 0 ||
           folder.displayName.toLowerCase().includes(needle) ||
           folder.kind.toLowerCase().includes(needle)),
     )
     .sort((left, right) => left.displayName.localeCompare(right.displayName))
-  const unattached = folders.filter(
-    (folder) => folder.spaceIds.length === 0,
-  ).length
+  const unattached = folders.filter(unattachedFolder).length
   const openAttach = (folderId: string) => {
     setSeen({ attach: attach.state.latest, remove: remove.state.latest })
     setAttaching(folderId)
@@ -386,48 +404,91 @@ export function OuterAccountFolders(props: {
         ) : exploringFolder !== undefined ? (
           <MarketplacePage
             title={exploringFolder.displayName}
-            search={{
-              label: `Search in ${exploringFolder.displayName}`,
-              value: explorerQuery,
-              onValueChange: setExplorerQuery,
-            }}
+            search={
+              filesOpen
+                ? undefined
+                : {
+                    label: "Filter Spaces and computers",
+                    value: explorerQuery,
+                    onValueChange: setExplorerQuery,
+                  }
+            }
             action={
-              <Button
-                variant="native"
-                disabled={pending}
-                onPress={() => openAttach(exploringFolder.folderId)}
-              >
-                Edit Spaces
-              </Button>
+              <>
+                {exploringFolder.boundOnly ? null : (
+                  <Button
+                    variant="native"
+                    disabled={pending}
+                    onPress={() => openAttach(exploringFolder.folderId)}
+                  >
+                    Edit Spaces
+                  </Button>
+                )}
+                <Button
+                  variant="native"
+                  onPress={() => {
+                    setExplorerQuery("")
+                    setExploringFolderId(undefined)
+                  }}
+                >
+                  Back to Folders
+                </Button>
+                {browsable ? (
+                  <IconButton
+                    native
+                    icon="sidebar-right"
+                    label={filesOpen ? "Hide files" : "Show files"}
+                    pressed={filesOpen}
+                    onPress={() => {
+                      setExplorerQuery("")
+                      setFilesShown(!filesOpen)
+                    }}
+                  />
+                ) : null}
+              </>
+            }
+            side={
+              filesOpen
+                ? {
+                    label: `Files in ${exploringFolder.displayName}`,
+                    content: (
+                      <OuterFolderContentsExplorer
+                        key={exploringFolder.folderId}
+                        variant="full"
+                        folder={{
+                          id: exploringFolder.folderId,
+                          name: exploringFolder.displayName,
+                          kind: exploringFolder.kind,
+                          writable:
+                            exploringFolder.kind === "Managed folder" &&
+                            exploringFolder.owned &&
+                            exploringFolder.preparation === undefined,
+                        }}
+                        onOpenFolderSettings={
+                          exploringFolder.boundOnly
+                            ? undefined
+                            : () => setSyncing(exploringFolder.folderId)
+                        }
+                        onOpenFile={(file, element) =>
+                          setPreviewingFile({
+                            attachment: file.attachment,
+                            meta: formatModifiedDate(file.modifiedAt),
+                            origin: element,
+                          })
+                        }
+                      />
+                    ),
+                  }
+                : undefined
             }
           >
-            <OuterFolderContentsExplorer
-              key={exploringFolder.folderId}
-              variant="full"
-              rootLabel="Folders"
-              externalQuery={explorerQuery}
-              folder={{
-                id: exploringFolder.folderId,
-                name: exploringFolder.displayName,
-                kind: exploringFolder.kind,
-                writable:
-                  exploringFolder.kind === "Managed folder" &&
-                  exploringFolder.owned &&
-                  exploringFolder.preparation === undefined,
-              }}
-              onBackToRoot={() => {
-                setExplorerQuery("")
-                setExploringFolderId(undefined)
-              }}
-              onOpenFolderSettings={() => setSyncing(exploringFolder.folderId)}
-              onOpenFile={(file, element) =>
-                setPreviewingFile({
-                  attachment: file.attachment,
-                  meta: formatModifiedDate(file.modifiedAt),
-                  origin: element,
-                })
-              }
-            />
+            {list ? (
+              <FolderAccessDetails
+                folder={exploringFolder}
+                list={list}
+                query={explorerQuery}
+              />
+            ) : null}
           </MarketplacePage>
         ) : (
           <MarketplacePage
@@ -481,66 +542,68 @@ export function OuterAccountFolders(props: {
                 id: folder.folderId,
                 name: folder.displayName,
                 icon:
-                  folder.kind === "Managed folder" ? "folder-filled" : "branch",
+                  folder.kind === "Managed folder" || folder.mode === "volume"
+                    ? "folder"
+                    : "branch",
                 kind: folder.kind,
-                spaces: spaceSummary(folder, spaces),
+                spaces: spaceSummary(folder, list),
                 note: folderRowNote(folder, folders),
                 onOpen: () => {
-                  setExplorerQuery("")
-                  setExploringFolderId(folder.folderId)
+                  openFolder(folder.folderId)
                 },
-                menu: [
-                  {
-                    id: "open",
-                    label: "Open folder",
-                    icon: "folder",
-                    onPress: () => {
-                      setExplorerQuery("")
-                      setExploringFolderId(folder.folderId)
-                    },
-                  },
-                  {
-                    id: "attach",
-                    label: "Edit Spaces",
-                    icon: "spaces",
-                    onPress: () => openAttach(folder.folderId),
-                  },
-                  ...(folder.preparation === undefined
-                    ? [
-                        {
-                          id: "sync",
-                          label: "Sync settings",
-                          icon: "computers" as const,
-                          onPress: () => setSyncing(folder.folderId),
+                menu: folder.boundOnly
+                  ? []
+                  : [
+                      {
+                        id: "open",
+                        label: "Open folder",
+                        icon: "folder",
+                        onPress: () => {
+                          openFolder(folder.folderId)
                         },
-                      ]
-                    : []),
-                  ...revealItem(folder.localFolder),
-                  ...(folder.owned && folder.preparation === undefined
-                    ? [
-                        {
-                          id: "rename",
-                          label: "Rename",
-                          icon: "edit" as const,
-                          onPress: () =>
-                            setRenaming({
-                              folderId: folder.folderId,
-                              before: rename.state.latest,
-                            }),
-                        },
-                      ]
-                    : []),
-                  ...(folder.owned
-                    ? [
-                        {
-                          id: "remove",
-                          label: "Delete",
-                          icon: "minus" as const,
-                          onPress: () => setConfirming(folder.folderId),
-                        },
-                      ]
-                    : []),
-                ],
+                      },
+                      {
+                        id: "attach",
+                        label: "Edit Spaces",
+                        icon: "spaces",
+                        onPress: () => openAttach(folder.folderId),
+                      },
+                      ...(folder.preparation === undefined
+                        ? [
+                            {
+                              id: "sync",
+                              label: "Sync settings",
+                              icon: "computers" as const,
+                              onPress: () => setSyncing(folder.folderId),
+                            },
+                          ]
+                        : []),
+                      ...revealItem(folder.localFolder),
+                      ...(folder.owned && folder.preparation === undefined
+                        ? [
+                            {
+                              id: "rename",
+                              label: "Rename",
+                              icon: "edit" as const,
+                              onPress: () =>
+                                setRenaming({
+                                  folderId: folder.folderId,
+                                  before: rename.state.latest,
+                                }),
+                            },
+                          ]
+                        : []),
+                      ...(folder.owned
+                        ? [
+                            {
+                              id: "remove",
+                              label: "Delete",
+                              icon: "minus" as const,
+                              onPress: () => setConfirming(folder.folderId),
+                            },
+                          ]
+                        : []),
+                    ],
                 confirmation:
                   confirming === folder.folderId
                     ? {
@@ -599,12 +662,14 @@ export function OuterAccountFolders(props: {
         <AttachFolderDialog
           key={`${attaching ?? ""}:${props.attachSpaceSlug ?? ""}:${list === undefined}`}
           open
-          folders={folders.map((folder) => ({
-            id: folder.folderId,
-            label: folder.displayName,
-            detail: folder.kind,
-            spaceIds: folder.spaceIds,
-          }))}
+          folders={folders
+            .filter((folder) => !folder.boundOnly)
+            .map((folder) => ({
+              id: folder.folderId,
+              label: folder.displayName,
+              detail: folder.kind,
+              spaceIds: folder.spaceIds,
+            }))}
           spaces={(list?.spaces ?? []).map((space) => ({
             id: space.id,
             label: space.displayName,

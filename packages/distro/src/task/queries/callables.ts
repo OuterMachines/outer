@@ -13,6 +13,7 @@ import type {
 import {
   OuterTaskToolNames,
   outerTaskToolAddress,
+  type ReadTaskEntry,
   ReadTaskInputSchema,
   ReadTaskOutputSchema,
   publishedToolInputJsonSchema,
@@ -26,7 +27,13 @@ import {
   decodePublishedCallable,
   type PublishedCallable,
 } from "@outer/services/tool"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, type Types } from "effect"
+import {
+  explainedSchemaRefusal,
+  strictDecode,
+  taskVerbRefusal,
+} from "#outer/task/composition/schema-refusal"
+import { TaskVerbRejection } from "#outer/task/errors"
 import { sha256Hex } from "#outer/crypto/hash"
 import { taskToolsAllow } from "#outer/spaces/callable-admission"
 import type { TaskPublishedToolInvocationInput } from "#outer/runtime/services/task-callable-invocation"
@@ -87,7 +94,7 @@ const ReadTaskCallable = decodePublishedCallable({
   address: READ_TASK_ADDRESS,
   name: OuterTaskToolNames.readTask,
   description:
-    "Read one task: its goal, status, what its running Attempt waits on if anything, and goal revision, then by nextCursor its entries: its messages, newest first, with direction (received, or sent by the task, in its thread or elsewhere), id, the start of the text and files (attach one to your own send_message by {task, file} with its sha256), the Tasks it depends on (a result this Attempt received carries its releaseRef), settlement receipts, its Evidence index (never the bytes) and its Folder versions. With releaseRef it reads a result this Attempt received, a page at a time: pass nextOffset as offset until it is null; value names one of its stored values, read as JSON text. With transcript true it reads the task's turns, messages and tool calls as text, a window at a time: the newest with no offset, then previousOffset or nextOffset as offset; running lists calls in flight. That counts as reading its Space.",
+    "Read one task: its goal, status, what its running Attempt waits on if anything, and goal revision, then by nextCursor its entries: its messages, newest first, with direction (received, or sent by the task, in its thread or elsewhere), id, the start of the text, files (attach one to your own tools.tasks.sendMessage by {task, file} with its sha256) and current emoji reactions, the Tasks it depends on (a result this Attempt received carries its releaseRef), settlement receipts, its Evidence index (never the bytes) and its Folder versions. With releaseRef it reads a result this Attempt received, a page at a time: pass nextOffset as offset until it is null; value names one of its stored values, read as JSON text. With transcript true it reads the task's turns, messages, reactions and tool calls as text, a window at a time: the newest with no offset, then previousOffset or nextOffset as offset; running lists calls in flight. That counts as reading its Space.",
   effects: "read_only",
   consequence: "inconsequential",
   inputSchema: publishedToolInputJsonSchema(ReadTaskInputSchema),
@@ -236,16 +243,14 @@ function cursorOffset(input: {
     input.cursor,
   )
   if (!match || match[1] !== input.snapshotRevision) {
-    return Effect.fail(
-      new Error(
-        "The read_task cursor is malformed or belongs to an older view of the task.",
-      ),
+    return taskVerbRefusal(
+      "The read_task cursor is malformed or belongs to an older view of the task.",
     )
   }
   const offset = Number(match[2])
   if (!Number.isSafeInteger(offset)) {
-    return Effect.fail(
-      new Error("The read_task cursor offset is outside the safe range."),
+    return taskVerbRefusal(
+      "The read_task cursor offset is outside the safe range.",
     )
   }
   return Effect.succeed(offset)
@@ -272,9 +277,11 @@ export function readTarget(input: {
     const reader = input.invocation.task
     const identity = reader.identity
     const text = input.text ?? reader.taskId
-    const unreadable = new Error(
-      `root Task "${text}" is not one this Task can read: it reads the tasks its person can see.`,
-    )
+    const unreadable = new TaskVerbRejection({
+      reason: "refused",
+      message: `root Task "${text}" is not one this Task can read: it reads the tasks its person can see.`,
+      explanation: `root Task "${text}" is not one this Task can read: it reads the tasks its person can see.`,
+    })
     const exact = yield* input.dependencies.taskQueries.getTaskForIdentity({
       taskId: text,
       identity,
@@ -322,6 +329,108 @@ function evidenceVisibleTo(own: boolean, visibility: string) {
   return own
     ? visibility === "task" || visibility === "space" || visibility === "shared"
     : visibility === "space" || visibility === "shared"
+}
+
+type FoldedMessageReaction = {
+  readonly emoji: string
+  readonly by: "person" | "task"
+  readonly reactedAt: string
+}
+
+function channelMessageKey(channel: string, thread: string, messageId: string) {
+  return `${channel}\0${thread}\0${messageId}`
+}
+
+function foldedMessageReactions(
+  items: ReadonlyArray<ConversationItem>,
+  taskId: string,
+) {
+  const entryIdToMessageId = new Map<string, string>()
+  const channelKeyToMessageId = new Map<string, string>()
+  const toolCallToEntryId = new Map<string, string>()
+  for (const item of items) {
+    if (item.kind === "turn") {
+      entryIdToMessageId.set(item.entry.entryId, item.value.turnId)
+      const from = item.turn?.origin.from
+      if (from?.kind === "channel" && from.messageId !== undefined)
+        channelKeyToMessageId.set(
+          channelMessageKey(from.channel, from.thread, from.messageId),
+          item.value.turnId,
+        )
+    } else if (item.kind === "message" && item.value.taskId === taskId) {
+      entryIdToMessageId.set(item.entry.entryId, item.entry.entryId)
+      toolCallToEntryId.set(item.value.toolCallId, item.entry.entryId)
+    } else if (item.kind === "delivered" && item.value.taskId === taskId) {
+      const sentEntryId = toolCallToEntryId.get(item.value.toolCallId)
+      if (sentEntryId !== undefined)
+        channelKeyToMessageId.set(
+          channelMessageKey(
+            item.value.channel,
+            item.value.thread,
+            item.value.platformMessageId,
+          ),
+          sentEntryId,
+        )
+    }
+  }
+  const active = new Map<string, Map<string, FoldedMessageReaction>>()
+  for (const item of items) {
+    if (item.kind !== "reaction") continue
+    const targetMessageId =
+      item.value.destination.kind === "conversation"
+        ? entryIdToMessageId.get(item.value.messageId)
+        : channelKeyToMessageId.get(
+            channelMessageKey(
+              item.value.destination.channel,
+              item.value.destination.thread,
+              item.value.messageId,
+            ),
+          )
+    if (targetMessageId === undefined) continue
+    const by =
+      item.entry.author.kind === "person"
+        ? ("person" as const)
+        : ("task" as const)
+    const actor =
+      item.entry.author.kind === "person"
+        ? item.entry.author.person.contextIdentityId
+        : item.value.taskId
+    const part =
+      "target" in item.value
+        ? item.value.target.kind === "images"
+          ? "images"
+          : `attachment:${item.value.target.attachmentId}`
+        : "text"
+    const slotKey = `${by}\0${actor}\0${part}\0${item.value.emoji}`
+    let slots = active.get(targetMessageId)
+    if (item.value.action === "add") {
+      if (slots === undefined) {
+        slots = new Map()
+        active.set(targetMessageId, slots)
+      }
+      slots.set(slotKey, {
+        emoji: item.value.emoji,
+        by,
+        reactedAt: item.entry.authoredAt,
+      })
+    } else {
+      slots?.delete(slotKey)
+    }
+  }
+  const folded = new Map<string, ReadonlyArray<FoldedMessageReaction>>()
+  for (const [messageId, slots] of active) {
+    if (slots.size === 0) continue
+    folded.set(
+      messageId,
+      [...slots.values()].toSorted(
+        (left, right) =>
+          left.reactedAt.localeCompare(right.reactedAt) ||
+          left.emoji.localeCompare(right.emoji) ||
+          left.by.localeCompare(right.by),
+      ),
+    )
+  }
+  return folded
 }
 
 function rootEntries(input: {
@@ -443,51 +552,65 @@ function rootEntries(input: {
         version: version.ref.versionId,
         contentAddress: version.ref.providerRefDigest,
       }))
-    const toTask = input.target.content.turns
-      .filter(
-        (turn) =>
-          turn.origin.kind === "user" && turn.submission.kind === "prompt",
-      )
-      .map((turn) => ({
-        kind: "message" as const,
-        direction: "received" as const,
-        messageId: turn.turnId,
-        sentAt: turn.appendedAt,
-        text: turnText(turn.submission).slice(0, MESSAGE_PREVIEW_CHARACTERS),
-      }))
-    const sent = (yield* input.dependencies.conversations
+    const conversationItems = yield* input.dependencies.conversations
       .taskConversation({ taskId: input.target.taskId })
       .pipe(
         Effect.catchIf(
           (cause) => cause.code === "place_missing",
           () => Effect.succeed<ReadonlyArray<ConversationItem>>([]),
         ),
-      )).flatMap((item) =>
-      item.kind === "message" && item.value.taskId === input.target.taskId
-        ? [
-            {
-              kind: "message" as const,
-              direction: "sent" as const,
-              messageId: item.entry.entryId,
-              sentAt: item.entry.authoredAt,
-              text: (item.content?.text ?? item.summary).slice(
-                0,
-                MESSAGE_PREVIEW_CHARACTERS,
-              ),
-              ...(item.files.length === 0
-                ? {}
-                : {
-                    files: item.files.map((file) => ({
-                      name: file.name,
-                      mediaType: file.mediaType,
-                      sizeBytes: file.sizeBytes,
-                      sha256: file.sha256,
-                    })),
-                  }),
-            },
-          ]
-        : [],
+      )
+    const reactionsByMessage = foldedMessageReactions(
+      conversationItems,
+      input.target.taskId,
     )
+    const toTask = input.target.content.turns
+      .filter(
+        (turn) =>
+          turn.origin.kind === "user" && turn.submission.kind === "prompt",
+      )
+      .map((turn) => {
+        const entry: Types.Mutable<
+          Extract<ReadTaskEntry, { readonly kind: "message" }>
+        > = {
+          kind: "message",
+          direction: "received",
+          messageId: turn.turnId,
+          sentAt: turn.appendedAt,
+          text: turnText(turn.submission).slice(0, MESSAGE_PREVIEW_CHARACTERS),
+        }
+        const reactions = reactionsByMessage.get(turn.turnId)
+        if (reactions !== undefined && reactions.length > 0)
+          entry.reactions = reactions
+        return entry
+      })
+    const sent = conversationItems.flatMap((item) => {
+      if (item.kind !== "message" || item.value.taskId !== input.target.taskId)
+        return []
+      const entry: Types.Mutable<
+        Extract<ReadTaskEntry, { readonly kind: "message" }>
+      > = {
+        kind: "message",
+        direction: "sent",
+        messageId: item.entry.entryId,
+        sentAt: item.entry.authoredAt,
+        text: (item.content?.text ?? item.summary).slice(
+          0,
+          MESSAGE_PREVIEW_CHARACTERS,
+        ),
+      }
+      if (item.files.length > 0)
+        entry.files = item.files.map((file) => ({
+          name: file.name,
+          mediaType: file.mediaType,
+          sizeBytes: file.sizeBytes,
+          sha256: file.sha256,
+        }))
+      const reactions = reactionsByMessage.get(item.entry.entryId)
+      if (reactions !== undefined && reactions.length > 0)
+        entry.reactions = reactions
+      return [entry]
+    })
     const messages = [...toTask, ...sent].toSorted(
       (left, right) =>
         right.sentAt.localeCompare(left.sentAt) ||
@@ -520,8 +643,8 @@ function paginate(input: {
       snapshotRevision,
     })
     if (offset > input.entries.length)
-      return yield* Effect.fail(
-        new Error("The read_task cursor starts beyond this task's entries."),
+      return yield* taskVerbRefusal(
+        "The read_task cursor starts beyond this task's entries.",
       )
     const nextOffset = Math.min(input.entries.length, offset + input.limit)
     return {
@@ -566,8 +689,8 @@ function resultQuery(input: {
 }) {
   return Effect.gen(function* () {
     if (input.dependencies.results === undefined)
-      return yield* Effect.fail(
-        new Error("Dependency results are not readable in this runtime."),
+      return yield* taskVerbRefusal(
+        "Dependency results are not readable in this runtime.",
       )
     const received = receivedDependencyResults(input.invocation).find(
       (result) => result.releaseRef === input.releaseRef,
@@ -581,10 +704,8 @@ function resultQuery(input: {
         }),
       )
     if (dependency === undefined)
-      return yield* Effect.fail(
-        new Error(
-          "A dependency result is readable only by an Attempt that received it.",
-        ),
+      return yield* taskVerbRefusal(
+        "A dependency result is readable only by an Attempt that received it.",
       )
     return {
       kind: "result" as const,
@@ -655,23 +776,27 @@ function transcriptQuery(input: {
 export function readTaskCallableHandler(dependencies: ReadTaskDependencies) {
   return (invocation: TaskPublishedToolInvocationInput) =>
     Effect.gen(function* () {
-      const request = yield* Schema.decodeUnknownEffect(ReadTaskInputSchema)(
+      const request = yield* strictDecode(ReadTaskInputSchema)(
         invocation.arguments,
-        { onExcessProperty: "error" },
       ).pipe(
         Effect.mapError(
-          (cause) => new Error("read_task's input is invalid.", { cause }),
+          explainedSchemaRefusal(
+            OuterTaskToolNames.readTask,
+            invocation.arguments,
+          ),
         ),
       )
       const transcript =
         request.transcript === true || request.around !== undefined
       if (request.releaseRef !== undefined && transcript)
-        return yield* Effect.fail(
-          new Error("Name either releaseRef or transcript, not both."),
+        return yield* taskVerbRefusal(
+          "Name either releaseRef or transcript, not both.",
+          "invalid_arguments",
         )
       if (request.around !== undefined && request.offset !== undefined)
-        return yield* Effect.fail(
-          new Error("Name either around or offset, not both."),
+        return yield* taskVerbRefusal(
+          "Name either around or offset, not both.",
+          "invalid_arguments",
         )
       if (request.releaseRef !== undefined) {
         const output = yield* Schema.decodeUnknownEffect(ReadTaskOutputSchema)(
@@ -691,19 +816,17 @@ export function readTaskCallableHandler(dependencies: ReadTaskDependencies) {
         }
       }
       if (transcript && (request.cursor != null || request.limit !== undefined))
-        return yield* Effect.fail(
-          new Error(
-            "cursor and limit page a task's entries: page a transcript by offset.",
-          ),
+        return yield* taskVerbRefusal(
+          "cursor and limit page a task's entries: page a transcript by offset.",
+          "invalid_arguments",
         )
       if (
         request.value !== undefined ||
         (request.offset !== undefined && !transcript)
       )
-        return yield* Effect.fail(
-          new Error(
-            "value and offset read a dependency result or a transcript: name its releaseRef or transcript.",
-          ),
+        return yield* taskVerbRefusal(
+          "value and offset read a dependency result or a transcript: name its releaseRef or transcript.",
+          "invalid_arguments",
         )
       const target = yield* readTarget({
         invocation,

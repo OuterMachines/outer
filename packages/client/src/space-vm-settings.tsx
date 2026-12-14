@@ -22,12 +22,11 @@ import {
   Disclosure,
   EmptyState,
   FormLoading,
-  Icon,
   RootRow,
   RootRowsLoading,
   RowOrder,
   SettingsGroup,
-  SettingsPanelFloat,
+  SettingsPanelSearch,
   Sheet,
   OptionListInput,
   PluginMark,
@@ -57,7 +56,6 @@ import {
 } from "#internal/computer-readiness"
 import { usePluginImages } from "#internal/plugin-images"
 import { OuterSpaceAppPlacesResource } from "#app-places-data"
-import { SpaceManagerComputers } from "#space-manager-computers"
 import { JoinedPlaceRelease, useSpaceJoinedPlaces } from "#space-joined-places"
 import {
   joinedPlaceStateWords,
@@ -1411,6 +1409,71 @@ const toolServerDescription = (
         ? "1 tool"
         : `${server.tools} tools`
 
+function SpaceJobGpu({
+  place,
+  saving,
+  onOperation,
+}: {
+  readonly place: SpacePlaceView
+  readonly saving: Saving
+  readonly onOperation: (operation: Operation) => void
+}) {
+  const pending = savingConfigure(
+    savingFor(saving, place),
+    (operation) => operation.jobGpu !== undefined,
+  )
+  const current = pending === undefined ? place.jobGpu : pending.jobGpu
+  const devices = place.jobGpus ?? []
+  if (!devices.length && !current) return null
+  const options = [
+    {
+      value: "off",
+      label: "Off",
+      description: "Independent commands in this Place run without GPU access.",
+    },
+    ...devices.map((gpu) => ({
+      value: gpu.device,
+      label:
+        gpu.name +
+        (gpu.memoryBytes ? " · " + formatVmMemory(gpu.memoryBytes) : "") +
+        (devices.length > 1 ? " · " + gpu.device.slice(4, 12) : ""),
+      description:
+        "Independent commands that request a GPU can use this device in this Space.",
+    })),
+  ]
+  if (current && !devices.some((gpu) => gpu.device === current))
+    options.push({
+      value: current,
+      label: "Unavailable GPU",
+      description:
+        "The selected device is no longer offered here. Choose another device or switch access off.",
+    })
+  const label = "GPU for independent commands"
+  return (
+    <SettingsGroup label={label} plain>
+      <OptionListInput
+        label={label}
+        value={current ?? "off"}
+        busy={pending === undefined ? undefined : (current ?? "off")}
+        options={options}
+        onValueChange={(value) => {
+          if (
+            value === (current ?? "off") ||
+            (value !== "off" && !devices.some((gpu) => gpu.device === value))
+          )
+            return
+          onOperation({
+            kind: "configure_place",
+            placeId: place.placeId,
+            computer: place.computer.computerId,
+            jobGpu: value === "off" ? null : value,
+          })
+        }}
+      />
+    </SettingsGroup>
+  )
+}
+
 export function SpacePlaceToolServers({
   place,
   saving,
@@ -1889,6 +1952,9 @@ export function SpacePlaceFields({
           onOperation={onOperation}
         />
       ) : null}
+      {place.attached && !joined ? (
+        <SpaceJobGpu place={place} saving={saving} onOperation={onOperation} />
+      ) : null}
       {inSpace ? (
         <SpacePlaceToolServers
           place={place}
@@ -2090,6 +2156,7 @@ export function SpaceComputersList({
   const navigation = useOuterRootViewNavigation()
   const [selected, setSelected] = useState<string>()
   const [adding, setAdding] = useState(false)
+  const [filter, setFilter] = useState("")
   const joinedState = useSpaceJoinedPlaces(space)
   const appPlacesState = useResource(OuterSpaceAppPlacesResource, {
     version: 1,
@@ -2167,6 +2234,20 @@ export function SpaceComputersList({
     `${row.id}@${row.computer ?? ""}`
   const orderedRows = rows.filter((row) => row.joined !== true)
   const joinedRows = rows.filter((row) => row.joined === true)
+  const needle = filter.trim().toLowerCase()
+  const matches = (texts: ReadonlyArray<string>) =>
+    needle === "" || texts.some((text) => text.toLowerCase().includes(needle))
+  const shownRows = rows.filter((row) =>
+    matches([row.title, row.detail, row.caption]),
+  )
+  const shownAppPlaces = appPlaces.filter((place) => {
+    const lines = appPlaceLines(place)
+    return matches([
+      lines.title,
+      lines.detail,
+      place.state === undefined ? "" : appPlaceStateWords[place.state],
+    ])
+  })
   const placeRow = (row: (typeof rows)[number]) => (
     <RootRow
       title={row.title}
@@ -2219,11 +2300,15 @@ export function SpaceComputersList({
   }
   return (
     <Stack gap="relaxed">
-      <SpaceManagerComputers
-        setup={setup}
-        saving={saving}
-        color={color}
-        onOperation={onOperation}
+      <SettingsPanelSearch
+        label="Filter places"
+        value={filter}
+        onValueChange={setFilter}
+        action={{
+          icon: "edit",
+          label: "Edit places",
+          onPress: () => setAdding(true),
+        }}
       />
       {rows.length === 0 && appPlaces.length === 0 ? (
         <EmptyState
@@ -2231,36 +2316,49 @@ export function SpaceComputersList({
           title="No places yet"
           description="Places this Space's work runs in will appear here."
         />
-      ) : rows.length === 0 ? null : (
+      ) : shownRows.length === 0 && shownAppPlaces.length === 0 ? (
+        <EmptyState
+          icon="laptop"
+          title="No places match"
+          description="Try another name or computer."
+        />
+      ) : null}
+      {needle === "" ? (
+        rows.length === 0 ? null : (
+          <SettingsGroup label="Places" plain>
+            {orderedRows.length === 0 ? null : (
+              <RowOrder
+                label="Places in order, the default first"
+                pending={reordering}
+                items={orderedRows.map((row) => ({
+                  id: rowKey(row),
+                  content: placeRow(row),
+                }))}
+                onReorder={(keys) =>
+                  setOrder([...keys, ...joinedRows.map(rowKey)])
+                }
+              />
+            )}
+            {joinedRows.map((row) => (
+              <div key={rowKey(row)}>{placeRow(row)}</div>
+            ))}
+          </SettingsGroup>
+        )
+      ) : shownRows.length === 0 ? null : (
         <SettingsGroup label="Places" plain>
-          {orderedRows.length === 0 ? null : (
-            <RowOrder
-              label="Places in order, the default first"
-              pending={reordering}
-              items={orderedRows.map((row) => ({
-                id: rowKey(row),
-                content: placeRow(row),
-              }))}
-              onReorder={(keys) =>
-                setOrder([...keys, ...joinedRows.map(rowKey)])
-              }
-            />
-          )}
-          {joinedRows.map((row) => (
+          {shownRows.map((row) => (
             <div key={rowKey(row)}>{placeRow(row)}</div>
           ))}
         </SettingsGroup>
       )}
-      {appPlaces.length === 0 ? null : (
-        <SpaceAppPlaceRows space={space} places={appPlaces} color={color} />
+      {shownAppPlaces.length === 0 ? null : (
+        <SpaceAppPlaceRows
+          space={space}
+          places={shownAppPlaces}
+          color={color}
+        />
       )}
       {error === undefined ? null : <Text tone="critical">{error}</Text>}
-      <SettingsPanelFloat>
-        <Button variant="native" onPress={() => setAdding(true)}>
-          <Icon name="edit" size={14} tone="inherit" />
-          Edit places
-        </Button>
-      </SettingsPanelFloat>
       <Sheet
         title={opened?.displayName ?? "Place"}
         actions={

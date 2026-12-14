@@ -445,6 +445,14 @@ export const LeadConnectionViewSchema = Schema.Struct({
   ),
   term: Schema.optionalKey(LeadTermRefSchema),
   provisionalUntil: Schema.optionalKey(Schema.String),
+  canTakeOver: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "True when this computer cannot currently reach its lead and can take over as lead immediately if asked.",
+  }),
+  autoTakeOverAt: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "When this computer will take over as lead automatically if the lead does not reconnect first.",
+  }),
 }).annotate({
   description:
     "How this computer stands with the asking person's lead: leading (this computer is the lead; connected lists the computers holding a connection to it now), undecided (it does not know yet which computer leads: it neither leads nor sends, and its records wait), connecting, following (a connection to lead is open; caughtUp once it has reached the feed's newest revision) or away (no lead in reach: reads come from this computer's copy and writes are refused until one is). cursor is how far this computer holds the person's feed, resumedFrom the revision its current or last watch started after, and received how many entries that watch has brought. waitingRecords counts this computer's own records the lead has not yet placed in the feed this computer holds, blocked says why the lead refuses them for good until the cause is gone, behind says how many records of the feed this computer holds but has not taken yet, the commonest reason and since when, with updateRequired when this build does not know a held record kind (it tries them again when its lead changes, when its connection returns and on a timer), term is the newest term of the person's feed this computer holds: its number and the computer that leads it, and provisionalUntil, while this computer leads for a person before the grace has passed, is when its term stands: until then it yields to any standing lead it meets.",

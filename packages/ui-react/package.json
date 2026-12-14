@@ -119,6 +119,11 @@
       "types": "./dist/bun.d.ts",
       "default": "./dist/bun.js"
     },
+    "./markdown-parser": {
+      "development": "./src/internal/markdown-parser.ts",
+      "types": "./dist/internal/markdown-parser.d.ts",
+      "default": "./dist/internal/markdown-parser.js"
+    },
     "./styles.css": "./styles.css",
     "./outer-logo.png": {
       "development": "./src/icons/outer-logo/outer-logo.png",
@@ -157,6 +162,7 @@
     "src/components/folder-table/folder-table.stylex.ts",
     "src/components/folder-sync-dialog/folder-sync-dialog.stylex.ts",
     "src/components/outer-updates-dialog/outer-updates-dialog.stylex.ts",
+    "src/components/lead-disconnect-dialog/lead-disconnect-dialog.stylex.ts",
     "src/components/progress-bar/progress-bar.stylex.ts",
     "src/components/form-dialog/form-dialog.stylex.ts",
     "src/components/plugin-detail-page/plugin-detail-page.stylex.ts",
@@ -252,6 +258,10 @@
       "./bun": {
         "types": "./dist/bun.d.ts",
         "default": "./dist/bun.js"
+      },
+      "./markdown-parser": {
+        "types": "./dist/internal/markdown-parser.d.ts",
+        "default": "./dist/internal/markdown-parser.js"
       },
       "./styles.css": "./styles.css",
       "./outer-logo.png": {

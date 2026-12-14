@@ -492,11 +492,6 @@
       "development": "./src/contracts/recipient-envelope.ts",
       "default": "./dist/contracts/recipient-envelope.js"
     },
-    "./contracts/manager-computers": {
-      "types": "./src/contracts/manager-computers.ts",
-      "development": "./src/contracts/manager-computers.ts",
-      "default": "./dist/contracts/manager-computers.js"
-    },
     "./contracts/channel-receiver": {
       "types": "./src/contracts/channel-receiver.ts",
       "development": "./src/contracts/channel-receiver.ts",
@@ -697,6 +692,31 @@
       "development": "./src/contracts/spaces.ts",
       "default": "./dist/contracts/spaces.js"
     },
+    "./contracts/volume": {
+      "types": "./src/contracts/volume.ts",
+      "development": "./src/contracts/volume.ts",
+      "default": "./dist/contracts/volume.js"
+    },
+    "./contracts/committed-folder-files": {
+      "types": "./src/contracts/committed-folder-files.ts",
+      "development": "./src/contracts/committed-folder-files.ts",
+      "default": "./dist/contracts/committed-folder-files.js"
+    },
+    "./contracts/space-resources/job-peer": {
+      "types": "./src/contracts/space-resources/job-peer.ts",
+      "development": "./src/contracts/space-resources/job-peer.ts",
+      "default": "./dist/contracts/space-resources/job-peer.js"
+    },
+    "./contracts/space-resources/folder-peer": {
+      "types": "./src/contracts/space-resources/folder-peer.ts",
+      "development": "./src/contracts/space-resources/folder-peer.ts",
+      "default": "./dist/contracts/space-resources/folder-peer.js"
+    },
+    "./contracts/space-resources": {
+      "types": "./src/contracts/space-resources.ts",
+      "development": "./src/contracts/space-resources.ts",
+      "default": "./dist/contracts/space-resources.js"
+    },
     "./contracts/space-folders": {
       "types": "./src/contracts/space-folders.ts",
       "development": "./src/contracts/space-folders.ts",
@@ -716,6 +736,11 @@
       "types": "./src/contracts/task-context.ts",
       "development": "./src/contracts/task-context.ts",
       "default": "./dist/contracts/task-context.js"
+    },
+    "./contracts/program-activity": {
+      "types": "./src/contracts/program-activity.ts",
+      "development": "./src/contracts/program-activity.ts",
+      "default": "./dist/contracts/program-activity.js"
     },
     "./contracts/task-transcript": {
       "types": "./src/contracts/task-transcript.ts",
@@ -1370,10 +1395,6 @@
         "types": "./dist/contracts/recipient-envelope.d.ts",
         "default": "./dist/contracts/recipient-envelope.js"
       },
-      "./contracts/manager-computers": {
-        "types": "./dist/contracts/manager-computers.d.ts",
-        "default": "./dist/contracts/manager-computers.js"
-      },
       "./contracts/channel-receiver": {
         "types": "./dist/contracts/channel-receiver.d.ts",
         "default": "./dist/contracts/channel-receiver.js"
@@ -1778,6 +1799,26 @@
         "types": "./dist/contracts/spaces.d.ts",
         "default": "./dist/contracts/spaces.js"
       },
+      "./contracts/volume": {
+        "types": "./dist/contracts/volume.d.ts",
+        "default": "./dist/contracts/volume.js"
+      },
+      "./contracts/committed-folder-files": {
+        "types": "./dist/contracts/committed-folder-files.d.ts",
+        "default": "./dist/contracts/committed-folder-files.js"
+      },
+      "./contracts/space-resources/job-peer": {
+        "types": "./dist/contracts/space-resources/job-peer.d.ts",
+        "default": "./dist/contracts/space-resources/job-peer.js"
+      },
+      "./contracts/space-resources/folder-peer": {
+        "types": "./dist/contracts/space-resources/folder-peer.d.ts",
+        "default": "./dist/contracts/space-resources/folder-peer.js"
+      },
+      "./contracts/space-resources": {
+        "types": "./dist/contracts/space-resources.d.ts",
+        "default": "./dist/contracts/space-resources.js"
+      },
       "./contracts/space-folders": {
         "types": "./dist/contracts/space-folders.d.ts",
         "default": "./dist/contracts/space-folders.js"
@@ -1793,6 +1834,10 @@
       "./contracts/task-context": {
         "types": "./dist/contracts/task-context.d.ts",
         "default": "./dist/contracts/task-context.js"
+      },
+      "./contracts/program-activity": {
+        "types": "./dist/contracts/program-activity.d.ts",
+        "default": "./dist/contracts/program-activity.js"
       },
       "./contracts/task-transcript": {
         "types": "./dist/contracts/task-transcript.d.ts",
@@ -2161,6 +2206,10 @@
         "types": "./dist/http/*.d.ts",
         "default": "./dist/http/*.js"
       },
+      "#space-resources/*.js": {
+        "types": "./dist/contracts/space-resources/*.d.ts",
+        "default": "./dist/contracts/space-resources/*.js"
+      },
       "#execution-surface-placement.js": {
         "types": "./dist/contracts/execution-surface-placement.d.ts",
         "default": "./dist/contracts/execution-surface-placement.js"
@@ -2216,6 +2265,11 @@
       "types": "./src/http/*.ts",
       "development": "./src/http/*.ts",
       "default": "./dist/http/*.js"
+    },
+    "#space-resources/*.js": {
+      "types": "./src/contracts/space-resources/*.ts",
+      "development": "./src/contracts/space-resources/*.ts",
+      "default": "./dist/contracts/space-resources/*.js"
     },
     "#execution-surface-placement.js": {
       "types": "./src/contracts/execution-surface-placement.ts",

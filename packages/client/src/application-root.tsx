@@ -36,6 +36,7 @@ import { APP_SETTINGS_SEARCH_INDEX } from "#internal/app-settings-contract"
 import { OuterAccountFoldersSidebar } from "#account-folders"
 import { useAppSettingsNavigation } from "#admin-settings"
 import { useOuterUpdatesRailAction } from "#outer-updates"
+import { OuterLeadDisconnectNotice } from "#lead-disconnect"
 import { OuterComputersSidebar } from "#computers"
 import { OuterPluginsSidebar } from "#plugins"
 import {
@@ -94,6 +95,12 @@ export const APP_SETTINGS_NAVIGATION: ReadonlyArray<SettingsSidebarSection> = [
     label: "Keyboard shortcuts",
     description: "Commands and navigation keys",
     icon: "keyboard",
+  },
+  {
+    id: "developer",
+    label: "Developer",
+    description: "Diagnostics, OpenTelemetry and OTLP trace export",
+    icon: "terminal",
   },
 ]
 
@@ -540,6 +547,7 @@ export function OuterClientApplicationRoot(props: {
         </AppFrame>
         {props.creationDialog}
         {outerUpdates.dialog}
+        <OuterLeadDisconnectNotice />
       </WindowBackground>
     </SettingsShell>
   )

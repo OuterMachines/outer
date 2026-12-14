@@ -178,17 +178,13 @@ export const styles = stylex.create({
     fontSize: 12,
     color: t.foregroundSubtle,
   },
-  float: {
-    position: "sticky",
-    bottom: 16,
-    zIndex: 1,
+  search: {
     display: "flex",
-    justifyContent: "center",
-    marginTop: "auto",
-    paddingTop: 8,
-    pointerEvents: "none",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
   },
-  floatContent: { pointerEvents: "auto" },
+  searchField: { flex: 1, minWidth: 0 },
   body: {
     display: "flex",
     flexDirection: "column",

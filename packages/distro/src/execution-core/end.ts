@@ -43,6 +43,7 @@ export function endTasksWithin(input: {
   readonly taskIds: ReadonlyArray<string>
   readonly writes: ReadonlyArray<string>
   readonly outcome: "stopped" | "canceled"
+  readonly stopJobs?: boolean
   readonly reason: string
   readonly by: EndedBy
   readonly at: string
@@ -76,6 +77,7 @@ export function endTasksWithin(input: {
         attempt: Option.getOrNull(row),
         outcome: input.outcome,
         reason: input.reason,
+        stopJobs: input.stopJobs === true,
         by: input.by,
         at: input.at,
       })

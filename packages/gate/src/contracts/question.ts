@@ -42,7 +42,7 @@ const fieldCommon = {
   label: Text.annotate({ description: "What the person reads next to it." }),
   description: Schema.optional(Text),
   optional: Schema.optional(Schema.Boolean).annotate({
-    description: "true lets the person leave this field unanswered.",
+    description: "Allow leaving empty.",
   }),
 }
 
@@ -51,8 +51,7 @@ export const QuestionChoiceOptionSchema = Schema.Struct({
   label: Text,
   description: Schema.optional(Text),
   recommended: Schema.optional(Schema.Boolean).annotate({
-    description:
-      "true marks the option you recommend, shown to the person as Recommended. Mark at most one option of a choice.",
+    description: "Mark as Recommended (at most one per choice).",
   }),
   style: Schema.optional(Schema.Literals(["primary", "secondary", "danger"])),
 })
@@ -192,25 +191,24 @@ export const QuestionReferenceSchema = Schema.Struct({
 const QuestionFieldInputSchema = Schema.Struct({
   kind: Schema.Literals(QUESTION_ASKED_FIELD_KINDS).annotate({
     description:
-      "choice picks from options; text takes words; secret is saved, never shown to you; file is attached under .outer/files/; location is the only field of its question.",
+      "choice|text|secret (vaulted, hidden from agent)|file (.outer/files/)|location (sole field only)",
   }),
   ...fieldCommon,
   options: Schema.optional(Schema.Array(QuestionChoiceOptionSchema)).annotate({
-    description: "choice only, and required: the list the person picks from.",
+    description: "choice only (required).",
   }),
   multiple: Schema.optional(Schema.Boolean).annotate({
-    description: "choice only: true lets the person pick several.",
+    description: "choice only: allow multi-select.",
   }),
   display: Schema.optional(Schema.Literals(["buttons", "dropdown"])).annotate({
-    description: "choice only: buttons when omitted.",
+    description: "choice only (default: buttons).",
   }),
   name: Schema.optional(SecretNameSchema).annotate({
     description:
-      'secret only, and required: the name it is saved under as a token in the person\'s Passwords vault, such as openai-api-key. Your answer is only {"savedAs": name}.',
+      'secret only (required): Passwords vault token name (e.g. openai-api-key); returns {"savedAs": name}.',
   }),
   site: Schema.optional(PasswordSiteSchema).annotate({
-    description:
-      "secret only, and required: the site the token is for, its API host, such as api.openai.com.",
+    description: "secret only (required): API host (e.g. api.openai.com).",
   }),
 })
 

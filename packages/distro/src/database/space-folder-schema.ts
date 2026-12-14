@@ -61,7 +61,7 @@ export const outerSpaceFolders = sqliteTable(
     ),
     check(
       "outer_space_folders_family_check",
-      sql`${table.family} = 'materializable_file_tree'`,
+      sql`${table.family} = 'materializable_file_tree' OR (${table.family} = 'volume' AND ${table.kindId} = 'outer.native.volume' AND ${table.providerProtocolVersion} = '16.0.0' AND ${table.writerPolicy} = 'optimistic_cas' AND ${table.role} IS NULL)`,
     ),
     check(
       "outer_space_folders_status_check",

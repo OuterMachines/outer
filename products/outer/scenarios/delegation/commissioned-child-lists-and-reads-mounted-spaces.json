@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "delegation",
-    "shows": "A child Task created by Main's conversation for a person's turn lists and reads mounted Spaces with spaces, creates work in one with create_task, and finds that work with search_tasks; a detached child created on the same turn sees only its own Space and is refused target_unavailable when reading the mounted Space",
+    "shows": "A child commissioned for a person's turn in Main lists and reads mounted Spaces with tools.resources.spaces, creates work with tools.tasks.create and finds it with tools.tasks.search. A detached child on that turn sees only its own Space. A request for the mounted Space returns target_unavailable.",
     "redOnMainBefore": "unifying subtree reader and author authority on commissioned turns"
   },
   "requires": ["space", "harness", "ds-harbour"],
@@ -20,7 +20,9 @@
         "input": {
           "body": {
             "idempotencyKey": "cc-message",
-            "to": { "kind": "main" },
+            "to": {
+              "kind": "main"
+            },
             "submission": {
               "kind": "prompt",
               "parts": [
@@ -37,10 +39,19 @@
       },
       "retain": "",
       "assert": [
-        { "pointer": "/kind", "expect": { "equals": "task_steered" } },
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
         {
           "pointer": "/spaceId",
-          "expect": { "equals": { "$binding": "space" } }
+          "expect": {
+            "equals": {
+              "$binding": "space"
+            }
+          }
         }
       ]
     },
@@ -49,70 +60,125 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-message", "pointer": "/rootId" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-message",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-main-create-children",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-main-request" },
+        "requestId": {
+          "$binding": "cc-main-request"
+        },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "cc-children",
-              "nodes": [
-                {
-                  "key": "commissioned",
-                  "title": "Commissioned child",
-                  "goal": {
-                    "statement": "Inspect mounted Spaces, create work in Harbour, and search for it.",
-                    "details": null
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "cc-children",
+                "nodes": [
+                  {
+                    "key": "commissioned",
+                    "title": "Commissioned child",
+                    "goal": {
+                      "statement": "Inspect mounted Spaces, create work in Harbour, and search for it.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
                   },
-                  "place": "local-computer-sandboxed"
-                },
-                {
-                  "key": "detached",
-                  "title": "Detached child",
-                  "detached": true,
-                  "goal": {
-                    "statement": "Detached child checks Space visibility.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+                  {
+                    "key": "detached",
+                    "title": "Detached child",
+                    "detached": true,
+                    "goal": {
+                      "statement": "Detached child checks Space visibility.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-main-after-create",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-message", "pointer": "/rootId" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-message",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-main-waits",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-main-after-create" },
-        "actions": [{ "say": "Waiting on commissioned child." }]
+        "requestId": {
+          "$binding": "cc-main-after-create"
+        },
+        "actions": [
+          {
+            "say": "Waiting on commissioned child."
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child",
@@ -121,7 +187,10 @@
         "operationId": "task.listTree",
         "input": {
           "path": {
-            "taskId": { "$binding": "cc-message", "pointer": "/rootId" }
+            "taskId": {
+              "$binding": "cc-message",
+              "pointer": "/rootId"
+            }
           }
         },
         "select": "/data/task",
@@ -131,7 +200,14 @@
         }
       },
       "retain": "/0/taskId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-detached",
@@ -140,7 +216,10 @@
         "operationId": "task.listTree",
         "input": {
           "path": {
-            "taskId": { "$binding": "cc-message", "pointer": "/rootId" }
+            "taskId": {
+              "$binding": "cc-message",
+              "pointer": "/rootId"
+            }
           }
         },
         "select": "/data/task",
@@ -150,48 +229,102 @@
         }
       },
       "retain": "/0/taskId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-request-1",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-list-spaces",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-request-1" },
-        "actions": [{ "tool": "spaces", "input": {} }]
+        "requestId": {
+          "$binding": "cc-child-request-1"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.resources.spaces(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-listed-spaces",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
-        { "pointer": "", "expect": { "length": 1 } },
         {
-          "pointer": "/0/conversation/messages/2/parts/0/text",
-          "expect": { "contains": "scenarios" }
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
         },
         {
           "pointer": "/0/conversation/messages/2/parts/0/text",
-          "expect": { "contains": "harbour" }
+          "expect": {
+            "contains": "scenarios"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "harbour"
+          }
         }
       ]
     },
@@ -199,31 +332,83 @@
       "id": "cc-child-read-harbour",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-listed-spaces" },
+        "requestId": {
+          "$binding": "cc-child-listed-spaces"
+        },
         "actions": [
           {
-            "tool": "spaces",
-            "input": { "space": { "$binding": "ds-harbour" } }
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.resources.spaces(input) }",
+              "input": {
+                "space": {
+                  "$binding": "ds-harbour"
+                }
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-read-result",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
-        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
         {
           "pointer": "/0/conversation/messages/4/parts/0/text",
-          "expect": { "contains": "Harbour (harbour," }
+          "expect": {
+            "contains": "\"name\": \"Harbour\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"slug\": \"harbour\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "ds-harbour"
+            }
+          }
         }
       ]
     },
@@ -231,43 +416,73 @@
       "id": "cc-child-create-in-harbour",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-read-result" },
+        "requestId": {
+          "$binding": "cc-child-read-result"
+        },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "cc-in-harbour",
-              "space": { "$binding": "ds-harbour" },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "harbour-work",
-                  "title": "Harbour childbeacon work",
-                  "resultsTo": "creator",
-                  "goal": {
-                    "statement": "Do the Harbour work for the commissioned child.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "cc-in-harbour",
+                "space": {
+                  "$binding": "ds-harbour"
+                },
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "harbour-work",
+                    "title": "Harbour childbeacon work",
+                    "resultsTo": "creator",
+                    "goal": {
+                      "statement": "Do the Harbour work for the commissioned child.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-after-harbour-create",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-harbour-task",
@@ -275,79 +490,158 @@
       "input": {
         "operationId": "task.get",
         "input": {
-          "path": { "taskId": { "$binding": "cc-child" } }
+          "path": {
+            "taskId": {
+              "$binding": "cc-child"
+            }
+          }
         },
         "select": "/data/task/dependsOn"
       },
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-search-tasks",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-after-harbour-create" },
+        "requestId": {
+          "$binding": "cc-child-after-harbour-create"
+        },
         "actions": [
           {
-            "tool": "search_tasks",
-            "input": { "query": "childbeacon" }
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.search(input) }",
+              "input": {
+                "query": "childbeacon"
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-search-result",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
         "match": {
           "messageIncludes": [
-            { "$binding": "cc-harbour-task", "pointer": "/0/taskId" }
+            {
+              "$binding": "cc-harbour-task",
+              "pointer": "/0/taskId"
+            }
           ],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-waits",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-search-result" },
-        "actions": [{ "say": "Waiting for Harbour." }]
+        "requestId": {
+          "$binding": "cc-child-search-result"
+        },
+        "actions": [
+          {
+            "say": "Waiting for Harbour."
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-harbour-request",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-harbour-task", "pointer": "/0/taskId" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-harbour-task",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-harbour-in-space",
       "operation": "inspect",
       "input": {
-        "taskId": { "$binding": "cc-harbour-task", "pointer": "/0/taskId" }
+        "taskId": {
+          "$binding": "cc-harbour-task",
+          "pointer": "/0/taskId"
+        }
       },
       "retain": "/task/taskId",
       "assert": [
         {
           "pointer": "/task/spaceId",
-          "expect": { "equals": { "$binding": "ds-harbour" } }
+          "expect": {
+            "equals": {
+              "$binding": "ds-harbour"
+            }
+          }
         },
         {
           "pointer": "/attempt/placeId",
-          "expect": { "equals": "local-computer-sandboxed" }
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
         }
       ]
     },
@@ -355,10 +649,23 @@
       "id": "cc-harbour-answer",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-harbour-request" },
-        "actions": [{ "say": "Harbour work complete." }]
+        "requestId": {
+          "$binding": "cc-harbour-request"
+        },
+        "actions": [
+          {
+            "say": "Harbour work complete."
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-harbour-settled",
@@ -366,12 +673,20 @@
       "input": {
         "kind": "task",
         "settled": true,
-        "taskId": { "$binding": "cc-harbour-task", "pointer": "/0/taskId" },
+        "taskId": {
+          "$binding": "cc-harbour-task",
+          "pointer": "/0/taskId"
+        },
         "timeoutMs": 20000
       },
       "retain": "/task/outcome",
       "assert": [
-        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
       ]
     },
     {
@@ -379,42 +694,91 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-woken" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "cc-child-woken"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-child" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-done",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-child-after-settle" },
-        "actions": [{ "say": "Commissioned child complete." }]
+        "requestId": {
+          "$binding": "cc-child-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Commissioned child complete."
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-child-settled",
@@ -422,12 +786,19 @@
       "input": {
         "kind": "task",
         "settled": true,
-        "taskId": { "$binding": "cc-child" },
+        "taskId": {
+          "$binding": "cc-child"
+        },
         "timeoutMs": 20000
       },
       "retain": "/task/outcome",
       "assert": [
-        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
       ]
     },
     {
@@ -435,45 +806,89 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-message", "pointer": "/rootId" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-message",
+          "pointer": "/rootId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-main-woken-attempt",
       "operation": "inspect",
       "input": {
-        "taskId": { "$binding": "cc-message", "pointer": "/rootId" }
+        "taskId": {
+          "$binding": "cc-message",
+          "pointer": "/rootId"
+        }
       },
       "retain": "/attempt/attemptId",
       "assert": [
-        { "pointer": "/attempt/attemptId", "expect": { "present": true } }
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
       ]
     },
     {
       "id": "cc-main-done",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-main-woken" },
-        "actions": [{ "say": "Commissioned child reported back." }]
+        "requestId": {
+          "$binding": "cc-main-woken"
+        },
+        "actions": [
+          {
+            "say": "Commissioned child reported back."
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-main-ended",
       "operation": "wait",
       "input": {
         "kind": "attempt",
-        "taskId": { "$binding": "cc-message", "pointer": "/rootId" },
-        "attemptId": { "$binding": "cc-main-woken-attempt" },
+        "taskId": {
+          "$binding": "cc-message",
+          "pointer": "/rootId"
+        },
+        "attemptId": {
+          "$binding": "cc-main-woken-attempt"
+        },
         "timeoutMs": 20000
       },
       "retain": "/attempt/outcome",
       "assert": [
-        { "pointer": "/attempt/outcome", "expect": { "equals": "succeeded" } }
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
       ]
     },
     {
@@ -481,49 +896,101 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-detached" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-detached"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-detached-read-harbour",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-detached-request" },
+        "requestId": {
+          "$binding": "cc-detached-request"
+        },
         "actions": [
           {
-            "tool": "spaces",
-            "input": { "space": { "$binding": "ds-harbour" } }
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { try { return await tools.resources.spaces(input) } catch (error) { return error.message } }",
+              "input": {
+                "space": {
+                  "$binding": "ds-harbour"
+                }
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-detached-refused",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-detached" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-detached"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
-        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
         {
           "pointer": "/0/conversation/messages/2/parts/0/text",
           "expect": {
-            "equals": {
+            "contains": {
               "$concat": [
+                "result: \"",
                 "target_unavailable: No Space ",
-                { "$binding": "ds-harbour" },
-                " is this Space or one mounted beneath it that you can see: scenarios."
+                {
+                  "$binding": "ds-harbour"
+                },
+                " is this Space or one mounted beneath it that you can see: scenarios.",
+                "\""
               ]
             }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "matches": "^status: completed\\nexecution_id: program_[a-z0-9-]+\\nresult: \"[^\"]+\"$"
           }
         }
       ]
@@ -532,31 +999,68 @@
       "id": "cc-detached-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-detached-refused" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "cc-detached-refused"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-detached-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cc-detached" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "cc-detached"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "cc-detached-done",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cc-detached-after-settle" },
-        "actions": [{ "say": "Detached child saw only scenarios." }]
+        "requestId": {
+          "$binding": "cc-detached-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Detached child saw only scenarios."
+          }
+        ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cc-detached-settled",
@@ -564,12 +1068,19 @@
       "input": {
         "kind": "task",
         "settled": true,
-        "taskId": { "$binding": "cc-detached" },
+        "taskId": {
+          "$binding": "cc-detached"
+        },
         "timeoutMs": 20000
       },
       "retain": "/task/outcome",
       "assert": [
-        { "pointer": "/task/outcome", "expect": { "equals": "succeeded" } }
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
       ]
     }
   ]

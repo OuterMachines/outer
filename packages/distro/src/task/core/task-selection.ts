@@ -1,5 +1,6 @@
 import type { ExecutionSelectionTuple } from "@outer/gate/contracts/execution-selection"
 import type { OwnerPrincipalRef } from "@outer/gate/contracts/owner-principal"
+import type { TaskView } from "@outer/gate/contracts/task"
 import { Context, Effect, Layer, Option } from "effect"
 import type { ExecutionSelectionChoice } from "#outer/spaces/execution-selection-policy"
 import type { SpaceAgentHarness } from "#outer/spaces/space-agent-harnesses"
@@ -23,6 +24,7 @@ type TaskSelectionRequest = TaskSelectionSubject & {
 }
 
 type TaskSelectionResolver = {
+  readonly readyForChild: (task: TaskView) => Effect.Effect<boolean>
   readonly prepare: (subject: TaskSelectionSubject) => Effect.Effect<void>
   readonly needsSetup: (subject: TaskSelectionSubject) => Effect.Effect<boolean>
   readonly harnesses: (
@@ -62,6 +64,10 @@ export const taskSelectionLayer = Layer.sync(TaskSelection, () => {
     prepare: (subject) =>
       Effect.suspend(() =>
         bound === undefined ? Effect.void : bound.prepare(subject),
+      ),
+    readyForChild: (task) =>
+      Effect.suspend(() =>
+        bound === undefined ? Effect.succeed(false) : bound.readyForChild(task),
       ),
     needsSetup: (subject) =>
       Effect.suspend(() =>

@@ -8,21 +8,25 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
-import { Clock, Effect, Schema, type Types } from "effect"
+import { Clock, Effect, type Types } from "effect"
 import type { TaskPublishedToolInvocationInput } from "#outer/runtime/services/task-callable-invocation"
 import { spaceStanders } from "#outer/spaces/space-standing"
-import { decideRaise, raiseProblem } from "#outer/task/core/raise-routing"
+import { decideRaiseOrRelay } from "#outer/task/core/raise-relay"
+import { raiseProblem } from "#outer/task/core/raise-routing"
 import {
   sourceAttemptOf,
   toolCallOf,
 } from "#outer/task/composition/task-questions"
+import {
+  explainedSchemaRefusal,
+  strictDecode,
+  taskVerbRefusal,
+} from "#outer/task/composition/schema-refusal"
 import type { TaskCallableInvocationOutput } from "#outer/task/invocation/scheduler"
 import type * as Crypto from "@outer/utils/crypto"
 
-const strict = { onExcessProperty: "error" } as const
-
 function refusal(message: string) {
-  return Effect.fail(new Error(message))
+  return taskVerbRefusal(message)
 }
 
 export type RaiseLedger = {
@@ -38,11 +42,10 @@ export function raiseVerb(
   if (database === undefined || ledger === undefined)
     return refusal("Raising is unavailable on this computer.")
   return Effect.gen(function* () {
-    const args = yield* Schema.decodeUnknownEffect(
-      RaiseInputSchema,
-      strict,
-    )(invocation.arguments).pipe(
-      Effect.mapError((cause) => new Error(String(cause))),
+    const args = yield* strictDecode(RaiseInputSchema)(
+      invocation.arguments,
+    ).pipe(
+      Effect.mapError(explainedSchemaRefusal("raise", invocation.arguments)),
     )
     const at = new Date(yield* Clock.currentTimeMillis).toISOString()
     const raising = args.summary !== undefined || args.detail !== undefined
@@ -83,7 +86,7 @@ export function raiseVerb(
       return yield* refusal(
         `raise_recipient_outside: ${to} is not a person in this Space, so the raise was not passed on.`,
       )
-    const decision: Types.Mutable<Parameters<typeof decideRaise>[0]> = {
+    const decision: Types.Mutable<Parameters<typeof decideRaiseOrRelay>[0]> = {
       raiseId: args.raiseId,
       catcherTaskId: invocation.task.taskId,
       outcome: args.handled === true ? "handled" : "passed_on",
@@ -92,7 +95,7 @@ export function raiseVerb(
     const reason = args.handled === true ? args.note : args.reason
     if (reason !== undefined) decision.reason = reason
     if (args.passOn === true && to !== undefined) decision.to = to
-    const decided = yield* decideRaise(decision).pipe(
+    const decided = yield* decideRaiseOrRelay(decision).pipe(
       Effect.provideService(SqliteGatewayDatabase, database),
       Effect.mapError((cause) =>
         cause._tag === "RaiseRefused"

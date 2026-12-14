@@ -73,7 +73,7 @@
         },
         "match": {
           "messageIncludes": ["[jo]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -114,10 +114,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jo-$(echo named)-$(uname -s); pwd",
-              "place": "local-computer-sandboxed"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jo-$(echo named)-$(uname -s); pwd",
+                "place": "local-computer-sandboxed"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -163,9 +167,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jo-$(echo unnamed)-$(uname -s); pwd"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo jo-$(echo unnamed)-$(uname -s); pwd"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -219,7 +227,7 @@
           "select": "/data/items",
           "filter": {
             "pointer": "/name",
-            "equals": "bash"
+            "equals": "program_run"
           }
         },
         "pointer": "/1/outputs/result",

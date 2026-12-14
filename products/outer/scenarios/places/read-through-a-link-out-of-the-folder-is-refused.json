@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[rl]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -85,10 +85,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "mkdir -p sub && echo rl-inside > sub/in.txt && ln -sfn sub inlink && echo rl-outside > ../rl-outside.txt && ln -sfn .. up && echo rl-made",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "mkdir -p sub && echo rl-inside > sub/in.txt && ln -sfn sub inlink && echo rl-outside > ../rl-outside.txt && ln -sfn .. up && echo rl-made",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -134,10 +138,14 @@
         },
         "actions": [
           {
-            "tool": "read",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "up/rl-outside.txt",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.workspace.read(input) }",
+              "input": {
+                "path": "up/rl-outside.txt",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -185,10 +193,14 @@
         },
         "actions": [
           {
-            "tool": "read",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "inlink/in.txt",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.workspace.read(input) }",
+              "input": {
+                "path": "inlink/in.txt",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -255,7 +267,7 @@
           "$binding": "rl-task"
         },
         "match": {
-          "messageIncludes": ["Checked out"]
+          "messageIncludes": ["[rl]"]
         },
         "timeoutMs": 15000
       },
@@ -265,6 +277,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "rl-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"local-computer-sandboxed\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
           }
         }
       ]
@@ -278,9 +328,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "ln -sfn /etc folder/etclink && echo rl-linked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "ln -sfn /etc folder/etclink && echo rl-linked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -326,9 +380,11 @@
         },
         "actions": [
           {
-            "tool": "read",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/etclink/hosts"
+              "source": "export default async function main(input) { return tools.workspace.read(input) }",
+              "input": { "path": "folder/etclink/hosts" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -376,9 +432,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "test -L folder/etclink && unlink folder/etclink && echo rl-unlinked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "test -L folder/etclink && unlink folder/etclink && echo rl-unlinked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

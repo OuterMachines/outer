@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "The model calls create_task; the child, listed on the sandbox, becomes a dependency of its parent; when the parent's turn ends the parent shows as waiting on the child; the child runs on the sandbox and its turn ends with it done, not settled; the parent gets a second Attempt whose dependency results name the child and whose model request carries the child's result and says the child is done; the parent ends its turn done too, and when its person settles it the child settles with it",
+    "shows": "The model calls tools.tasks.create; the child, listed on the sandbox, becomes a dependency of its parent; when the parent's turn ends the parent shows as waiting on the child; the child runs on the sandbox and its turn ends with it done, not settled; the parent gets a second Attempt whose dependency results name the child and whose model request carries the child's result and says the child is done; the parent ends its turn done too, and when its person settles it the child settles with it",
     "owner": "step 4 (settle), for the outcome of the Attempt that ends while its Task waits on a child",
     "cannotAssert": "The design says an Attempt that ends because its work now waits on a child it created has the outcome waiting; main records it as succeeded, so the unit asserts the Task's waiting status and leaves that Attempt's outcome unasserted"
   },
@@ -76,22 +76,26 @@
         "requestId": { "$binding": "parent-request" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "child",
-                  "goal": {
-                    "statement": "Produce the child result.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "child",
+                    "goal": {
+                      "statement": "Produce the child result.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

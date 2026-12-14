@@ -10,7 +10,7 @@
   "artifacts": {
     "suite": "visit-resumes",
     "shows": "The Space's conversation answers a first message, and its harness process then ends between turns, so its session is gone. A visit to the Space brings the session back before the person writes again: the harness process that serves the next message is already running when the message is sent, and that message's request reaches the model with the first reply in it and the whole first request as its unchanged prefix, so the harness picked its own session up. Before the change a visit warmed only the Space's workers, and the next message started the harness itself",
-    "cannotAssert": "How long the message takes to reach the model; it is reported by vr-latency and not asserted. Which listed process is the harness's is taken from its place: under the Task's exec server, its worker comes first and the harness's process next. The unit waits for the Gateway's harness_session_closed line before the visit, and for a new process under the Task's exec server after it, so a visit that warms nothing fails at vr-reading"
+    "cannotAssert": "vr-latency reports the time to the first model request after a visit. Claude can start short-lived helpers alongside the harness. Before selecting a process to interrupt, the unit waits for startup to settle and requires exactly the worker and one harness under the Task's exec server. It checks that the Gateway reports the session closed and that a new process appears on the next visit."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -149,6 +149,33 @@
       ]
     },
     {
+      "id": "vr-harness-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "spaces.list",
+          "input": {}
+        },
+        "pointer": "/data/spaces/0/id",
+        "expect": {
+          "equals": {
+            "$binding": "space"
+          }
+        },
+        "steadyForMs": 3000,
+        "timeoutMs": 13000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
       "id": "vr-harness-one",
       "operation": "process.list",
       "input": {
@@ -158,6 +185,12 @@
       },
       "retain": "/processes/1/processId",
       "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 2
+          }
+        },
         {
           "pointer": "/processes/0/role",
           "expect": {

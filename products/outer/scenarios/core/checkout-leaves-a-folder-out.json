@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "task_files checkout with leaveOut makes a copy without that folder: the sandbox lacks it, read and list show it as the Space's folder has it, a write there needs no checkout and lands with the rest, a stray file a command writes there never reaches the Space's folder, and the change and a deletion elsewhere merge; folders naming a folder inside the Folder leaves out the ones beside it, a later checkout naming more brings them in, and one leaving out a folder already there keeps it and says so",
+    "shows": "A tools.files.task checkout with leaveOut keeps the omitted folder out of the sandbox. Reads and listings show it from the Space, a write there lands with the other changes, and a stray file written by a command stays out of the merge. A later checkout brings in omitted files and preserves an existing working copy even when the caller asks to leave it out.",
     "finding": "The left-out set is recorded with the Task's copy, and seal keeps the base's entries for left-out folders whatever the copy holds there"
   },
   "requires": ["space", "harness"],
@@ -84,11 +84,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/package.json",
-              "text": "{\"workspaces\":[\"products/*\"]}\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/package.json",
+                "text": "{\"workspaces\":[\"products/*\"]}\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -111,7 +115,14 @@
           "$binding": "pc-seed"
         },
         "match": {
-          "messageIncludes": ["folder/package.json on your own branch"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/package.json\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 30"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -134,11 +145,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/products/web/a.txt",
-              "text": "web v1\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/products/web/a.txt",
+                "text": "web v1\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -161,7 +176,14 @@
           "$binding": "pc-seed"
         },
         "match": {
-          "messageIncludes": ["folder/products/web/a.txt on your own branch"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/web/a.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 7"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -184,11 +206,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/products/mobile/m.txt",
-              "text": "mobile v1\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/products/mobile/m.txt",
+                "text": "mobile v1\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -211,7 +237,14 @@
           "$binding": "pc-seed"
         },
         "match": {
-          "messageIncludes": ["folder/products/mobile/m.txt on your own branch"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/mobile/m.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 10"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -234,11 +267,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/products/mobile/deep/n.txt",
-              "text": "deep v1\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/products/mobile/deep/n.txt",
+                "text": "deep v1\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -262,7 +299,12 @@
         },
         "match": {
           "messageIncludes": [
-            "folder/products/mobile/deep/n.txt on your own branch"
+            "status: completed",
+            "\"path\": \"folder/products/mobile/deep/n.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 8"
           ]
         },
         "timeoutMs": 20000
@@ -286,11 +328,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/docs/readme.md",
-              "text": "docs v1\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/docs/readme.md",
+                "text": "docs v1\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -313,7 +359,14 @@
           "$binding": "pc-seed"
         },
         "match": {
-          "messageIncludes": ["folder/docs/readme.md on your own branch"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/docs/readme.md\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 8"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -336,9 +389,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -361,7 +416,11 @@
           "$binding": "pc-seed"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -488,11 +547,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["folder"],
-              "leaveOut": ["folder/products/mobile"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"],
+                "leaveOut": ["folder/products/mobile"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -515,7 +578,13 @@
           "$binding": "pc-task"
         },
         "match": {
-          "messageIncludes": ["Left out of folder/: products/mobile"]
+          "messageIncludes": [
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"made\": true",
+            "\"leftOut\": [",
+            "\"products/mobile\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -525,6 +594,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "matches": "\"leftOut\":\\s*\\[\\s*\"products/mobile\"\\s*\\]"
           }
         }
       ]
@@ -538,9 +613,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "ls folder/products; ls folder/products/mobile 2>&1; cat folder/package.json; echo pc-ls-done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "ls folder/products; ls folder/products/mobile 2>&1; cat folder/package.json; echo pc-ls-done"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -586,10 +665,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/products/mobile/m.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/products/mobile/m.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -612,7 +695,13 @@
           "$binding": "pc-task"
         },
         "match": {
-          "messageIncludes": ["mobile v1", "checkout does not hold it"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/mobile/m.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"mobile v1"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -623,6 +712,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"source\": \"origin\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"text\": \"mobile v1\\n\"" }
         }
       ]
     },
@@ -635,10 +732,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "list",
-              "path": "folder/products"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "list", "path": "folder/products" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -662,7 +760,13 @@
         },
         "match": {
           "messageIncludes": [
-            "Not in the checkout, so shown as the Space's folder has it now: folder/products/mobile/"
+            "status: completed",
+            "\"path\": \"folder/products\"",
+            "\"entries\": [",
+            "\"path\": \"folder/products/mobile\"",
+            "\"type\": \"directory\"",
+            "\"path\": \"folder/products/web\"",
+            "\"truncated\": false"
           ]
         },
         "timeoutMs": 20000
@@ -673,6 +777,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "matches": "\"path\": \"folder/products/mobile\",\\s*\"type\": \"directory\""
           }
         }
       ]
@@ -686,11 +796,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/products/mobile/x.txt",
-              "text": "x"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/products/mobile/x.txt",
+                "text": "x"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -714,8 +828,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/products/mobile/x.txt on your own branch of folder/",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"folder/products/mobile/x.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 1"
           ]
         },
         "timeoutMs": 20000
@@ -727,6 +845,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "\"path\": \"folder/products/mobile/x.txt\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "\"checkedOut\": false" }
         }
       ]
     },
@@ -739,9 +865,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo web v2 > folder/products/web/a.txt; mkdir -p folder/products/mobile; echo stray > folder/products/mobile/stray.txt; rm folder/docs/readme.md; rmdir folder/docs; echo pc-cmd-done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo web v2 > folder/products/web/a.txt; mkdir -p folder/products/mobile; echo stray > folder/products/mobile/stray.txt; rm folder/docs/readme.md; rmdir folder/docs; echo pc-cmd-done"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -787,9 +917,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -812,7 +944,11 @@
           "$binding": "pc-task"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -823,6 +959,10 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": { "contains": "\"outcome\": \"merged\"" }
         }
       ]
     },
@@ -939,11 +1079,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/products/mobile/m.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/products/mobile/m.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -966,7 +1110,13 @@
           "$binding": "pc-reader"
         },
         "match": {
-          "messageIncludes": ["mobile v1"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/mobile/m.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"mobile v1"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -989,11 +1139,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/products/mobile/deep/n.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/products/mobile/deep/n.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1016,7 +1170,13 @@
           "$binding": "pc-reader"
         },
         "match": {
-          "messageIncludes": ["deep v1"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/mobile/deep/n.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"deep v1"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1039,11 +1199,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/products/web/a.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/products/web/a.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1066,7 +1230,13 @@
           "$binding": "pc-reader"
         },
         "match": {
-          "messageIncludes": ["web v2"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/web/a.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"web v2"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1089,11 +1259,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/products/mobile/x.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/products/mobile/x.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1116,7 +1290,16 @@
           "$binding": "pc-reader"
         },
         "match": {
-          "messageIncludes": ["products/mobile/x.txt, lines 1 to 1 of 1"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/products/mobile/x.txt\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"x",
+            "\"firstLine\": 1",
+            "\"lastLine\": 1",
+            "\"lines\": 1"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1126,6 +1309,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "matches": "\"firstLine\": 1,\\s*\"lastLine\": 1,\\s*\"text\": \"x\",\\s*\"lines\": 1"
           }
         }
       ]
@@ -1139,11 +1328,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/products/mobile/stray.txt",
-              "origin": true
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "read",
+                "path": "folder/products/mobile/stray.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1166,7 +1359,11 @@
           "$binding": "pc-reader"
         },
         "match": {
-          "messageIncludes": ["does not exist in the Space's folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"error\":",
+            "folder/products/mobile/stray.txt does not exist in the Space's folder"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1176,6 +1373,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "folder/products/mobile/stray.txt does not exist in the Space's folder"
           }
         }
       ]
@@ -1189,11 +1392,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "folder/docs/readme.md",
-              "origin": true
+              "source": "export default async function main(input) { try { return await tools.files.task(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "action": "read",
+                "path": "folder/docs/readme.md",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1216,7 +1423,11 @@
           "$binding": "pc-reader"
         },
         "match": {
-          "messageIncludes": ["does not exist in the Space's folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"error\":",
+            "folder/docs/readme.md does not exist in the Space's folder"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1226,6 +1437,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "folder/docs/readme.md does not exist in the Space's folder"
           }
         }
       ]
@@ -1343,10 +1560,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["folder/products/web"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder/products/web"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1369,7 +1590,12 @@
           "$binding": "pc-widen"
         },
         "match": {
-          "messageIncludes": ["Left out of folder/: ", "products/mobile"]
+          "messageIncludes": [
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"leftOut\": [",
+            "\"products/mobile\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1379,6 +1605,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "matches": "\"leftOut\":\\s*\\[\\s*\"products/mobile\"\\s*\\]"
           }
         }
       ]
@@ -1392,10 +1624,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": "all" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1418,7 +1651,13 @@
           "$binding": "pc-widen"
         },
         "match": {
-          "messageIncludes": ["Brought into folder/: products/mobile"]
+          "messageIncludes": [
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"broughtIn\": [",
+            "\"products/mobile\"",
+            "\"leftOut\": []"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -1428,6 +1667,20 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"made\": false" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"leftOut\": []" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "matches": "\"broughtIn\":\\s*\\[\\s*\"products/mobile\"\\s*\\]"
           }
         }
       ]
@@ -1441,9 +1694,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat folder/products/mobile/m.txt folder/products/mobile/deep/n.txt; echo pc-cat-done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat folder/products/mobile/m.txt folder/products/mobile/deep/n.txt; echo pc-cat-done"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1489,11 +1746,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["folder"],
-              "leaveOut": ["folder/products/web"]
+              "source": "export default async function main(input) { const checkout = await tools.files.task(input); const retained = await tools.files.task({ action: \"read\", path: \"folder/products/web/a.txt\" }); return { checkout, retained } }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"],
+                "leaveOut": ["folder/products/web"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1517,7 +1778,14 @@
         },
         "match": {
           "messageIncludes": [
-            "products/web of folder/ was checked out there already and stays: a later checkout never removes any"
+            "status: completed",
+            "\"checkout\": {",
+            "\"leftOut\": []",
+            "\"retained\": {",
+            "\"path\": \"folder/products/web/a.txt\"",
+            "\"source\": \"copy\"",
+            "\"shows\": \"working_copy\"",
+            "\"text\": \"web v2"
           ]
         },
         "timeoutMs": 20000
@@ -1529,6 +1797,26 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"made\": false" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"leftOut\": []" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"broughtIn\": []" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"source\": \"copy\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"text\": \"web v2\\n\"" }
         }
       ]
     },

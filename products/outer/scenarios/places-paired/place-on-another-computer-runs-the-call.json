@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places-paired",
-    "shows": "A Pi Task on first lists second's sandbox among its places, named local-computer-sandboxed@<second's computer>, and its bash call naming that place runs on second, in a folder of second's, while the Task's own Attempt stays in first's sandbox; the transcript shows the call with the place it named"
+    "shows": "A Task on the first computer lists the second computer's sandbox, selects that Place and runs the command there. Its Attempt stays on the first computer. The transcript identifies the selected sandbox, the command's second-computer folder and the successful exit."
   },
   "requires": [
     "paired-space-id",
@@ -72,7 +72,7 @@
         },
         "match": {
           "messageIncludes": ["[pa]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -95,8 +95,12 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -119,13 +123,12 @@
         },
         "match": {
           "messageIncludes": [
-            "\"placeId\":\"local-computer-sandboxed@",
+            "status: completed",
+            "\"placeId\": \"local-computer-sandboxed@",
             {
               "$concat": [
-                "\"computerId\":\"",
-                {
-                  "$binding": "paired-second-computer"
-                },
+                "\"computerId\": \"",
+                { "$binding": "paired-second-computer" },
                 "\""
               ]
             }
@@ -152,17 +155,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo places-second-$(uname -s) && pwd",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo places-second-$(uname -s) && pwd",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -216,35 +221,54 @@
           "select": "/data/items",
           "filter": {
             "pointer": "/name",
-            "equals": "bash"
+            "equals": "program_run"
           }
         },
-        "pointer": "/0/outputs/result",
+        "pointer": "/1/outputs/result",
         "expect": {
           "present": true
         },
         "timeoutMs": 8000
       },
-      "retain": "/0/status",
+      "retain": "/1/status",
       "assert": [
         {
-          "pointer": "/0/inputs/place",
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/operations/0/name",
+          "expect": {
+            "equals": "tools.places.list"
+          }
+        },
+        {
+          "pointer": "/1/outputs/program/operations/*/name",
+          "expect": { "equals": ["place", "run"] }
+        },
+        { "pointer": "/1/status", "expect": { "equals": "completed" } },
+        {
+          "pointer": "/1/inputs/input/place",
           "expect": {
             "equals": {
               "$concat": [
                 "local-computer-sandboxed@",
-                {
-                  "$binding": "paired-second-computer"
-                }
+                { "$binding": "paired-second-computer" }
               ]
             }
           }
         },
         {
-          "pointer": "/0/outputs/result",
+          "pointer": "/1/outputs/result",
           "expect": {
-            "matches": "^places-second-Darwin\n.*/gateways/second/"
+            "matches": "\"stdout\": \"places-second-Darwin\\\\n/[^\"\\\\]*/gateways/second/"
           }
+        },
+        {
+          "pointer": "/1/outputs/result",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },

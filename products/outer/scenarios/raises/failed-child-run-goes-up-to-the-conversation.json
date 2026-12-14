@@ -531,6 +531,13 @@
             "length": 1
           }
         }
+      ],
+      "capture": [
+        {
+          "as": "fc-raise-id",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"Raise check child\" raised a problem[\\s\\S]*?call tools\\.tasks\\.raise with \\{\"raiseId\": \"(raise:[a-f0-9]{64})\""
+        }
       ]
     },
     {
@@ -569,10 +576,17 @@
         },
         "actions": [
           {
-            "tool": "raise",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "handled": true,
-              "note": "Told the person the check child keeps failing."
+              "source": "export default async function main(input) { return tools.tasks.raise(input) }",
+              "input": {
+                "handled": true,
+                "note": "Told the person the check child keeps failing."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -596,7 +610,16 @@
         },
         "match": {
           "messageIncludes": [
-            "Recorded that you handled it: nobody further is told."
+            "\"Raise check child\" raised a problem (2 times while open)",
+            {
+              "$concat": [
+                "\"raiseId\": \"",
+                {
+                  "$binding": "fc-raise-id"
+                },
+                "\",\n  \"handled\": true"
+              ]
+            }
           ]
         },
         "timeoutMs": 20000

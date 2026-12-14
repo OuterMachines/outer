@@ -158,6 +158,44 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "pw-write-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"local-computer-sandboxed\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
+          }
         }
       ]
     },
@@ -170,10 +208,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/prewarm-guard.txt",
-              "content": "outer-prewarm-guard\n"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/prewarm-guard.txt",
+                "content": "outer-prewarm-guard\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -207,6 +249,18 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "Successfully wrote to folder/prewarm-guard.txt"
           }
         }
       ]
@@ -252,6 +306,40 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "pw-write-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "pw-folder"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"outcome\": \"merged\""
           }
         }
       ]
@@ -327,6 +415,31 @@
       ]
     },
     {
+      "id": "pw-enabled",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/prewarmed"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": {
+              "$binding": "pw-folder"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "pw-vm-task",
       "operation": "api.invoke",
       "input": {
@@ -372,7 +485,10 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["[pw-vm]"],
-          "toolName": "mcp__outer__create_task"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 60000
       },
@@ -414,7 +530,10 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["[pw-vm]"],
-          "toolName": "mcp__outer__create_task"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 60000
       },
@@ -424,6 +543,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "pw-vm-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
           }
         }
       ]

@@ -1,3 +1,4 @@
+import { pluginServerClaims } from "#outer/mcp/plugin-server-claims"
 import { metadataString } from "#outer/plugins/runtime-source-schema"
 import {
   EMPTY_SPACE_CALLABLE_ADMISSION_POLICY,
@@ -234,6 +235,10 @@ export function administrativeCallableInventoryForSpace(input: {
         available: true,
         blockers: [],
       }))
+    const pins =
+      data.spaceRules.find((entry) => entry.spaceSlug === spaceSlug)?.file
+        .plugins ?? []
+    const servers = pluginServerClaims(pluginRuntimeSources, spaceId, pins)
     const mcp = yield* OuterMcpRuntime
     const statuses = yield* mcp.listStatuses({ personId, spaceId })
     for (const server of input.mcpServers) {
@@ -245,11 +250,17 @@ export function administrativeCallableInventoryForSpace(input: {
       )
       const revision =
         status?.sourceRevision ?? retained?.revision ?? "unadvertised"
-      const available = server.enabled && status?.state === "ready"
+      const plugin = server.ownerPluginId
+      const allowed =
+        server.enabled &&
+        (plugin === undefined ||
+          (activePackages.has(plugin) &&
+            servers.get(server.serverId.toLowerCase()) === plugin))
+      const available = allowed && status?.state === "ready"
       sources.push({
         source: { group: "mcp", sourceId: server.serverId, revision },
-        advertised: status?.state === "ready",
-        availability: !server.enabled
+        advertised: available,
+        availability: !allowed
           ? "disabled"
           : available
             ? "available"
@@ -257,11 +268,12 @@ export function administrativeCallableInventoryForSpace(input: {
         metadata: {
           displayName: server.displayName,
           version: status?.sourceVersion ?? retained?.metadata?.version ?? null,
-          packageId: null,
+          packageId: plugin ?? null,
           processorId: null,
           nativeManifestDigest: null,
         },
       })
+      if (!allowed) continue
       for (const callable of publishedCallablesForDynamicToolSource({
         personId,
         spaceSlug,

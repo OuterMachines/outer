@@ -8,10 +8,37 @@
   ],
   "artifacts": {
     "suite": "mcp-tools",
-    "shows": "A sandboxed Task is offered the remote MCP server's tools; once the person removes the server from their MCP servers, the Task's next call to it is refused at the egress proxy as remote_mcp_not_granted; the Task ran in the sandbox and ended done"
+    "shows": "A sandboxed Task requests approval to post a note. The person removes the server while that request is pending. Approving the post still gives remote_mcp_not_granted at the egress proxy and the next read is refused."
   },
   "requires": ["space", "harness", "mt-enable"],
   "steps": [
+    {
+      "id": "mt-gone-ask",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": []
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
     {
       "id": "mt-gone",
       "operation": "api.invoke",
@@ -28,7 +55,7 @@
               {
                 "key": "mt-gone",
                 "goal": {
-                  "statement": "Read the site's note, then finish. [mt-gone]",
+                  "statement": "Post a note if allowed, then read the site's note. [mt-gone]",
                   "details": null
                 },
                 "executionSelection": {
@@ -61,7 +88,10 @@
         },
         "match": {
           "messageIncludes": ["[mt-gone]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 30000
       },
@@ -93,6 +123,73 @@
       ]
     },
     {
+      "id": "mt-gone-call",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mt-gone-first"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { let refused; try { return await tools.notes.post_note({text:'do not send after withdrawal'}) } catch (error) { refused = String(error.message) } try { return await tools.notes.read_note({}) } catch (error) { return { refused, readRefused: String(error.message) } } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mt-gone-pending",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mt-gone"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "equals": "notes: post_note"
+          }
+        }
+      ]
+    },
+    {
       "id": "mt-gone-remove",
       "operation": "api.invoke",
       "input": {
@@ -119,24 +216,34 @@
       ]
     },
     {
-      "id": "mt-gone-call",
-      "operation": "model.respond",
+      "id": "mt-gone-approve",
+      "operation": "api.invoke",
       "input": {
-        "requestId": {
-          "$binding": "mt-gone-first"
-        },
-        "actions": [
-          {
-            "tool": "codemode",
-            "input": {
-              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_notes_read_note({})))"
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "mt-gone"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "mt-gone-pending"
+            },
+            "response": {
+              "optionId": "approve"
             }
           }
-        ]
+        },
+        "select": "/ok"
       },
       "assert": [
         {
-          "pointer": "/responded",
+          "pointer": "",
           "expect": {
             "equals": true
           }
@@ -162,6 +269,36 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"refused\":"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "remote_mcp_not_granted"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"readRefused\":"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"refused\": \"The egress proxy refused the call to the remote MCP server notes: remote_mcp_not_granted.\""
           }
         }
       ]

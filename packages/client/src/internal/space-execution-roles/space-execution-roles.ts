@@ -69,7 +69,7 @@ export const roleChoices = (
     )
   })
 
-export const routeOwners = (setup: SpaceExecutionSetup) => {
+const routeOwners = (setup: SpaceExecutionSetup) => {
   const owners = new Map<
     string,
     {
@@ -92,7 +92,7 @@ export const routeOwners = (setup: SpaceExecutionSetup) => {
   return owners
 }
 
-export const ownedByAllowed = (
+const ownedByAllowed = (
   defaults: SpaceExecutionDefaults,
   processorIds: ReadonlySet<string>,
 ) => [...processorIds].some((id) => processorAllowed(defaults, id))
@@ -180,6 +180,73 @@ export const withSelectionsKept = (
 const spaceExecutionRoleDefaults = (setup: SpaceExecutionSetup) =>
   setup.defaults ?? allProcessorDefaults
 
+export function spaceModelOptions(
+  setup: SpaceExecutionSetup,
+  defaults: SpaceExecutionDefaults = spaceExecutionRoleDefaults(setup),
+) {
+  const owners = routeOwners(setup)
+  const models = new Map(
+    [...owners].flatMap(([key, owner]) =>
+      ownedByAllowed(defaults, owner.processorIds)
+        ? [
+            [
+              key,
+              {
+                route: owner.route,
+                label: `${owner.label} · ${owner.route.accessProviderId}`,
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  )
+  if (defaults.modelSelection?.mode === "selected")
+    for (const route of defaults.modelSelection.modelRouteRefs)
+      if (!owners.has(modelKey(route)))
+        models.set(modelKey(route), {
+          route,
+          label: `${route.routeId} · ${route.accessProviderId} (unavailable)`,
+        })
+
+  const selectProcessors = (
+    processorIds: ReadonlyArray<string>,
+  ): SpaceExecutionDefaults => {
+    return {
+      ...defaults,
+      processorSelection:
+        processorIds.length === setup.processors.length
+          ? { mode: "all" }
+          : { mode: "selected", processorIds },
+    }
+  }
+  const selectModels = (
+    keys: ReadonlyArray<string>,
+  ): SpaceExecutionDefaults => {
+    const modelRouteRefs = keys.flatMap((key) => {
+      const model = models.get(key)
+      return model ? [model.route] : []
+    })
+    return {
+      ...defaults,
+      modelSelection:
+        keys.length === models.size
+          ? { mode: "all" }
+          : { mode: "selected", modelRouteRefs },
+    }
+  }
+
+  return { models, selectProcessors, selectModels }
+}
+
+export function keepSpaceSelections(
+  setup: SpaceExecutionSetup,
+  next: SpaceExecutionDefaults,
+) {
+  const defaults = spaceExecutionRoleDefaults(setup)
+  const decoded = decodeDefaults(withSelectionsKept(setup, defaults, next))
+  return Result.isSuccess(decoded) ? decoded.success : undefined
+}
+
 export const spaceExecutionRoleChoices = (
   setup: SpaceExecutionSetup,
   role: ExecutionRole,
@@ -212,6 +279,5 @@ export const withSpaceExecutionRole = (
     if (execution === undefined) return undefined
     next[role] = execution
   }
-  const decoded = decodeDefaults(withSelectionsKept(setup, defaults, next))
-  return Result.isSuccess(decoded) ? decoded.success : undefined
+  return keepSpaceSelections(setup, next)
 }

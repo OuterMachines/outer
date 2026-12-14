@@ -4,6 +4,7 @@ import {
 } from "#outer/task/core/addressed-command-kinds"
 import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
 import {
+  taskAskCommandKind,
   TaskAskCommandSchema,
   type TaskAskCommand,
   TaskAskResultSchema,
@@ -56,6 +57,7 @@ function notYet(message: string, cause?: unknown) {
 }
 
 function admitAsk(input: {
+  readonly sourceComputerId: string
   readonly payload: TaskAskCommand
   readonly parent: Effect.Success<ReturnType<typeof requireAsker>>
 }) {
@@ -99,7 +101,51 @@ function admitAsk(input: {
       return yield* new AskRefused({
         message: `The root Task of Task ${parent.taskId} is no longer open to new Tasks.`,
       })
+    if (ask.automatic?.length && ask.parentTaskId !== parent.taskId)
+      return yield* new AskRefused({
+        message:
+          "The asking Task can request automatic placement only for its own children.",
+      })
+    const automatic = new Set(ask.automatic)
+    const decisions = new Map(
+      ask.gatewayHandles?.map(({ key, digest }) => [key, digest]),
+    )
+    if (automatic.size > 0 || ask.gatewayHandles !== undefined) {
+      if (
+        !attempt ||
+        parent.attempts.at(-1)?.execution.attemptRef.attemptId !==
+          payload.attemptId ||
+        (attempt.status !== "running" &&
+          attempt.status !== "waiting" &&
+          attempt.status !== "blocked")
+      )
+        return yield* new AskRefused({
+          message:
+            "Only the current parent Attempt can request automatic placement.",
+        })
+      if (
+        ask.gatewayHandles === undefined ||
+        decisions.size !== ask.gatewayHandles.length ||
+        decisions.size !== automatic.size ||
+        [...automatic].some((key) => !decisions.has(key))
+      )
+        return yield* new AskRefused({
+          message:
+            "Automatic placement needs the asking Gateway to confirm inherited handles. Update both computers and try again.",
+        })
+    }
     const admission: Types.Mutable<TaskGraphAdmissionInput> = {
+      ...(ask.automatic === undefined
+        ? {}
+        : {
+            automatic,
+            gatewayHandles: new Map(
+              [...decisions].map(([key, digest]) => [
+                key,
+                { computerId: input.sourceComputerId, digest },
+              ]),
+            ),
+          }),
       proposal: decodeTaskGraphProposal({
         proposalId: ask.key,
         rootId: root.value.rootId,
@@ -215,6 +261,7 @@ export function receiveTaskAsk(input: JournalCommandReceiveInput) {
         : payload.askingTaskId
     if (
       !addressedSource(input) ||
+      input.command.kind !== taskAskCommandKind(payload.ask) ||
       input.command.commandId !== payload.commandId ||
       input.command.target !== askedOf ||
       input.target.subject !== askedOf ||
@@ -279,7 +326,9 @@ export function decideAsk(input: {
       payload,
       sourceComputerId: input.sourceComputerId,
     }).pipe(
-      Effect.flatMap((parent) => admitAsk({ payload, parent })),
+      Effect.flatMap((parent) =>
+        admitAsk({ payload, parent, sourceComputerId: input.sourceComputerId }),
+      ),
       Effect.provideService(AskedFromElsewhere, {
         askingTaskId: askerSeat.kind === "remote" ? payload.askingTaskId : null,
         anchorTurnId: payload.anchorTurnId,

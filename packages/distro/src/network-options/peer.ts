@@ -5,7 +5,7 @@ import {
   type NetworkOptionsPeerReply,
   type NetworkOptionsPeerRequest,
 } from "@outer/gate/contracts/network-option"
-import { Duration, Effect, Schedule } from "effect"
+import { Clock, Duration, Effect, Schedule } from "effect"
 import { askComputerService } from "#outer/fleet/computer-services"
 import {
   changeNetworkOption,
@@ -16,6 +16,8 @@ import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 
 const PEER_DEADLINE = Duration.seconds(30)
+const READ_RETRY_INTERVAL = Duration.millis(250)
+const READ_RETRIES = 16
 
 const refuse = (message: string) => new NetworkOptionsRefused({ message })
 
@@ -43,6 +45,9 @@ function askPairedComputer(input: {
     if (pair === undefined)
       return yield* refuse("That computer is not one of your computers.")
     const name = pair.peer.displayName
+    const retryUntil =
+      (yield* Clock.currentTimeMillis) +
+      READ_RETRIES * Duration.toMillis(READ_RETRY_INTERVAL)
     const reply = yield* askComputerService({
       personId: input.personId,
       computerId: input.computerId,
@@ -67,9 +72,12 @@ function askPairedComputer(input: {
       changes: input.asked !== null,
     }).pipe(
       Effect.retry({
-        while: (cause) => input.asked === null && cause.reconnecting === true,
-        schedule: Schedule.spaced(Duration.millis(250)),
-        times: 16,
+        while: (cause) =>
+          input.asked === null &&
+          (cause.reconnecting === true || cause.reached === "unknown") &&
+          Effect.map(Clock.currentTimeMillis, (now) => now < retryUntil),
+        schedule: Schedule.spaced(READ_RETRY_INTERVAL),
+        times: READ_RETRIES,
       }),
       Effect.mapError((cause) => refuse(cause.message)),
     )

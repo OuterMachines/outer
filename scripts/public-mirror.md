@@ -98,3 +98,12 @@ before committing it.
 
 Adding an exclusion removes that path from the next snapshot but does not erase
 it from earlier ones. Use a new empty repository if you need a fresh history.
+
+## Volume
+
+Run `bun run mirror:preview -- --volume --to <empty folder>` to prepare
+Volume by itself. The snapshot includes the package's source, the shared
+compiler settings it uses and exact workspace catalog resolutions.
+Run `bun install`, `bun run typecheck`, `bun run build` and `bun pm pack`
+inside the snapshot to create a local package. The package is a library
+and has no platform binary or dependency on the Gateway.

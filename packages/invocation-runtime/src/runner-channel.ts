@@ -233,6 +233,7 @@ type RunnerTurnBinding = {
   sequence: number
   state: RunnerLifecycleState
   readonly steering: Set<Promise<void>>
+  fileQueue: Promise<void>
   finishing: boolean
 }
 
@@ -694,6 +695,7 @@ export class RunnerTransportService extends EffectContext.Service<
               sequence: 0,
               state: "starting",
               steering: new Set(),
+              fileQueue: Promise.resolve(),
               finishing: false,
             }
             turns.set(context.attemptId, binding)
@@ -1287,15 +1289,42 @@ export class RunnerTransportService extends EffectContext.Service<
               default:
                 break
             }
+            const refuseLateFileRequest = (
+              request: Extract<RunnerEnvelope, { kind: "runner.file.request" }>,
+            ) => {
+              void writeEnvelope(
+                runnerEnvelope({
+                  kind: "runner.file.response",
+                  payload: {
+                    attemptId: request.payload.attemptId,
+                    grantId: request.payload.grantId,
+                    requestId: request.payload.requestId,
+                    result: {
+                      kind: "refused",
+                      message:
+                        "The Attempt ended before its named file transfer completed.",
+                    },
+                  },
+                }),
+              ).catch(() => undefined)
+            }
             const attemptId = runnerEnvelopeAttemptId(envelope)
             const binding =
               attemptId === undefined ? undefined : turns.get(attemptId)
-            if (binding === undefined) return
+            if (binding === undefined) {
+              if (envelope.kind === "runner.file.request")
+                refuseLateFileRequest(envelope)
+              return
+            }
             const decision = binding.dispatcher.dispatch({
               envelope,
               direction: "hostToRunner",
             })
-            if (decision.disposition === "terminal_no_mutation") return
+            if (decision.disposition === "terminal_no_mutation") {
+              if (envelope.kind === "runner.file.request")
+                refuseLateFileRequest(envelope)
+              return
+            }
             switch (envelope.kind) {
               case "executor.steer": {
                 if (binding.finishing) return
@@ -1401,17 +1430,40 @@ export class RunnerTransportService extends EffectContext.Service<
                     attachment,
                   )
                 }
+                if (binding.finishing) {
+                  void answer({
+                    kind: "refused",
+                    message:
+                      "The Attempt ended before its named file transfer completed.",
+                  }).catch(() => undefined)
+                  return
+                }
                 if (operation.action === "start_turn") {
-                  await startHeldTurn(binding)
-                  await answer({ kind: "started" })
+                  binding.fileQueue = binding.fileQueue
+                    .then(async () => {
+                      await startHeldTurn(binding)
+                      await answer({ kind: "started" })
+                    })
+                    .catch(() => undefined)
                   return
                 }
                 if (operation.action !== "read_only_command") {
-                  await answer(
-                    await Effect.runPromise(
-                      binding.workspaceFiles.transfer(operation),
-                    ),
-                  )
+                  binding.fileQueue = binding.fileQueue
+                    .then(async () => {
+                      const answered = await Effect.runPromise(
+                        binding.workspaceFiles.transfer(operation),
+                      ).catch(
+                        (cause): RunnerWorkspaceFileAnswer => ({
+                          kind: "refused",
+                          message:
+                            cause instanceof Error && cause.message.length > 0
+                              ? cause.message
+                              : "The file transfer could not complete in this Task's place.",
+                        }),
+                      )
+                      await answer(answered)
+                    })
+                    .catch(() => undefined)
                   return
                 }
                 void Effect.runPromise(Deferred.await(controls))

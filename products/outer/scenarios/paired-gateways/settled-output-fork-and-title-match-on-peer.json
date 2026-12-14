@@ -45,7 +45,9 @@
                 "place": {
                   "$concat": [
                     "local-computer-sandboxed@",
-                    { "$binding": "paired-first-computer" }
+                    {
+                      "$binding": "paired-first-computer"
+                    }
                   ]
                 },
                 "children": [
@@ -62,7 +64,9 @@
                     "place": {
                       "$concat": [
                         "local-computer-sandboxed@",
-                        { "$binding": "paired-first-computer" }
+                        {
+                          "$binding": "paired-first-computer"
+                        }
                       ]
                     }
                   }
@@ -122,23 +126,32 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "nodes": [
-                {
-                  "key": "pf-child",
-                  "goal": {
-                    "statement": "Answer once for the work above. [paired-settled]",
-                    "details": null
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      { "$binding": "paired-first-computer" }
-                    ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "pf-child",
+                    "goal": {
+                      "statement": "Answer once for the work above. [paired-settled]",
+                      "details": null
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        {
+                          "$binding": "paired-first-computer"
+                        }
+                      ]
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

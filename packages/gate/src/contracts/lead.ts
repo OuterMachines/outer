@@ -431,7 +431,15 @@ export type LeadFolderHeadKind = Schema.Schema.Type<
   typeof LeadFolderHeadKindSchema
 >
 
+const resourceRules = Schema.optionalKey(
+  Schema.Boolean.annotate({
+    description:
+      "True when the Space uses scoped Folders or installed workflow requirements. False when a compatible writer clears the last one. Older writers omit this field.",
+  }),
+)
+
 export const LeadFolderHeadValueSchema = Schema.Struct({
+  resourceRules,
   entry: Schema.String.check(Schema.isMinLength(1)),
   kind: LeadFolderHeadKindSchema,
 }).annotate({
@@ -448,6 +456,7 @@ export const LeadSpaceAccessSchema = Schema.Struct({
 })
 
 export const LeadSpaceRulesValueSchema = Schema.Struct({
+  resourceRules,
   versionId: Schema.String.check(Schema.isMinLength(1)),
   access: LeadSpaceAccessSchema,
 }).annotate({

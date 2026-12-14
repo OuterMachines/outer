@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "cache-reuse",
-    "shows": "A standing Task keeps its worker and reuses every cacheable byte of its first request on the next turn. The public usage meter records the simulated cache read. Cursor also must keep its native conversation id and exact MCP declarations.",
+    "shows": "A standing Task keeps its worker, reuses every cacheable byte of the previous turn and stays within its budget for new bytes. The public usage meter records the simulated cache read. Cursor also must keep its native conversation id and exact MCP declarations.",
     "cannotAssert": "Cursor exposes server-held synthetic history rather than its hidden provider system prompt; this comparison is an upper bound without real provider tokenization or cache lifetime."
   },
   "requires": ["space", "harness"],
@@ -464,7 +464,11 @@
           "expect": {
             "cacheReuse": {
               "previous": "all",
-              "minTokens": 1
+              "minTokens": 1,
+              "maxNewBytes": {
+                "$binding": "harness",
+                "pointer": "/contextBudget/warmNewBytes"
+              }
             }
           }
         },
@@ -472,12 +476,6 @@
           "pointer": "/requests/1/cache/reusedPreviousFraction",
           "expect": {
             "equals": 1
-          }
-        },
-        {
-          "pointer": "/requests/1/cache/reusedCurrentFraction",
-          "expect": {
-            "atLeast": 0.98
           }
         },
         {

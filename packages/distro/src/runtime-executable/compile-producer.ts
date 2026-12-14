@@ -1800,6 +1800,41 @@ function adaptUndiciCompiledEntrypoint(input: {
   })
 }
 
+const COMPILED_TYPESCRIPT_SHA256 =
+  "sha256:795e49e46d497cc16e4b02916b50cbca257b4256d62cddc4cc504103f7961027"
+const TYPESCRIPT_EXECUTING_FILE =
+  'const executingFilePath = __filename.endsWith("sys.js") ? _path.join(_path.dirname(__dirname), "__fake__.js") : __filename;'
+
+function compiledTypeScriptParser(filename: string) {
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem
+    const path = yield* Path
+    const source = yield* fileSystem.readFileString(filename)
+    if (
+      sha256(source) !== COMPILED_TYPESCRIPT_SHA256 ||
+      !source.includes('var version = "5.8.2";') ||
+      !source.includes(TYPESCRIPT_EXECUTING_FILE)
+    )
+      return yield* Effect.fail(
+        new GatewayExecutableCompileError({
+          code: "compile_input_invalid",
+          message:
+            "The TypeScript 5.8.2 parser changed and requires compiled adapter review.",
+        }),
+      )
+    return {
+      loader: "js" as const,
+      resolveDir: path.dirname(filename),
+      contents: source
+        .replace(
+          TYPESCRIPT_EXECUTING_FILE,
+          "const executingFilePath = process.execPath;",
+        )
+        .replace("swapCase(__filename)", "swapCase(process.execPath)"),
+    }
+  })
+}
+
 function gatewayExecutableCompilePlugins(input?: {
   readonly heldEgressForwarder?: string
   readonly historyRunner?: string
@@ -1941,6 +1976,17 @@ function gatewayExecutableCompilePlugins(input?: {
     {
       name: "outer-runtime-executable-closed-build-surface",
       setup(build) {
+        build.onLoad(
+          {
+            filter:
+              /[\\/]node_modules[\\/]typescript[\\/]lib[\\/]typescript\.js$/,
+          },
+          (args) =>
+            compiledTypeScriptParser(args.path).pipe(
+              Effect.provide(BunServices.layer),
+              Effect.runPromise,
+            ),
+        )
         build.onLoad(
           { filter: /[\\/]node_modules[\\/]undici[\\/]index\.js$/ },
           (args) =>

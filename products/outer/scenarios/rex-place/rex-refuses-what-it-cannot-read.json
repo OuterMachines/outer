@@ -91,7 +91,10 @@
         },
         "match": {
           "messageIncludes": ["[rf]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 8000
       },
@@ -160,9 +163,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_rex_rex({ args: [\"run\", \"--label\", \"Tests\", \"--focus=false\", \"--\", \"/bin/zsh\", \"-f\"] })); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.rex.rex({ args: [\"run\", \"--label\", \"Tests\", \"--focus=false\", \"--\", \"/bin/zsh\", \"-f\"] })); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -237,9 +244,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('help', () => tools.mcp__outer__mcp_rex_rex({ args: [\"send\", \"--help=false\", \"rex-place-help\"] })); await call('grouped', () => tools.mcp__outer__mcp_rex_rex({ args: [\"send\", \"-vb\", \"Tests\", \"rex-place-grouped\"] })); await call('before', () => tools.mcp__outer__mcp_rex_rex({ args: [\"-b\", \"Tests\", \"send\", \"rex-place-before\"] })); await call('lua', () => tools.mcp__outer__mcp_rex_rex({ args: [\"do\", \"-e\", \"print(1)\"] })); await call('api', () => tools.mcp__outer__mcp_rex_rex({ args: [\"api\", \"call\", \"com.superlogical.terminal.write\", \"{\\\"data\\\":\\\"rex-place-api\\\\r\\\"}\"] })); await call('block', () => tools.mcp__outer__mcp_rex_rex({ args: [\"block\", \"call\", \"-b\", \"Tests\", \"write\", \"{\\\"data\\\":\\\"rex-place-block\\\\r\\\"}\"] })); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('help', () => tools.rex.rex({ args: [\"send\", \"--help=false\", \"rex-place-help\"] })); await call('grouped', () => tools.rex.rex({ args: [\"send\", \"-vb\", \"Tests\", \"rex-place-grouped\"] })); await call('before', () => tools.rex.rex({ args: [\"-b\", \"Tests\", \"send\", \"rex-place-before\"] })); await call('lua', () => tools.rex.rex({ args: [\"do\", \"-e\", \"print(1)\"] })); await call('api', () => tools.rex.rex({ args: [\"api\", \"call\", \"com.superlogical.terminal.write\", \"{\\\"data\\\":\\\"rex-place-api\\\\r\\\"}\"] })); await call('block', () => tools.rex.rex({ args: [\"block\", \"call\", \"-b\", \"Tests\", \"write\", \"{\\\"data\\\":\\\"rex-place-block\\\\r\\\"}\"] })); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -27,7 +27,6 @@ import {
   Exit,
   Layer,
   Option,
-  Redacted,
   Schema,
   Scope,
 } from "effect"
@@ -205,9 +204,10 @@ export async function openPlaceDriver(
     executeRuntimePack: (request) =>
       hostCall(callback, "runtime-pack.execute", request),
     accountSecret: hostCall(callback, "account.secret", {}).pipe(
-      Effect.map((answer) =>
-        Option.map(Option.fromNullishOr(answer.secret), Redacted.make),
-      ),
+      Effect.map((answer) => Option.fromNullishOr(answer.secret)),
+    ),
+    accountSettings: hostCall(callback, "account.settings", {}).pipe(
+      Effect.map((answer) => Option.fromNullishOr(answer.settings)),
     ),
     dialIn: (request) => hostCall(callback, "place.dial-in", request),
     dialInConnected: (request) =>

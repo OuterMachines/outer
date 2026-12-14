@@ -341,11 +341,6 @@ export const styles = stylex.create({
     backgroundColor: `color-mix(in srgb, ${t.foregroundBase} 4%, transparent)`,
     color: t.foregroundMuted,
   },
-  tileAccent: {
-    borderColor: t.accentBorder,
-    backgroundColor: t.accentSurface,
-    color: t.accentOnSurface,
-  },
   tilePositive: {
     borderColor: t.positiveBorder,
     backgroundColor: t.positiveSurface,

@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "history",
-    "shows": "A Task says a sentence holding a made-up word and ends its turn done in the sandbox. A second Task in the sandbox finds that sentence with one search_history call, whose answer names the first Task and the position of its reply; one read_task call with that taskId and around that position hands it the transcript window holding the sentence; and one query_history call answers which Task's reply held the word, naming the first Task"
+    "shows": "One Task says a sentence containing a made-up word and ends its turn in the sandbox. A second Task finds its ID and reply position with tools.tasks.searchHistory, opens the surrounding transcript with tools.tasks.read and confirms which Task replied with tools.tasks.queryHistory. Each lookup takes one call."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -223,9 +223,16 @@
         },
         "actions": [
           {
-            "tool": "search_history",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "query": "zebracornfive"
+              "source": "export default async function main(input) { return tools.tasks.searchHistory(input) }",
+              "input": {
+                "query": "zebracornfive"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -276,14 +283,21 @@
         },
         "actions": [
           {
-            "tool": "read_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "taskId": {
-                "fromToolResult": "\"taskId\":\"(task:[^\"]+)\",\"position\""
+              "source": "export default async function main(input) { return tools.tasks.read(input) }",
+              "input": {
+                "taskId": {
+                  "fromToolResult": "\"taskId\":\\s*\"(task:[^\"]+)\",\\s*\"position\""
+                },
+                "around": {
+                  "fromToolResult": "\"position\":\\s*(\\d+)"
+                }
               },
-              "around": {
-                "fromToolResult": "\"position\":(\\d+)"
-              }
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -307,7 +321,7 @@
         },
         "match": {
           "messageIncludes": [
-            "transcript characters of task",
+            "\"kind\": \"transcript\"",
             "code word is zebracornfive and it opens the north door"
           ]
         },
@@ -319,6 +333,26 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "hs-said"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "code word is zebracornfive and it opens the north door"
           }
         }
       ]
@@ -332,9 +366,16 @@
         },
         "actions": [
           {
-            "tool": "query_history",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "sql": "SELECT task_id AS hs_task, kind AS hs_kind FROM entries WHERE text LIKE '%zebracornfive%' AND kind = 'reply'"
+              "source": "export default async function main(input) { return tools.tasks.queryHistory(input) }",
+              "input": {
+                "sql": "SELECT task_id AS hs_task, kind AS hs_kind FROM entries WHERE text LIKE '%zebracornfive%' AND kind = 'reply'"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -372,6 +413,38 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"hs_task\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"hs_kind\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "hs-said"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"reply\""
           }
         }
       ]

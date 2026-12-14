@@ -267,7 +267,7 @@
         },
         "match": {
           "messageIncludes": ["[jts-task]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -290,12 +290,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jts-folder-$(echo kept) > jts-folder.txt && echo jts-$(echo wrote)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jts-folder-$(echo kept) > jts-folder.txt && echo jts-$(echo wrote)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -333,53 +335,53 @@
       ]
     },
     {
-      "id": "jts-use",
+      "id": "jts-list",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "jts-r2"
-        },
+        "requestId": { "$binding": "jts-r2" },
         "actions": [
           {
-            "tool": "places",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "use": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { const {places} = await tools.places.list({}); const remote = places.find(p => p.placeId === input.place); return { before: remote?.placeId, attempt: places.find(p => p.inUse)?.placeId } }",
+              "input": { "place": { "$binding": "js-place" } },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
-      "id": "jts-used",
+      "id": "jts-listed",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "jts-task"
-        },
+        "taskId": { "$binding": "jts-task" },
         "match": {
           "messageIncludes": ["[jts-task]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "present": true } },
         {
-          "pointer": "",
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
           "expect": {
-            "present": true
+            "contains": {
+              "$concat": ["\"before\": \"", { "$binding": "js-place" }, "\""]
+            }
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"attempt\": \"local-computer-sandboxed\"" }
         }
       ]
     },
@@ -387,95 +389,89 @@
       "id": "jts-call1",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "jts-used"
-        },
+        "requestId": { "$binding": "jts-listed" },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+              "source": "export default async function main(input) { let out; try { out = 'kp-called ' + JSON.stringify(await tools.kp.kp_state({place: input.place})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } return out }",
+              "yield_time_ms": 15000,
+              "input": { "place": { "$binding": "js-place" } }
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "jts-r3",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "jts-task"
-        },
-        "match": {
-          "messageIncludes": ["kp-called", "calls-1 inits-1"]
-        },
+        "taskId": { "$binding": "jts-task" },
+        "match": { "messageIncludes": ["kp-called", "calls-1 inits-1"] },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "present": true } },
         {
-          "pointer": "",
-          "expect": {
-            "present": true
-          }
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "kp-called" }
+        }
+      ],
+      "capture": [
+        {
+          "as": "jts-server-process",
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "pattern": "kp-state pid-([0-9]+) calls-1 inits-1"
         }
       ]
     },
     {
-      "id": "jts-leave",
+      "id": "jts-own",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "jts-r3"
-        },
+        "requestId": { "$binding": "jts-r3" },
         "actions": [
           {
-            "tool": "places",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "use": "default"
+              "source": "export default async function main(input) { return run(\"test ! -e jts-folder.txt && echo jts-own-$((21*2))\") }",
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
-      "id": "jts-left",
+      "id": "jts-own-said",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "jts-task"
-        },
-        "match": {
-          "messageIncludes": ["[jts-task]"]
-        },
+        "taskId": { "$binding": "jts-task" },
+        "match": { "messageIncludes": ["[jts-task]"] },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "present": true } },
         {
-          "pointer": "",
-          "expect": {
-            "present": true
-          }
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"stdout\": \"jts-own-42\\n\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },
@@ -556,53 +552,53 @@
       ]
     },
     {
-      "id": "jts-use-again",
+      "id": "jts-relist",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "jts-r4"
-        },
+        "requestId": { "$binding": "jts-r4" },
         "actions": [
           {
-            "tool": "places",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "use": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { const {places} = await tools.places.list({}); const remote = places.find(p => p.placeId === input.place); return { after: remote?.placeId, attempt: places.find(p => p.inUse)?.placeId } }",
+              "input": { "place": { "$binding": "js-place" } },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
-      "id": "jts-used-again",
+      "id": "jts-relisted",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "jts-task"
-        },
+        "taskId": { "$binding": "jts-task" },
         "match": {
           "messageIncludes": ["[jts-task]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "present": true } },
         {
-          "pointer": "",
+          "pointer": "/0/conversation/messages/11/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/11/parts/0/text",
           "expect": {
-            "present": true
+            "contains": {
+              "$concat": ["\"after\": \"", { "$binding": "js-place" }, "\""]
+            }
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/11/parts/0/text",
+          "expect": { "contains": "\"attempt\": \"local-computer-sandboxed\"" }
         }
       ]
     },
@@ -610,26 +606,19 @@
       "id": "jts-call2",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "jts-used-again"
-        },
+        "requestId": { "$binding": "jts-relisted" },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+              "source": "export default async function main(input) { let out; try { out = 'kp-called ' + JSON.stringify(await tools.kp.kp_state({place: input.place})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } return out }",
+              "yield_time_ms": 15000,
+              "input": { "place": { "$binding": "js-place" } }
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "jts-r5",
@@ -641,7 +630,7 @@
         },
         "match": {
           "messageIncludes": ["kp-called", "calls-2 inits-1"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -651,6 +640,26 @@
           "pointer": "",
           "expect": {
             "present": true
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/13/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/13/parts/0/text",
+          "expect": { "contains": "kp-called" }
+        },
+        {
+          "pointer": "/0/conversation/messages/13/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "kp-state pid-",
+                { "$binding": "jts-server-process" },
+                " calls-2 inits-1"
+              ]
+            }
           }
         }
       ]
@@ -664,12 +673,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jts-read-$(cat jts-folder.txt 2>/dev/null || echo missing)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jts-read-$(cat jts-folder.txt 2>/dev/null || echo missing)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -703,6 +714,10 @@
           "expect": {
             "present": true
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/15/parts/0/text",
+          "expect": { "contains": "jts-read-jts-folder-kept" }
         }
       ]
     },

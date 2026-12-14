@@ -150,7 +150,14 @@
         },
         "actions": [
           {
-            "shell": "rm -f ask-check.old && uname -s > temporary/rw-ran"
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "rm -f ask-check.old && uname -s > temporary/rw-ran"
+              },
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -195,11 +202,15 @@
         },
         "actions": [
           {
-            "tool": "exec_command",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "cmd": "ls -l",
-              "workdir": "no-such-folder",
-              "yield_time_ms": 1000
+              "source": "export default async function main(input) { const { items } = await tools.search({ query: \"exec_command\" }); const command = items.find(({ path }) => path === \"tools.tasks.execCommand\" || path.endsWith(\".exec_command\")); const [, namespace, method] = command.path.split(\".\"); try { return await tools[namespace][method](input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "cmd": "ls -l",
+                "workdir": "no-such-folder",
+                "yield_time_ms": 1000
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -220,6 +231,8 @@
         "kind": "model",
         "match": {
           "messageIncludes": [
+            "status: completed",
+            "\"error\":",
             "The command could not start in",
             "no-such-folder",
             "the folder of the Task under review is",

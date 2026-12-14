@@ -1,5 +1,6 @@
 import { styles as s0 } from "#components/message/message.stylex"
 import { styles as bubble } from "#internal/presentation/outgoing-bubble.stylex"
+import { DockedCardContext } from "#internal/presentation/docked-card"
 import { OutgoingBubbleContext } from "#internal/presentation/outgoing-bubble"
 import { hasDarkMessageForeground } from "@outer/design-contract"
 import * as stylex from "@stylexjs/stylex"
@@ -237,13 +238,15 @@ export function Message({
     author === undefined &&
     (!pending || receipt !== undefined) &&
     failure === undefined
+  const failureNote = failure?.note
+  const bareFailure = failureNote === undefined ? failure : undefined
   const openReplies = onOpenReplies ?? onReply
   const showReplies = (replyCount > 0 || hasThread) && openReplies !== undefined
   const showThreadLine = showReplies || forwarded !== undefined
   const hasFooter =
     showThreadLine ||
     tasks.length > 0 ||
-    failure !== undefined ||
+    bareFailure !== undefined ||
     sending !== undefined
   const timeInFooter = showTime && (showThreadLine || tasks.length > 0)
   const footerOnly = !hasBubble && attachments === undefined
@@ -372,10 +375,12 @@ export function Message({
           ref={animateSentBubble}
           {...stylex.props(
             s0.bubbleWrap,
-            unifiedCard && s0.unifiedBubbleWrap,
+            (unifiedCard || (containsForm && !outgoing && !inline)) &&
+              s0.unifiedBubbleWrap,
             inline && s0.inlineBubbleWrap,
             !hasBubble && attachments === undefined && s0.bubblelessWrap,
-            failure !== undefined &&
+            failureNote !== undefined && s0.failureShell,
+            bareFailure !== undefined &&
               (outgoing ? s0.failedOutgoingWrap : s0.failedIncomingWrap),
           )}
           onPointerEnter={(event) => {
@@ -401,6 +406,7 @@ export function Message({
             <div
               {...stylex.props(
                 s0.attachments,
+                containsForm && !outgoing && !inline && s0.fullWidthAttachments,
                 outgoing && s0.outgoingAttachments,
                 hasBubble && s0.attachmentsAboveBubble,
               )}
@@ -425,11 +431,11 @@ export function Message({
                   hasDarkMessageForeground(bubbleColor) &&
                   s0.warmDarkContent,
                 outgoing && pending && s0.pendingContent,
-                failure !== undefined && s0.failedContent,
+                bareFailure !== undefined && s0.failedContent,
               )}
             >
               <OutgoingBubbleContext value={outgoing}>
-                {failure === undefined ? null : (
+                {bareFailure === undefined ? null : (
                   <span
                     {...stylex.props(
                       s0.failureMark,
@@ -438,8 +444,8 @@ export function Message({
                         : s0.incomingFailureMark,
                     )}
                     role="img"
-                    aria-label={failure.status}
-                    title={failure.detail}
+                    aria-label={bareFailure.status}
+                    title={bareFailure.detail}
                   >
                     <Icon name="alert" size={20} tone="critical" />
                   </span>
@@ -491,7 +497,9 @@ export function Message({
                         {...stylex.props(s0.dockedFooter)}
                         data-outer-docked-footer=""
                       >
-                        {dockedFooter}
+                        <DockedCardContext value>
+                          {dockedFooter}
+                        </DockedCardContext>
                       </div>
                     )}
                   </>
@@ -622,6 +630,31 @@ export function Message({
               ) : null}
             </div>
           ) : null}
+          {failure === undefined || failureNote === undefined ? null : (
+            <div
+              {...stylex.props(s0.failureNote)}
+              role={failureNote.tone === "critical" ? "alert" : "status"}
+              data-outer-message-note={failureNote.tone}
+            >
+              <Icon
+                name="alert"
+                size={14}
+                tone={failureNote.tone === "critical" ? "critical" : "subtle"}
+              />
+              <span
+                {...stylex.props(
+                  s0.failureNoteStatus,
+                  failureNote.tone === "critical" &&
+                    s0.criticalFailureNoteStatus,
+                )}
+              >
+                {failure.status}
+              </span>
+              <span {...stylex.props(s0.failureNoteReason)}>
+                {failureNote.text}
+              </span>
+            </div>
+          )}
           {hasFooter ? (
             <div {...stylex.props(s0.footerStack)}>
               {sending === undefined ? null : (
@@ -648,7 +681,7 @@ export function Message({
                   />
                 </div>
               )}
-              {failure === undefined ? null : (
+              {bareFailure === undefined ? null : (
                 <div
                   {...stylex.props(
                     s0.messageFooter,
@@ -660,50 +693,9 @@ export function Message({
                 >
                   <span
                     {...stylex.props(s0.failureStatus)}
-                    title={failure.detail}
+                    title={bareFailure.detail}
                   >
-                    {failure.status}
-                  </span>
-                </div>
-              )}
-              {failure?.note === undefined ? null : (
-                <div
-                  {...stylex.props(
-                    s0.messageFooter,
-                    s0.stackedFooter,
-                    outgoing && s0.outgoingMessageFooter,
-                  )}
-                  role={failure.note.tone === "critical" ? "alert" : "status"}
-                  data-outer-message-note={failure.note.tone}
-                >
-                  <span
-                    {...stylex.props(
-                      s0.stateNote,
-                      outgoing && s0.outgoingStateNote,
-                    )}
-                  >
-                    <span
-                      {...stylex.props(s0.stateNoteMark)}
-                      aria-hidden="true"
-                    >
-                      <Icon
-                        name="alert"
-                        size={12}
-                        tone={
-                          failure.note.tone === "critical"
-                            ? "critical"
-                            : "subtle"
-                        }
-                      />
-                    </span>
-                    <Text
-                      size="caption"
-                      tone={
-                        failure.note.tone === "critical" ? "critical" : "muted"
-                      }
-                    >
-                      {failure.note.text}
-                    </Text>
+                    {bareFailure.status}
                   </span>
                 </div>
               )}
@@ -712,7 +704,7 @@ export function Message({
                   {...stylex.props(
                     s0.messageFooter,
                     footerOnly && s0.leadingFooter,
-                    failure !== undefined && s0.stackedFooter,
+                    bareFailure !== undefined && s0.stackedFooter,
                     outgoing && s0.outgoingMessageFooter,
                   )}
                 >
@@ -767,7 +759,7 @@ export function Message({
                     s0.taskFooter,
                     tasksBesideBubble && s0.taskFooterBesideBubble,
                     footerOnly && s0.leadingFooter,
-                    (showThreadLine || failure !== undefined) &&
+                    (showThreadLine || bareFailure !== undefined) &&
                       s0.stackedFooter,
                     outgoing && s0.outgoingMessageFooter,
                     outgoing && tasksBesideBubble && s0.outgoingTaskFooter,

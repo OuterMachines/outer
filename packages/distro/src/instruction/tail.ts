@@ -64,7 +64,6 @@ const VolatileInstructionTailItemSchema = Schema.Union([
     kind: Schema.Literal("execution"),
     harness: NonEmptyStringSchema,
     model: NonEmptyStringSchema,
-    selection: NonEmptyStringSchema,
     spaceDefault: Schema.Boolean,
   }),
   Schema.Struct({
@@ -119,7 +118,7 @@ function template(templateId: string): RenderProvenanceSource {
 }
 
 const PERSON_THEN_RULE =
-  "Use the model, reasoning and place the person asked for in their messages; for anything they did not name, use this Space's orchestration rule (.outer/rules/orchestration.md), if it has one."
+  "Honor the person's model, reasoning and Place choices. For the rest, follow .outer/rules/orchestration.md if present."
 
 function listed(values: ReadonlyArray<string>) {
   return values.length === 0 ? "none" : values.join(", ")
@@ -146,13 +145,21 @@ function renderTailItem(item: VolatileInstructionTailItem): TailSegment {
         },
       }),
     ),
-    Match.discriminator("kind")(
-      "budget_state",
-      (item): TailSegment => ({
-        text: `Budget: ${item.modelTokensRemaining ?? "uncapped"} model tokens and ${item.wallClockMsRemaining ?? "uncapped"} ms remain.`,
+    Match.discriminator("kind")("budget_state", (item): TailSegment => {
+      const parts = [
+        ...(item.modelTokensRemaining === undefined
+          ? []
+          : [`${item.modelTokensRemaining} tokens`]),
+        ...(item.wallClockMsRemaining === undefined
+          ? []
+          : [`${item.wallClockMsRemaining} ms`]),
+      ]
+      return {
+        text:
+          parts.length === 0 ? "" : `Budget remaining: ${parts.join(", ")}.`,
         source: template("tail.budget_state"),
-      }),
-    ),
+      }
+    }),
     Match.discriminator("kind")(
       "bound_scope",
       (item): TailSegment => ({
@@ -189,14 +196,7 @@ function renderTailItem(item: VolatileInstructionTailItem): TailSegment {
     Match.discriminator("kind")(
       "execution",
       (item): TailSegment => ({
-        text: [
-          `This Attempt runs on the ${item.harness} harness with the model ${item.model} (execution selection ${item.selection}).`,
-          ...(item.spaceDefault
-            ? [
-                "That is this Space's default, so a Task you create that names no model runs on it too.",
-              ]
-            : []),
-        ].join(" "),
+        text: `Attempt runs on ${item.harness} (${item.model})${item.spaceDefault ? ", Space default" : ""}.`,
         source: template("tail.execution"),
       }),
     ),
@@ -204,17 +204,16 @@ function renderTailItem(item: VolatileInstructionTailItem): TailSegment {
       "agent_harnesses",
       (item): TailSegment => ({
         text: [
-          `This Space's agent can run Tasks on these harnesses: ${item.harnesses.join(", ")}.`,
-          ...item.options.map(
-            (option) =>
-              `On ${option.harness}, "${option.label}" is on: ${option.description}`,
-          ),
           ...(item.harnesses.length === 1
             ? []
             : [
-                "A Task on another harness has that harness's tools, not yours: what your own tools lack may be there.",
+                `Allowed harnesses: ${item.harnesses.join(", ")} (other harnesses expose their own tool sets).`,
               ]),
-          "The models tool lists each harness's models in the form create_task's model takes.",
+          ...item.options.map(
+            (option) =>
+              `On ${option.harness} (${option.label}): ${option.description}`,
+          ),
+          "Use the available model list to choose a model for a child Task.",
         ].join("\n"),
         source: template("tail.agent_harnesses"),
       }),
@@ -223,22 +222,22 @@ function renderTailItem(item: VolatileInstructionTailItem): TailSegment {
       "sent_from_another_space",
       (item): TailSegment => ({
         text: item.modelChosen
-          ? "You were sent here from another Space by a Task that chose the model you run on for this work, so do the work yourself; for anything it left open, use this Space's rules."
-          : `You were sent here from another Space, so you plan this work under this Space's rules. ${PERSON_THEN_RULE} If that differs from what you run on, create one child with those values, give it the whole goal and wait on it; otherwise do the work yourself.`,
+          ? "Another Space chose your model. Do the work yourself under this Space's other rules."
+          : `Plan under this Space's rules. ${PERSON_THEN_RULE} If this requires another selection, delegate the goal to one child and wait. Otherwise do the work yourself.`,
         source: template("tail.sent_from_another_space"),
       }),
     ),
     Match.discriminator("kind")(
       "task_model_choice",
       (): TailSegment => ({
-        text: `${PERSON_THEN_RULE} Make that place the one in use for your own calls with places use.`,
+        text: `${PERSON_THEN_RULE} Name the requested Place on each call that needs it.`,
         source: template("tail.task_model_choice"),
       }),
     ),
     Match.discriminator("kind")(
       "place_rule",
       (): TailSegment => ({
-        text: "When the person or this Space's orchestration rule (.outer/rules/orchestration.md) names a place for this work, make it the one in use with places use.",
+        text: "If the person or .outer/rules/orchestration.md names a Place, specify it on each relevant call.",
         source: template("tail.place_rule"),
       }),
     ),
@@ -246,8 +245,8 @@ function renderTailItem(item: VolatileInstructionTailItem): TailSegment {
       "standing_task",
       (item): TailSegment => ({
         text: item.hasTriggers
-          ? "This is a standing Task that runs each time its triggers fire. End each run with your last message and do not call update_task settle when a run finishes: calling update_task settle permanently ends this Task and stops its triggers. Call update_task settle only if you mean to permanently end it."
-          : "This is a standing Task that stays open across runs. End each turn with your last message and do not call update_task settle when a turn finishes: calling update_task settle permanently ends this Task. Call update_task settle only if you mean to permanently end it.",
+          ? "Standing Task with triggers. End each run with your final message. Settle the Task only to end it permanently and stop its triggers."
+          : "Standing Task. End each turn with your final message. Settle only to end it permanently.",
         source: template("tail.standing_task"),
       }),
     ),

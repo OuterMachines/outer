@@ -1,3 +1,4 @@
+import { CODE_MODE_PROGRAM_TOOL } from "@outer/gate/contracts/task-tools"
 import { pathToFileURL } from "node:url"
 import type {
   ToolProgramLifecycleObserverApi,
@@ -197,6 +198,7 @@ export async function bootstrapExecutionSurface(input: {
     | "attemptId"
     | "processorToolBoundary"
     | "programInput"
+    | "programOperations"
   >
   rawToolInventory: HostToolInventoryEntry[]
   toolExposures?: ToolExposures
@@ -326,6 +328,7 @@ export async function bootstrapExecutionSurface(input: {
   }
   bootstrapInput = {
     ...bootstrapInput,
+    programOperations: input.sandboxInput.programOperations ?? [],
     programInput: () => input.sandboxInput.programInput,
   }
   const result = await definition.bootstrap(bootstrapInput)
@@ -346,17 +349,21 @@ export async function bootstrapExecutionSurface(input: {
     publicToolInventory:
       input.sandboxInput.processorToolBoundary === "none"
         ? []
-        : [
-            ...result.publicToolInventory,
-            ...(callablesOnly
-              ? offered
-              : rawToolInventory.filter(
-                  (entry) =>
-                    (entry.descriptor.exposure === "direct" ||
-                      entry.descriptor.exposure === "search") &&
-                    (entry.descriptor.enabled ?? true),
-                )),
-          ],
+        : result.publicToolInventory.some(
+              (entry) => entry.descriptor.name === CODE_MODE_PROGRAM_TOOL,
+            )
+          ? result.publicToolInventory
+          : [
+              ...result.publicToolInventory,
+              ...(callablesOnly
+                ? offered
+                : rawToolInventory.filter(
+                    (entry) =>
+                      (entry.descriptor.exposure === "direct" ||
+                        entry.descriptor.exposure === "search") &&
+                      (entry.descriptor.enabled ?? true),
+                  )),
+            ],
     runtimeState,
   }
   return dispose ? { ...bootstrapped, dispose } : bootstrapped

@@ -1,7 +1,10 @@
 #!/usr/bin/env bun
 
 import { spawn } from "@outer/process-environment/native"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayTraceSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { Effect } from "effect"
 import crypto from "node:crypto"
 import { createRequire } from "node:module"
@@ -74,6 +77,13 @@ const child = spawn(turboBin, [...MODE_ARGS[mode], ...turboArgs], {
       purpose: "desktop_development",
       managedPlatform: process.env,
       launchDeclaration: {
+        ...gatewayTraceSettings(process.env),
+        OUTER_TRACE_ENVIRONMENT:
+          Object.keys(gatewayTraceSettings(process.env)).length > 0 ||
+          process.env.OTEL_SDK_DISABLED?.trim().toLowerCase() === "true" ||
+          process.env.OTEL_TRACES_EXPORTER?.trim() === "none"
+            ? "true"
+            : undefined,
         OUTER_DESKTOP_BACKEND_MODE: backendMode,
         OUTER_GATEWAY_HOST: gateway.host,
         OUTER_GATEWAY_PORT: `${gateway.port}`,

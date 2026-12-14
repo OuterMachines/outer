@@ -1,3 +1,10 @@
+import { Effect, Record } from "effect"
+import {
+  PAIRED_DEVICE_OPERATIONS,
+  isPersonalDevice,
+} from "#outer/gateway/http/paired-device-operations"
+import { forbidden } from "#outer/gateway/http/responses"
+import type { GatewayRouteHandler } from "#outer/gateway/http/routes/context"
 import type { GatewayApiOperationId } from "@outer/gate/contracts/gateway-api-operations"
 import type { GatewayNonApiRouteId } from "@outer/gate/contracts/gateway-non-api-routes"
 import { makeGatewayRouter } from "#outer/gateway/http/gateway-router"
@@ -57,6 +64,7 @@ import { pairedDeviceOperations } from "#outer/gateway/http/routes/public-apps/d
 import { publicAppEventOperations } from "#outer/gateway/http/routes/public-apps/events"
 import { publicAppFleetSessionOperations } from "#outer/gateway/http/routes/public-apps/fleet-session"
 import { publicAppPairingOperations } from "#outer/gateway/http/routes/public-apps/pairing"
+import { publicAppAgentOperations } from "#outer/gateway/http/routes/public-apps/agents"
 import { publicAppFolderOperations } from "#outer/gateway/http/routes/public-apps/folders"
 import {
   publicAppRuntimeNonApiRoutes,
@@ -130,7 +138,36 @@ import { spacePromptContextOperations } from "#outer/gateway/http/routes/workspa
 import { spaceRetentionOperations } from "#outer/gateway/http/routes/workspace/spaces/retention"
 import { spaceRulesAuthoringOperations } from "#outer/gateway/http/routes/workspace/spaces/rules-authoring"
 
+const deviceHandlers = {
+  ...computerPairingOperations,
+  ...dictationOperations,
+  ...imageOperations,
+  ...sharedSpaceOperations,
+  ...spaceFoldersOperations,
+  ...folderUploadsOperations,
+  ...computerSetupOperations,
+  ...networkOptionsOperations,
+  ...productPluginLifecycleOperations,
+}
+
+const personalDeviceOperations = Record.map(
+  PAIRED_DEVICE_OPERATIONS,
+  (operation): GatewayRouteHandler =>
+    (input) => {
+      if (!isPersonalDevice(input.auth))
+        return Effect.succeed(
+          forbidden(
+            input.request,
+            input.options,
+            "This action requires a paired personal device approved for every Space.",
+          ),
+        )
+      return deviceHandlers[operation](input)
+    },
+)
+
 const GATEWAY_OPERATION_HANDLER_MODULES = [
+  personalDeviceOperations,
   computerPairingOperations,
   authOperations,
   collectiveActivityOperations,
@@ -160,6 +197,7 @@ const GATEWAY_OPERATION_HANDLER_MODULES = [
   publicAppEventOperations,
   publicAppFleetSessionOperations,
   publicAppPairingOperations,
+  publicAppAgentOperations,
   publicAppFolderOperations,
   publicAppRuntimeOperations,
   publicAppSpaceOperations,

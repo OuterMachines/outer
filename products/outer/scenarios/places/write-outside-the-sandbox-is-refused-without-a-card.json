@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[wb]"],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -85,10 +85,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "/tmp/outer-wb-outside.txt",
-              "content": "wb-outside"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "/tmp/outer-wb-outside.txt",
+                "content": "wb-outside"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -159,10 +163,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "temporary/wb-inside.txt",
-              "content": "wb-inside-made"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "temporary/wb-inside.txt",
+                "content": "wb-inside-made"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -208,9 +216,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat temporary/wb-inside.txt"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "cat temporary/wb-inside.txt" },
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -94,7 +94,7 @@
         },
         "match": {
           "messageIncludes": ["[ac]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -117,9 +117,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cd \"$TMPDIR\" && touch places-asked.txt && echo places-unasked && uname -s"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cd \"$TMPDIR\" && touch places-asked.txt && echo places-unasked && uname -s"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -142,7 +146,7 @@
           "$binding": "ac-task"
         },
         "match": {
-          "messageIncludes": ["places-unasked\nDarwin"]
+          "messageIncludes": ["places-unasked\\nDarwin"]
         },
         "timeoutMs": 10000
       },
@@ -188,10 +192,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "touch places-asked.txt && echo places-approved-$(uname -s)",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "touch places-asked.txt && echo places-approved-$(uname -s)",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -84,7 +84,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "sr-found" },
+        "taskId": {
+          "$binding": "sr-found"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -105,28 +107,54 @@
       "id": "sr-found-asks-to-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "sr-found-request" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "sr-found-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "sr-found-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "sr-found" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "sr-found"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "sr-found-answer",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "sr-found-after-settle" },
+        "requestId": {
+          "$binding": "sr-found-after-settle"
+        },
         "actions": [
           {
             "say": "The measured value is quartzfindingone."
@@ -254,9 +282,16 @@
         },
         "actions": [
           {
-            "tool": "search_tasks",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "query": "quartzfindingone"
+              "source": "export default async function main(input) { return tools.tasks.search(input) }",
+              "input": {
+                "query": "quartzfindingone"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

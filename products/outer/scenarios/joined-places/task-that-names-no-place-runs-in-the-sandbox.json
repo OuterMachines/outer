@@ -61,7 +61,7 @@
         },
         "match": {
           "messageIncludes": ["[jn]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -102,9 +102,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jn-$(echo ran)-$(uname -s); pwd"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo jn-$(echo ran)-$(uname -s); pwd" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -158,7 +160,7 @@
           "select": "/data/items",
           "filter": {
             "pointer": "/name",
-            "equals": "bash"
+            "equals": "program_run"
           }
         },
         "pointer": "/0/outputs/result",

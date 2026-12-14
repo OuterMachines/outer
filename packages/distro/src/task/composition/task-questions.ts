@@ -36,6 +36,7 @@ import {
   askQuestion,
   type TaskQuestionDependencies,
 } from "#outer/task/emission/ports"
+import { taskVerbRefusal } from "#outer/task/composition/schema-refusal"
 import type * as Crypto from "@outer/utils/crypto"
 
 export type QuestionSteer = (input: {
@@ -90,7 +91,7 @@ export function sourceAttemptOf(invocation: TaskPublishedToolInvocationInput) {
 }
 
 function refusal(message: string) {
-  return Effect.fail(new Error(message))
+  return taskVerbRefusal(message)
 }
 
 function refuseSecretElsewhere(input: {
@@ -364,7 +365,7 @@ function wakeWithQuestion(input: {
             message,
           }),
           commandKey: questionCommandKey(input.asked.requestTaskId),
-          requestedAt: input.invocation.caller.startedAt,
+          requestedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
         })
         .pipe(
           Effect.as(true),
@@ -490,7 +491,7 @@ export function questionMessageOf(input: {
       .taskConversation({ taskId: input.askingTaskId })
       .pipe(Effect.orElseSucceed(() => []))
     for (const item of items.toReversed()) {
-      if (item.kind !== "message" || item.value.request !== null) continue
+      if (item.kind !== "message") continue
       const requestId = yield* questionAboveRequestId({
         taskId: input.askingTaskId,
         attemptId: item.value.attemptId,
@@ -601,7 +602,7 @@ function askAbove(input: {
 
 function noParent(invocation: TaskPublishedToolInvocationInput) {
   return refusal(
-    `no_parent: Task ${invocation.task.taskId} has no Task above it to ask. Ask the person with send_message's question instead; nothing was asked.`,
+    `no_parent: Task ${invocation.task.taskId} has no Task above it to ask. Ask the person with tools.tasks.sendMessage's question instead; nothing was asked.`,
   )
 }
 
@@ -609,7 +610,7 @@ export function askParent(input: {
   readonly deps: TaskQuestionVerbDependencies
   readonly invocation: TaskPublishedToolInvocationInput
   readonly question: Question
-  readonly beforeWake?: Effect.Effect<void, Error>
+  readonly beforeWake?: (requestTaskId: string) => Effect.Effect<void, Error>
 }): Effect.Effect<
   AskedQuestion & { readonly takenBy: string | undefined },
   Error,
@@ -628,7 +629,8 @@ export function askParent(input: {
       parentTaskId,
     })
     const firstHolder = yield* holderOf(deps, asked.requestTaskId)
-    if (input.beforeWake !== undefined) yield* input.beforeWake
+    if (input.beforeWake !== undefined)
+      yield* input.beforeWake(asked.requestTaskId)
     const takenBy = yield* wakeWithQuestion({
       deps,
       steer,
@@ -645,7 +647,7 @@ export function askParent(input: {
       requestTaskId: asked.requestTaskId,
       fromTaskId: firstHolder?.taskId,
       takenBy,
-      at: invocation.caller.startedAt,
+      at: new Date(yield* Clock.currentTimeMillis).toISOString(),
     })
     return { ...asked, takenBy }
   })
@@ -675,7 +677,7 @@ export function passQuestionUp(input: {
       requestTaskId: received.requestTaskId,
       fromTaskId: invocation.task.taskId,
       takenBy,
-      at: invocation.caller.startedAt,
+      at: new Date(yield* Clock.currentTimeMillis).toISOString(),
     })
     return { ...received, takenBy }
   })

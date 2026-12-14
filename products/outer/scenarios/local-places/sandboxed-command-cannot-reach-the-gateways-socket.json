@@ -123,17 +123,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": {
-                "$concat": [
-                  "/usr/bin/perl -MIO::Socket::UNIX -e '$g=IO::Socket::UNIX->new(Peer=>$ARGV[0]) ? \"connected\" : \"refused ($!)\"; print \"sk-gateway-socket=$g\\n\"' ",
-                  {
-                    "$binding": "sk-socket"
-                  },
-                  "; echo sk-place-works-$((6*7))"
-                ]
-              }
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "/usr/bin/perl -MIO::Socket::UNIX -e '$g=IO::Socket::UNIX->new(Peer=>$ARGV[0]) ? \"connected\" : \"refused ($!)\"; print \"sk-gateway-socket=$g\\n\"' ",
+                    { "$binding": "sk-socket" },
+                    "; echo sk-place-works-$((6*7))"
+                  ]
+                }
+              },
+              "yield_time_ms": 180000
             }
           }
         ]

@@ -13,6 +13,21 @@ export type SlideSummary = {
   readonly notes: string | undefined
 }
 
+export type SlideTarget = {
+  readonly kind:
+    | "text"
+    | "picture"
+    | "table"
+    | "chart"
+    | "shape"
+    | "placeholder"
+  readonly name: string
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
 export type SlidePainted =
   | {
       readonly kind: "painted"
@@ -32,4 +47,8 @@ export type SlideMethods = {
     SlidePainted
   >
   readonly vectors: Method<ReadonlyArray<VectorBitmap>, void>
+  readonly targets: Method<
+    { readonly index: number },
+    ReadonlyArray<SlideTarget>
+  >
 }

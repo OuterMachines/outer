@@ -5,7 +5,10 @@ import {
   RunnerHostCallableInvokePayloadSchema,
   type RunnerHostCallableInvokeResult,
 } from "@outer/services/sandbox"
-import type { PublishedCallable } from "@outer/services/tool"
+import {
+  type PublishedCallable,
+  TOOL_RESULT_MAX_BYTES,
+} from "@outer/services/tool"
 import {
   OuterTaskToolNames,
   outerTaskToolAddress,
@@ -32,7 +35,18 @@ import type {
   RunnerCallableInvocationServiceApi,
 } from "#outer/task/invocation/runtime/runner-rpc-context"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
-import type { TaskShellError } from "#outer/task/errors"
+import { FolderMergeRefused } from "#outer/folders/folder-merge-types"
+import { SpaceSubtreeCommandRefused } from "#outer/spaces/subtree/commands"
+import { formatSchemaIssues } from "#outer/task/composition/schema-refusal"
+import { TaskGraphAdmissionRefused } from "#outer/task/composition/task-graph-admission"
+import {
+  SchedulerPlaceRefusedError,
+  type TaskShellError,
+  TaskQuestionRefusedError,
+  TaskSteeringRefusedError,
+  TaskStopRefusedError,
+  TaskVerbRejection,
+} from "#outer/task/errors"
 import type { TaskCallableInvocationOutput } from "#outer/task/invocation/scheduler-contracts"
 import { credentialTextMaskedExceptIdentifiers } from "#outer/redaction/shared"
 import { redactCredentialTextForModel } from "@outer/utils/credential-text"
@@ -97,8 +111,53 @@ function successResult(input: {
   }
 }
 
+function preMutationTaskRefusal(value: Error):
+  | {
+      readonly reason:
+        | "invalid_arguments"
+        | "processes_running"
+        | "nothing_merged"
+        | "refused"
+      readonly explanation: string
+    }
+  | undefined {
+  if (value instanceof TaskVerbRejection) {
+    return { reason: value.reason, explanation: value.explanation }
+  }
+  if (Schema.isSchemaError(value)) {
+    return {
+      reason: "invalid_arguments",
+      explanation: formatSchemaIssues(value.issue),
+    }
+  }
+  if (
+    value instanceof FolderMergeRefused ||
+    value instanceof SpaceSubtreeCommandRefused ||
+    value instanceof TaskGraphAdmissionRefused ||
+    value instanceof TaskQuestionRefusedError ||
+    value instanceof SchedulerPlaceRefusedError ||
+    value instanceof TaskSteeringRefusedError ||
+    value instanceof TaskStopRefusedError
+  ) {
+    return { reason: "refused", explanation: value.message }
+  }
+  return undefined
+}
+
 function errorDetails(value: unknown): CallableResultDetails | undefined {
-  return Predicate.isError(value) ? {} : resultDetails(value)
+  if (!Predicate.isError(value)) return resultDetails(value)
+  const refused = preMutationTaskRefusal(value)
+  if (refused !== undefined) {
+    return {
+      taskRefusal: {
+        reason: refused.reason,
+        explanation: redactCredentialTextForModel(refused.explanation)
+          .replace(/\s+/g, " ")
+          .slice(0, 800),
+      },
+    }
+  }
+  return {}
 }
 
 function errorResultAt(input: {
@@ -141,8 +200,6 @@ function errorResult(input: {
     details: input.details,
   })
 }
-
-const TOOL_RESULT_MAX_BYTES = 512 * 1024
 
 const InlineImageSchema = Schema.Struct({
   type: Schema.Literal("image"),
@@ -336,6 +393,7 @@ function callableFailure(cause: unknown): Error {
 
 function messageFromCause(cause: unknown): string {
   if (diskIsFull(cause)) return DISK_FULL_REFUSAL
+  if (Schema.isSchemaError(cause)) return formatSchemaIssues(cause.issue)
   return cause instanceof Error ? cause.message : String(cause)
 }
 
@@ -429,6 +487,11 @@ function invokeRuntimeProviderCallable(input: {
     }
     const result = yield* invokePublished({
       live,
+      canPlanJobs:
+        input.context.commandPlanning === true &&
+        !!input.context.jobHost &&
+        !!input.context.jobPhysical &&
+        !!input.context.jobSessionKey,
       callable: input.payload.callable,
       arguments: input.payload.arguments,
       toolCallId: input.payload.toolCallId,

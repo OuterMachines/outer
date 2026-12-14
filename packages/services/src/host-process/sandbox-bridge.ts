@@ -51,12 +51,21 @@ export const SandboxBridgePlanSchema = Schema.Struct({
 })
 export type SandboxBridgePlan = typeof SandboxBridgePlanSchema.Type
 
-const RelayReadySchema = Schema.Struct({ pid: Schema.Int })
+const RelayStartSchema = Schema.Union([
+  Schema.Struct({ pid: Schema.Int }),
+  Schema.Struct({
+    addressInUse: Schema.Struct({
+      address: Schema.NonEmptyString,
+      port: PortSchema,
+    }),
+  }),
+])
 
 export class SandboxBridgeFailed extends Data.TaggedError(
   "SandboxBridgeFailed",
 )<{
   readonly message: string
+  readonly occupiedHostPort?: number
   readonly cause?: unknown
 }> {}
 
@@ -155,6 +164,16 @@ export function runSandboxBridgeRelay(admittedPlan: string | undefined) {
       yield* forward(
         { host: endpoint.address, port: endpoint.port },
         { path: endpoint.socket },
+      ).pipe(
+        Effect.tapError((failure) =>
+          Effect.sync(() => {
+            if (listenRefusalOf(failure.cause) !== "EADDRINUSE") return
+            const { address, port } = endpoint
+            process.stdout.write(
+              `${JSON.stringify({ addressInUse: { address, port } })}\n`,
+            )
+          }),
+        ),
       )
     for (const endpoint of plan.served)
       yield* forward(
@@ -282,7 +301,7 @@ function startBridgeRelay(input: {
       }),
     )
     const ready = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(RelayReadySchema),
+      Schema.fromJsonString(RelayStartSchema),
     )(line).pipe(
       Effect.catch((cause) =>
         Ref.get(diagnostics).pipe(
@@ -297,6 +316,20 @@ function startBridgeRelay(input: {
         ),
       ),
     )
+    if ("addressInUse" in ready) {
+      const { address, port } = ready.addressInUse
+      const host = input.confinement === undefined
+      const served =
+        host &&
+        address === "127.0.0.1" &&
+        input.plan.outbound.some(
+          (entry) => entry.address === address && entry.port === port,
+        )
+      return yield* new SandboxBridgeFailed({
+        message: `The bridge could not listen on ${address}:${port} in the ${host ? "host" : "sandbox"} network: EADDRINUSE.`,
+        ...(served ? { occupiedHostPort: port } : {}),
+      })
+    }
     return {
       holderProcessId: holder.processId,
       relayProcessId: ready.pid,

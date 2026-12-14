@@ -64,12 +64,14 @@ import {
 import {
   Effect,
   Context as EffectContext,
+  Fiber,
   Layer,
   Option,
   Ref,
   Result,
   Schema,
   Semaphore,
+  type Scope,
 } from "effect"
 import { FileSystem } from "effect/FileSystem"
 import { layer as pathLayer } from "effect/Path"
@@ -283,7 +285,7 @@ export function channelForPhysicalResource(
   physical: Omit<PlaceResource, "request">,
   policy: RunnerTransportPolicy,
   placeFault?: Effect.Effect<never, RunnerError>,
-): Effect.Effect<RunnerChannel> {
+): Effect.Effect<RunnerChannel, never, Scope.Scope> {
   return Effect.gen(function* () {
     const bufferedEnvelopes: Array<{
       readonly envelope: ReceivedRunnerEnvelope
@@ -299,6 +301,7 @@ export function channelForPhysicalResource(
     const frameText = new TextDecoder("utf-8", { fatal: true })
     const transportAdmission = makeRunnerTransportAdmission(policy)
     const sendPermit = yield* Semaphore.make(1)
+    const channelScope = yield* Effect.scope
     let sequence = 0
     const currentBindings = () => physical.workspacePathBindings ?? []
     const admitFrames = (frames: ReadonlyArray<Frame>) => {
@@ -508,10 +511,22 @@ export function channelForPhysicalResource(
           )
       })
 
+    const send = (envelope: RunnerEnvelope) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          yield* restore(sendPermit.take(1))
+          const writing = yield* sendFrame(envelope).pipe(
+            Effect.ensuring(sendPermit.release(1)),
+            Effect.interruptible,
+            Effect.forkIn(channelScope, { startImmediately: true }),
+          )
+          return yield* restore(Fiber.join(writing))
+        }),
+      )
+
     return {
       placeQuietForMs: physical.quietForMs,
-      send: (envelope: RunnerEnvelope) =>
-        sendPermit.withPermits(1)(sendFrame(envelope)),
+      send,
       receive: readEnvelope.pipe(
         Effect.tap((received) =>
           Effect.sync(() => {

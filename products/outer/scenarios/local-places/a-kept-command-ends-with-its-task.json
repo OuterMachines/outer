@@ -83,9 +83,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "for i in $(seq 1 240); do echo ended-line-$i; sleep 0.25; done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "for i in $(seq 1 240); do echo ended-line-$i; sleep 0.25; done"
+              },
+              "yield_time_ms": 180000
             }
           }
         ]

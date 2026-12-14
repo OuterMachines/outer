@@ -11,6 +11,7 @@ import {
   type CreationCatalog,
   type CreationResult,
 } from "#creation-data"
+import { makeVolumeFixture } from "#internal/volume-fixture"
 import {
   CLIENT_FIXTURE_SPACES,
   FIXTURE_SPACE_COLORS,
@@ -114,6 +115,7 @@ export const makeCreationFixtureLayer = (
           },
         ],
       ])
+      const volume = makeVolumeFixture()
       const kinds: CreationCatalog["kinds"] = [
         {
           id: "outer.native.managed-file-tree",
@@ -191,12 +193,12 @@ export const makeCreationFixtureLayer = (
                   kinds,
                   computers: [
                     {
-                      computerId: "computer:fixture",
+                      computerId: "computer_fixture",
                       name: "MacBook Pro",
                       thisComputer: true,
                     },
                     {
-                      computerId: "computer:fixture-studio",
+                      computerId: "computer_fixture_studio",
                       name: "Mac Studio",
                       thisComputer: false,
                     },
@@ -288,23 +290,37 @@ export const makeCreationFixtureLayer = (
             }
             if (command.kind === "spaces")
               return { kind: "spaces", spaces: [...spaces] }
+            if (command.kind === "folder-access")
+              return {
+                kind: "failed",
+                failure: {
+                  _tag: "CreationFailure",
+                  message:
+                    "A connected Gateway is required to manage Folder access.",
+                },
+              }
+            if (command.kind === "volume")
+              return { kind: "volume", result: volume.run(command.input) }
             if (command.kind === "account-folders")
               return {
                 kind: "account-folders",
                 list: {
                   spaces: [...spaces],
-                  folders: [...folders].map(([folderId, folder]) => ({
-                    folderId,
-                    displayName: folder.displayName,
-                    kind: folder.kind,
-                    family: "materializable_file_tree",
-                    owned: true,
-                    generation: 1,
-                    spaceIds: folder.spaceIds,
-                    ...(folder.localFolder === undefined
-                      ? {}
-                      : { localFolder: folder.localFolder }),
-                  })),
+                  folders: [
+                    volume.entry(),
+                    ...[...folders].map(([folderId, folder]) => ({
+                      folderId,
+                      displayName: folder.displayName,
+                      kind: folder.kind,
+                      family: "materializable_file_tree",
+                      owned: true,
+                      generation: 1,
+                      spaceIds: folder.spaceIds,
+                      ...(folder.localFolder === undefined
+                        ? {}
+                        : { localFolder: folder.localFolder }),
+                    })),
+                  ],
                 },
               }
             if (command.kind === "attach-folder") {
@@ -356,7 +372,7 @@ export const makeCreationFixtureLayer = (
                 result: {
                   localComputerId:
                     Schema.decodeUnknownSync(ComputerIdSchema)(
-                      "computer:fixture",
+                      "computer_fixture",
                     ),
                   mirrors: [],
                 },
@@ -387,8 +403,10 @@ export const makeCreationFixtureLayer = (
               return { kind: "folder-mirror-unbound", unbound: true }
             if (command.kind === "list-folder-files") {
               const folder = folders.get(command.folderId)
+              const isVolume = command.folderId.startsWith("volume:")
               const writable =
-                folder === undefined || folder.kind === "Managed folder"
+                !isVolume &&
+                (folder === undefined || folder.kind === "Managed folder")
               const query = (command.query ?? "").trim()
               const nodes =
                 query === ""
@@ -410,8 +428,8 @@ export const makeCreationFixtureLayer = (
                       name,
                       kind: node.kind,
                       sizeBytes: node.sizeBytes,
-                      modifiedAt: node.modifiedAt,
                     }
+                    if (!isVolume) entry.modifiedAt = node.modifiedAt
                     if (node.mediaType !== undefined)
                       entry.mediaType = node.mediaType
                     if (node.kind === "dir")
@@ -570,7 +588,7 @@ export const makeCreationFixtureLayer = (
                 kinds.find((kind) => kind.id === command.kindId)?.label ??
                 command.kindId,
               localFolder:
-                command.source?.computerId === "computer:fixture"
+                command.source?.computerId === "computer_fixture"
                   ? command.source.path
                   : undefined,
               spaceIds: command.spaceIds,
@@ -580,7 +598,13 @@ export const makeCreationFixtureLayer = (
               folderId: `folder:${key}`,
               displayName: command.displayName,
             }
-          }),
+          }).pipe(
+            Effect.delay(
+              command.kind === "volume" && command.input.action === "moveAt"
+                ? "700 millis"
+                : 0,
+            ),
+          ),
         ),
       )
     }),

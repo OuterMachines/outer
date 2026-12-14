@@ -15,6 +15,7 @@ import {
 import type { WorkspaceLogicalFolderCapture } from "#services/place/workspace-capture"
 import type { PlaceExecEgress } from "#services/place/host-broker"
 import {
+  ExecutionSurfaceResourceQuantitiesSchema,
   ExecutionSurfaceRuntimePackAvailabilityListSchema,
   ExecutionSurfaceRuntimePackGuestSupplySchema,
   ExecutionSurfaceRuntimePackSupplyBoundarySchema,
@@ -172,6 +173,14 @@ export type PlaceProcessOwner = {
   readonly toolCallId?: string
   readonly command?: string
 }
+
+export type ExecutableStatus = "present" | "absent" | "unknown"
+export type ExecutableLookup = (input: {
+  readonly discoveryScope?: string
+  readonly name: string
+  readonly cwd: string
+  readonly environment: Readonly<Record<string, string>>
+}) => Effect.Effect<ExecutableStatus>
 
 export type PlaceProcessStart = {
   readonly argv: ReadonlyArray<string>
@@ -358,6 +367,11 @@ export type PlaceResource = {
   readonly startReadOnlyProcess?: (
     start: PlaceReadOnlyProcessStart,
   ) => Effect.Effect<PlaceReadOnlyProcess, PlaceError, Scope.Scope>
+  readonly lookupExecutable?: ExecutableLookup
+  readonly verifyJobRenderNode?: (
+    minor: number,
+  ) => Effect.Effect<ExecutableStatus>
+  readonly prepareCommands?: (cwd: string) => Effect.Effect<void, PlaceError>
   readonly startProcess?: (
     start: PlaceProcessStart,
   ) => Effect.Effect<PlaceProcess, PlaceError, Scope.Scope>
@@ -588,6 +602,8 @@ export type PlaceReleaseInput = {
   readonly reason: PlaceError
 }
 
+export const DISPOSABLE_JOB_BROKER = "declared_job:disposable.v1"
+
 export const PlacePreparationInputSchema = Schema.Struct({
   taskId: Schema.NonEmptyString,
   spaceId: Schema.NonEmptyString,
@@ -600,6 +616,12 @@ export const PlacePreparationInputSchema = Schema.Struct({
   networkPosture: ExecutionNetworkPostureSchema,
   placeSize: Schema.optional(PlaceSizeSchema),
   placeDiskBytes: Schema.optional(SpaceVmDiskBytesSchema),
+  disposableJob: Schema.optional(
+    Schema.Struct({
+      reservationId: Schema.NonEmptyString,
+      resources: ExecutionSurfaceResourceQuantitiesSchema,
+    }),
+  ),
   expiresAtEpochMs: Schema.Number.check(
     Schema.isInt(),
     Schema.isGreaterThan(0),

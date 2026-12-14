@@ -4470,12 +4470,10 @@ function makeJujutsuFolderProvider(options: {
             Effect.gen(function* () {
               yield* textCommand({
                 executable: "git",
-                untimed: true,
                 args: ["clone", "--shared", "--no-checkout", custody, root],
               })
               yield* textCommand({
                 executable: "git",
-                untimed: true,
                 cwd: root,
                 args: [
                   "fetch",
@@ -4486,7 +4484,6 @@ function makeJujutsuFolderProvider(options: {
               })
               yield* textCommand({
                 executable: "jj",
-                untimed: true,
                 cwd: root,
                 args: ["git", "init", "--colocate"],
               })

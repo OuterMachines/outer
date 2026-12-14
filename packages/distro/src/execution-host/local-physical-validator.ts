@@ -695,46 +695,22 @@ export function validateLocalPhysicalExecution(input: {
         }),
       )
     }
-    const assurance = executionReceiptAssuranceFacts({
+    return physicalReceiptFromEvidence({
       request,
       profile,
       validatorFingerprint: input.validatorFingerprint,
+      evidenceFingerprint: fingerprint({
+        processId: evidence.processId,
+        birthIdentity,
+        command: plan.command,
+        args: admittedArguments,
+        environmentProjectionDigest: plan.environmentProjection.digest,
+        workspaceLeaseFingerprint:
+          request.workspaceLease?.leaseFingerprint ?? null,
+        recoveryHandle: recovery,
+        preparation: evidence.preparation,
+      }),
     })
-    const receipt: PhysicalExecutionReceipt = {
-      schemaVersion: PHYSICAL_EXECUTION_RECEIPT_SCHEMA_VERSION,
-      receiptId: `physical-receipt:${request.launchId}`,
-      launchId: request.launchId,
-      cellId: request.cellId,
-      provider: request.provider,
-      confinementClass: profile.confinementClass,
-      profileId: profile.profileId,
-      profileFingerprint: profile.profileFingerprint,
-      ...assurance,
-      validatorEvidence: {
-        ...assurance.validatorEvidence,
-        evidenceFingerprint: fingerprint({
-          processId: evidence.processId,
-          birthIdentity,
-          command: plan.command,
-          args: admittedArguments,
-          environmentProjectionDigest: plan.environmentProjection.digest,
-          workspaceLeaseFingerprint:
-            request.workspaceLease?.leaseFingerprint ?? null,
-          recoveryHandle: recovery,
-          preparation: evidence.preparation,
-        }),
-      },
-      claims: executionLaunchReceiptClaims({ request, profile }),
-      custody: "validator_constructed",
-      imageFingerprint: request.imageFingerprint,
-      authorityFingerprint: request.authorityFingerprint,
-      workspaceLeaseFingerprint:
-        request.workspaceLease?.leaseFingerprint ?? null,
-      admissionNonceFingerprint: fingerprint(request.admission.nonce),
-      validatorFingerprint: input.validatorFingerprint,
-      validatedAt: new Date().toISOString(),
-    }
-    return receipt
   }).pipe(
     Effect.mapError((cause) =>
       cause instanceof PlaceError
@@ -746,4 +722,42 @@ export function validateLocalPhysicalExecution(input: {
           }),
     ),
   )
+}
+
+export function physicalReceiptFromEvidence(input: {
+  readonly request: ExecutionCellLaunchRequest
+  readonly profile: PlaceProfile
+  readonly validatorFingerprint: `sha256:${string}`
+  readonly evidenceFingerprint: `sha256:${string}`
+}) {
+  const { request, profile } = input
+  const assurance = executionReceiptAssuranceFacts({
+    request,
+    profile,
+    validatorFingerprint: input.validatorFingerprint,
+  })
+  const receipt: PhysicalExecutionReceipt = {
+    schemaVersion: PHYSICAL_EXECUTION_RECEIPT_SCHEMA_VERSION,
+    receiptId: `physical-receipt:${request.launchId}`,
+    launchId: request.launchId,
+    cellId: request.cellId,
+    provider: request.provider,
+    confinementClass: profile.confinementClass,
+    profileId: profile.profileId,
+    profileFingerprint: profile.profileFingerprint,
+    ...assurance,
+    validatorEvidence: {
+      ...assurance.validatorEvidence,
+      evidenceFingerprint: input.evidenceFingerprint,
+    },
+    claims: executionLaunchReceiptClaims({ request, profile }),
+    custody: "validator_constructed",
+    imageFingerprint: request.imageFingerprint,
+    authorityFingerprint: request.authorityFingerprint,
+    workspaceLeaseFingerprint: request.workspaceLease?.leaseFingerprint ?? null,
+    admissionNonceFingerprint: fingerprint(request.admission.nonce),
+    validatorFingerprint: input.validatorFingerprint,
+    validatedAt: new Date().toISOString(),
+  }
+  return receipt
 }

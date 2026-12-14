@@ -73,7 +73,7 @@
         },
         "match": {
           "messageIncludes": ["[jk]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -96,12 +96,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jk-$(echo ready)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jk-$(echo ready)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -147,12 +149,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "for i in $(seq 1 40); do echo joined-line-$i; sleep 0.25; done; echo joined-$(echo finished)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "for i in $(seq 1 40); do echo joined-line-$i; sleep 0.25; done; echo joined-$(echo finished)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 180000
             }
           }
         ]
@@ -238,7 +242,8 @@
           "joined-line-1\n",
           "joined-line-20\n",
           "joined-line-40\n",
-          "joined-finished\n"
+          "joined-finished\n",
+          "jk-ready"
         ]
       },
       "retain": "/requests/0/occurrences",
@@ -272,6 +277,10 @@
           "expect": {
             "equals": 1
           }
+        },
+        {
+          "pointer": "/requests/0/occurrences/4/count",
+          "expect": { "equals": 1 }
         }
       ]
     },

@@ -1,3 +1,4 @@
+import { clearAttachedBlobs } from "#internal/attachment-blobs"
 import {
   ServedPortRefSchema,
   ServedPortViewSchema,
@@ -82,7 +83,6 @@ import {
   Duration,
   Effect,
   Fiber,
-  Option,
   Queue,
   Random,
   type Redacted,
@@ -145,24 +145,7 @@ export const OuterClientSpaceThreadUnavailable = Schema.TaggedStruct(
 export type OuterClientSpaceThreadUnavailable =
   typeof OuterClientSpaceThreadUnavailable.Type
 
-const attachedBlobs = new Map<string, Blob>()
 const cacheResetCallbacks = new Set<() => void>()
-
-export const rememberAttachedBlob = (source: string, blob: Blob) => {
-  attachedBlobs.set(source, blob)
-  return source
-}
-
-export const forgetAttachedBlob = (source: string) => {
-  if (!attachedBlobs.delete(source)) return
-  if (
-    source.startsWith("blob:") &&
-    typeof URL !== "undefined" &&
-    typeof URL.revokeObjectURL === "function"
-  ) {
-    URL.revokeObjectURL(source)
-  }
-}
 
 export const registerSpaceThreadCacheReset = (reset: () => void) => {
   cacheResetCallbacks.add(reset)
@@ -170,9 +153,6 @@ export const registerSpaceThreadCacheReset = (reset: () => void) => {
     cacheResetCallbacks.delete(reset)
   }
 }
-
-export const attachedBlobOf = (source: string) =>
-  Option.fromUndefinedOr(attachedBlobs.get(source))
 
 type SpaceThreadSendingFile = {
   readonly fileName: string
@@ -1245,6 +1225,30 @@ const showServedPort = (view: ServedPortView, tab: Window | undefined) => {
     window.open(url, "_blank", "noopener,noreferrer")
 }
 
+export const SpaceServedPortResolveAction = Action.define({
+  id: "space-thread.served-port.resolve",
+  input: ServedPortRefSchema,
+  success: ServedPortViewSchema,
+  failure: OuterClientSpaceThreadUnavailable,
+  requires: [OuterClientSpaceThread],
+  concurrency: { policy: "serialize" },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: () => ({ label: "The port could not be reached just now." }),
+  },
+  run: ({ input }) =>
+    Effect.gen(function* () {
+      const spaceThread = yield* OuterClientSpaceThread
+      if (!spaceThread.servedPort)
+        return yield* Effect.fail(spaceThreadUnavailable("thread-unavailable"))
+      return yield* spaceThread.servedPort(input)
+    }),
+})
+
 export const SpaceServedPortOpenAction = Action.define({
   id: "space-thread.served-port.open",
   input: ServedPortRefSchema,
@@ -1929,9 +1933,7 @@ export const rememberedSpaceThreadComposer = (
 ): SpaceThreadComposer | undefined => rememberedComposers.get(space)
 
 export const clearSpaceThreadMemoryCaches = (): void => {
-  for (const source of Array.from(attachedBlobs.keys())) {
-    forgetAttachedBlob(source)
-  }
+  clearAttachedBlobs()
   rememberedSpaceTranscripts.clear()
   rememberedComposers.clear()
   for (const tab of servedPortTabs.values()) {
@@ -2593,7 +2595,7 @@ export const SpaceThreadSendAction = Action.define({
       )
       yield* ViewState.transition(OuterSpaceThreadViewState, {
         version: 1,
-        _tag: input.reopen === undefined ? "send-accepted" : "send-shown",
+        _tag: "send-accepted",
         messageId,
       })
       return { version: 1 as const }

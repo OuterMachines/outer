@@ -3,12 +3,34 @@ import { themeVars as t } from "#theme-vars.stylex"
 
 export const styles = stylex.create({
   root: {
+    position: "relative",
     display: "flex",
     flexDirection: "column",
     flex: 1,
     minHeight: 0,
     minWidth: 0,
     overflow: "hidden",
+  },
+  commentLayer: {
+    position: "absolute",
+    inset: 0,
+    overflow: "hidden",
+    pointerEvents: "none",
+    zIndex: 5,
+  },
+  commentHover: {
+    position: "absolute",
+    borderRadius: 6,
+    borderStyle: "dashed",
+    borderWidth: 1.5,
+    borderColor: t.accentBase,
+    backgroundColor: `color-mix(in srgb, ${t.accentBase} 8%, transparent)`,
+  },
+  commentForm: {
+    pointerEvents: "auto",
+  },
+  picking: {
+    cursor: "crosshair",
   },
   subheader: {
     display: "flex",
@@ -34,6 +56,14 @@ export const styles = stylex.create({
     fontVariantNumeric: "tabular-nums",
     color: t.foregroundBase,
   },
+  pagesFrame: {
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+  },
   pagesScroller: {
     position: "relative",
     flex: 1,
@@ -56,6 +86,9 @@ export const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
+    boxSizing: "border-box",
+    width: "max-content",
+    minWidth: "100%",
     gap: 16,
     padding: "20px 24px",
   },
@@ -63,6 +96,9 @@ export const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
+    boxSizing: "border-box",
+    width: "max-content",
+    minWidth: "100%",
     gap: 14,
     padding: 14,
   },

@@ -26,10 +26,7 @@ const CARRY_ON_TRIES = 3
 const WAKE_POLL_MS = 250
 const WAKE_WAIT_MOST_MS = 120_000
 
-const freeClaimOf = (
-  owner: LeadOwner,
-  of: { readonly taskId: string } | { readonly spaceId: string },
-) =>
+const freeClaimOf = (owner: LeadOwner) =>
   Effect.gen(function* () {
     const connections = yield* LeadConnections
     const here = (yield* (yield* LocalComputerIdentity).current()).computerId
@@ -40,13 +37,7 @@ const freeClaimOf = (
       )
     )
       return NOW
-    const known =
-      "spaceId" in of
-        ? of.spaceId
-        : ((yield* readTaskSpaceId({ taskId: of.taskId }))?.spaceId ??
-          undefined)
-    if (known === undefined) return NOW
-    const ranked = yield* rankHere({ owner, spaceId: known })
+    const ranked = yield* rankHere({ owner })
     if (ranked.rank === 0) return NOW
     const away = yield* Effect.serviceOption(ComputerAway)
     const status =
@@ -78,8 +69,8 @@ export const installFreeClaimRule = Effect.gen(function* () {
         ReturnType<typeof freeClaimOf> | ReturnType<typeof behindOthers>
       >
     >()
-  yield* holders.ruleFreeClaims((owner, of) =>
-    freeClaimOf(owner, of).pipe(
+  yield* holders.ruleFreeClaims((owner) =>
+    freeClaimOf(owner).pipe(
       Effect.catch(() => behindOthers(owner)),
       Effect.provide(context),
       Effect.orElseSucceed(() => NOW),

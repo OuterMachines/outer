@@ -51,6 +51,9 @@ export type TaskPromptToolCatalogResult = Omit<
 }
 
 export type TaskPromptToolCatalogServiceApi = {
+  readonly currentForTask: (
+    input: TaskPromptToolCatalogInput,
+  ) => Effect.Effect<ReadonlyArray<PublishedCallable>, Error>
   readonly listForTaskPrompt: (
     input: TaskPromptToolCatalogInput,
   ) => Effect.Effect<TaskPromptToolCatalogResult, Error>

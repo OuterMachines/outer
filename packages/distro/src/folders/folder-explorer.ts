@@ -1,3 +1,18 @@
+import {
+  listExplorerVolume,
+  readExplorerVolume,
+  volumeExplorerFailure,
+  type VolumeExplorerRequest,
+} from "#outer/folders/volume-explorer"
+import {
+  changeExplorerVolume,
+  type VolumeUpload,
+} from "#outer/folders/volume-explorer-write"
+import {
+  inaccessible,
+  invalid,
+  waitForVolume,
+} from "#outer/folders/volume-storage"
 import * as Fs from "node:fs"
 import * as Path from "node:path"
 import {
@@ -5,6 +20,7 @@ import {
   type OwnerPrincipalRef,
 } from "@outer/gate/contracts/owner-principal"
 import {
+  FOLDER_FILE_MAX_READ_BYTES,
   type FolderFileEntry,
   type FolderFilesListResult,
   type FolderFilesMutateInput,
@@ -23,7 +39,7 @@ import { outerSpaceFolderVersions } from "#outer/database/space-folder-schema"
 import { outerLeadWriteOutbox } from "#outer/lead/records-schema"
 import { pendingFolderVersions } from "#outer/folders/pending-folder-versions"
 import * as Base64 from "effect/encoding/Base64"
-import { Clock, Effect, Option, Result, type Types } from "effect"
+import { Clock, Effect, Option, Result, Stream, type Types } from "effect"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { MessageFileStore } from "#outer/conversation/message-file-store"
 import { taskMessageFileNamed } from "#outer/conversation/message-file-read"
@@ -46,7 +62,6 @@ const MAX_LIST_LIMIT = 1_000
 const HISTORY_VERSIONS_READ = 50
 const MAX_LOCAL_SEARCH_VISITS = 8_000
 const MAX_UPLOAD_TOTAL_BYTES = 64 * 1024 * 1024
-const MAX_READ_FILE_BYTES = 64 * 1024 * 1024
 const DEFAULT_FILE_MODE = 0o644
 const DEFAULT_DIR_MODE = 0o755
 
@@ -567,6 +582,30 @@ const folderCopies = (
   })
 
 export function listFolderFiles(
+  input: FolderRead &
+    VolumeExplorerRequest & {
+      readonly path?: string | undefined
+      readonly query?: string | undefined
+      readonly limit?: number | undefined
+    },
+) {
+  if (!input.folderId.startsWith("volume:"))
+    return listVersionedFolderFiles(input)
+  return listExplorerVolume(
+    {
+      ...input,
+      path: input.path ?? "",
+      query: (input.query ?? "").trim().toLowerCase(),
+      limit: Math.min(
+        MAX_LIST_LIMIT,
+        Math.max(1, input.limit ?? DEFAULT_LIST_LIMIT),
+      ),
+    },
+    inferMediaType,
+  )
+}
+
+function listVersionedFolderFiles(
   input: FolderRead & {
     readonly path?: string | undefined
     readonly query?: string | undefined
@@ -893,6 +932,23 @@ export function listFolderFiles(
 }
 
 export function readFolderFileContent(
+  input: FolderRead &
+    VolumeExplorerRequest & {
+      readonly path: string
+      readonly revision?: string | undefined
+      readonly range?: string | undefined
+    },
+) {
+  return Effect.gen(function* () {
+    if (!input.folderId.startsWith("volume:"))
+      return yield* readVersionedFolderFileContent(input)
+    const name = baseNameOf(input.path)
+    const content = yield* readExplorerVolume(input)
+    return { ...content, name, mediaType: inferMediaType(name) }
+  })
+}
+
+function readVersionedFolderFileContent(
   input: FolderRead & {
     readonly path: string
   },
@@ -946,7 +1002,7 @@ export function readFolderFileContent(
           }),
         )
       }
-      if (entry.byteLength > MAX_READ_FILE_BYTES) {
+      if (entry.byteLength > FOLDER_FILE_MAX_READ_BYTES) {
         return yield* Effect.fail(
           new SpaceFolderError({
             code: "manifest_invalid",
@@ -987,7 +1043,7 @@ export function readFolderFileContent(
         if (!stat.isFile()) {
           throw new Error("not_a_file")
         }
-        if (stat.size > MAX_READ_FILE_BYTES) {
+        if (stat.size > FOLDER_FILE_MAX_READ_BYTES) {
           throw new Error("file_too_large")
         }
         return new Uint8Array(await Fs.promises.readFile(fileDiskPath))
@@ -1059,7 +1115,170 @@ function ensureManagedParentDirs(
   return Effect.void
 }
 
-export function mutateFolderFiles(input: {
+function sourceMessageFile(
+  input: {
+    readonly actor: OwnerPrincipalRef
+    readonly folderId: SpaceFolderId
+    readonly personId: string
+    readonly allowedSpaces?: readonly string[] | undefined
+  },
+  mutation: Extract<FolderFilesMutateInput, { kind: "copy_from_message_file" }>,
+) {
+  return Effect.gen(function* () {
+    const queries = yield* TaskQueryService
+    const visible = yield* viewerVisibleTask({
+      queries,
+      taskId: mutation.taskId,
+      ownerPrincipal: input.actor,
+      reader: { kind: "person", personId: input.personId },
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SpaceFolderError({
+            code: "provider_unavailable",
+            message: "Could not verify access to the source message file.",
+            folderId: input.folderId,
+            cause,
+          }),
+      ),
+    )
+    if (
+      Option.isNone(visible) ||
+      (input.allowedSpaces &&
+        !input.allowedSpaces.includes(visible.value.spaceRef.spaceId))
+    ) {
+      return yield* Effect.fail(
+        new SpaceFolderError({
+          code: "folder_authorization_denied",
+          message: "Source task or file is unavailable.",
+          folderId: input.folderId,
+        }),
+      )
+    }
+    const named = yield* taskMessageFileNamed({
+      reader: { kind: "person", personId: input.personId },
+      task: visible.value,
+      sha256: mutation.sha256,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SpaceFolderError({
+            code: "provider_unavailable",
+            message: "Could not look up the message file.",
+            folderId: input.folderId,
+            cause,
+          }),
+      ),
+    )
+    if (Option.isNone(named)) {
+      return yield* Effect.fail(
+        new SpaceFolderError({
+          code: "managed_path_missing",
+          message: "Source message file was not found.",
+          folderId: input.folderId,
+        }),
+      )
+    }
+    return named.value.file
+  })
+}
+
+export function mutateFolderFiles(
+  input: VolumeExplorerRequest & {
+    readonly personId: string
+    readonly allowedSpaces?: readonly string[] | undefined
+    readonly mutation:
+      | FolderFilesMutateInput
+      | {
+          readonly kind: "stream"
+          readonly generation: number
+          readonly upload: VolumeUpload
+        }
+  },
+) {
+  return Effect.gen(function* () {
+    const { folderId, mutation } = input
+    const badMutation = volumeExplorerFailure(folderId)(invalid)
+    if (!folderId.startsWith("volume:")) {
+      if (
+        mutation.kind === "stream" ||
+        "generation" in mutation ||
+        "operationId" in mutation ||
+        "commitId" in mutation ||
+        "expected" in mutation ||
+        (mutation.kind === "upload" &&
+          mutation.files.some(
+            (file) => "commitId" in file || "expected" in file,
+          ))
+      )
+        return yield* Effect.fail(badMutation)
+      return yield* mutateVersionedFolderFiles({
+        actor: input.actor,
+        personId: input.personId,
+        folderId,
+        mutation,
+      })
+    }
+    if (mutation.kind === "delete")
+      return yield* changeExplorerVolume(input, mutation.generation, mutation)
+    if (mutation.kind === "stream")
+      return yield* changeExplorerVolume(input, mutation.generation, {
+        kind: "publish",
+        uploads: [mutation.upload],
+      })
+    if (
+      mutation.kind !== "upload" &&
+      mutation.kind !== "copy_from_message_file"
+    )
+      return yield* Effect.fail(badMutation)
+    if (
+      mutation.targetDir !== "" &&
+      mutation.targetDir !==
+        (yield* normalizeRelativePath(mutation.targetDir, true, folderId))
+    )
+      return yield* Effect.fail(badMutation)
+    const uploads: VolumeUpload[] = []
+    if (mutation.kind === "copy_from_message_file") {
+      const name = yield* validateSingleName(mutation.name, folderId)
+      const source = sourceMessageFile(input, mutation)
+      const file = yield* source
+      const store = yield* MessageFileStore
+      const context = yield* Effect.context<Effect.Services<typeof source>>()
+      uploads.push({
+        path: joinRelPath(mutation.targetDir, name),
+        commitId: mutation.commitId,
+        expected: mutation.expected,
+        bytes: store.stream(file).pipe(Stream.mapError(() => waitForVolume)),
+        verifySource: source.pipe(
+          Effect.provide(context),
+          Effect.asVoid,
+          Effect.mapError(() => inaccessible),
+        ),
+      })
+    } else {
+      let totalBytes = 0
+      for (const item of mutation.files) {
+        const decoded = Base64.decode(item.dataBase64)
+        if (Result.isFailure(decoded)) return yield* Effect.fail(badMutation)
+        totalBytes += decoded.success.byteLength
+        if (totalBytes > MAX_UPLOAD_TOTAL_BYTES)
+          return yield* Effect.fail(badMutation)
+        uploads.push({
+          path: joinRelPath(mutation.targetDir, item.relativePath),
+          commitId: item.commitId,
+          expected: item.expected,
+          bytes: Stream.make(decoded.success),
+        })
+      }
+    }
+    return yield* changeExplorerVolume(input, mutation.generation, {
+      kind: "publish",
+      uploads,
+    })
+  })
+}
+
+function mutateVersionedFolderFiles(input: {
   readonly actor: OwnerPrincipalRef
   readonly personId: string
   readonly folderId: SpaceFolderId
@@ -1334,58 +1553,9 @@ export function mutateFolderFiles(input: {
         folder.folderId,
       )
       const fileName = yield* validateSingleName(mutation.name, folder.folderId)
-      const queries = yield* TaskQueryService
-      const visible = yield* viewerVisibleTask({
-        queries,
-        taskId: mutation.taskId,
-        ownerPrincipal: input.actor,
-        reader: { kind: "person", personId: input.personId },
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new SpaceFolderError({
-              code: "provider_unavailable",
-              message: "Could not verify access to the source message file.",
-              folderId: folder.folderId,
-              cause,
-            }),
-        ),
-      )
-      if (Option.isNone(visible)) {
-        return yield* Effect.fail(
-          new SpaceFolderError({
-            code: "folder_authorization_denied",
-            message: "Source task or file is unavailable.",
-            folderId: folder.folderId,
-          }),
-        )
-      }
-      const named = yield* taskMessageFileNamed({
-        reader: { kind: "person", personId: input.personId },
-        task: visible.value,
-        sha256: mutation.sha256,
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new SpaceFolderError({
-              code: "provider_unavailable",
-              message: "Could not look up the message file.",
-              folderId: folder.folderId,
-              cause,
-            }),
-        ),
-      )
-      if (Option.isNone(named)) {
-        return yield* Effect.fail(
-          new SpaceFolderError({
-            code: "managed_path_missing",
-            message: "Source message file was not found.",
-            folderId: folder.folderId,
-          }),
-        )
-      }
+      const file = yield* sourceMessageFile(input, mutation)
       const store = yield* MessageFileStore
-      const bytes = yield* store.read(named.value.file).pipe(
+      const bytes = yield* store.read(file).pipe(
         Effect.mapError(
           (cause) =>
             new SpaceFolderError({

@@ -474,6 +474,7 @@ export const chooseLead = (input: {
   readonly heardAt: number
   readonly now: number
   readonly personWaits: boolean
+  readonly manualTakeOver?: boolean
   readonly expect: string | null
   readonly passedOver: ReadonlyArray<string>
   readonly passedOverBeaten?: ReadonlyArray<string>
@@ -545,7 +546,8 @@ export const chooseLead = (input: {
       (one) =>
         one.held !== null &&
         (newerCopy(one.held, input.held) ||
-          (!newerCopy(input.held, one.held) &&
+          (!input.manualTakeOver &&
+            !newerCopy(input.held, one.held) &&
             rank(one.computer) < rank(input.self))),
     )
     .toSorted(
@@ -590,12 +592,14 @@ export const chooseLead = (input: {
       retryMillis: HIGHER_RETRY_MILLIS,
       why: `No computer this computer reaches leads, and ${newestHolder.computer} holds a copy of the owner's feed at least as new as this computer's (revision ${newestHolder.held.revision}${newestHolder.held.term === null ? "" : ` of term ${newestHolder.held.term.term}`}), so it leads first and this computer follows it.`,
     }
-  if (input.personWaits && newest !== null)
+  if ((input.personWaits || input.manualTakeOver) && newest !== null)
     return {
       kind: "lead",
       at: input.now,
       how: "person",
-      why: "A person is waiting on this computer and no lead is in reach.",
+      why: input.manualTakeOver
+        ? "The person took over as lead on this computer."
+        : "A person is waiting on this computer and no lead is in reach.",
     }
   const above = reached
     .filter(

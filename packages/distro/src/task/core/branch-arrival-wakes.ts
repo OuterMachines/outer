@@ -25,7 +25,7 @@ function branchArrivalText(input: {
     input.paths.length === 0
       ? ""
       : `: ${input.paths.map((path) => `${input.folder}/${path}`).join(", ")}`
-  return `Task ${input.childTaskId} merged its changes in ${input.folder} into your branch, which its own branch started from${named}. They count as your unmerged changes now. If you have ${input.folder} checked out, bring them into your copy with task_files pull; then merge them on with task_files merge, or throw them away with task_files restore and to "base".`
+  return `Task ${input.childTaskId} merged its changes in ${input.folder} into your branch, which its own branch started from${named}. They count as your unmerged changes now. If you have ${input.folder} checked out, bring them into your copy with tools.files.task pull; then merge them on with tools.files.task merge, or throw them away with tools.files.task restore and to "base".`
 }
 
 export const startBranchArrivalWakes = Effect.gen(function* () {

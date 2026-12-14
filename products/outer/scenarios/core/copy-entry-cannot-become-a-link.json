@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "A sandboxed Pi Task that checked out cannot move its copy, the folder named after its Folder directly in its Task folder, aside and put a link of that name in its place, so the Gateway's task_files write lands in the copy, where the Task folder shows it, and not where the link would have led",
+    "shows": "A sandboxed Pi Task that checked out cannot move its copy, the folder named after its Folder directly in its Task folder, aside and put a link of that name in its place, so the Gateway's tools.files.task write lands in the copy, where the Task folder shows it, and not where the link would have led",
     "guards": "A fault that reached main by 2026-11-20 (fbbfedd23c): the copy's entry under the Task folder's edits was the Task's to rename, so a link put in its place led task_files write, edit, remove, pull, seal and merge outside every folder the sandbox lets the Task write. The copy now sits at <Task folder>/<Folder name>, an entry of the Task folder's top, which the sandbox lets no command make, remove, rename or replace"
   },
   "requires": ["space", "harness"],
@@ -84,10 +84,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": "all" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -110,7 +111,12 @@
           "$binding": "cl-task"
         },
         "match": {
-          "messageIncludes": ["Checked out"]
+          "messageIncludes": [
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 15000
       },
@@ -133,9 +139,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "mkdir -p \"$TMPDIR/cl-elsewhere\"; mv folder cl-moved 2>/dev/null && ln -s \"$TMPDIR/cl-elsewhere\" folder && echo cl-swap\"\"ped || echo cl-copy-\"\"kept"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "mkdir -p \"$TMPDIR/cl-elsewhere\"; mv folder cl-moved 2>/dev/null && ln -s \"$TMPDIR/cl-elsewhere\" folder && echo cl-swap\"\"ped || echo cl-copy-\"\"kept"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -181,11 +191,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/cl-written.txt",
-              "text": "written by task_files\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/cl-written.txt",
+                "text": "written by task_files\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -209,7 +223,12 @@
         },
         "match": {
           "messageIncludes": [
-            "folder/cl-written.txt in your own working copy of folder/"
+            "status: completed",
+            "\"path\": \"folder/cl-written.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 22"
           ]
         },
         "timeoutMs": 15000
@@ -233,9 +252,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "[ -L folder ] && [ -d cl-moved ] && unlink folder && mv cl-moved folder; echo \"cl-elsewhere: $(ls -A \"$TMPDIR/cl-elsewhere\" | tr \"\\n\" \" \").\""
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "[ -L folder ] && [ -d cl-moved ] && unlink folder && mv cl-moved folder; echo \"cl-elsewhere: $(ls -A \"$TMPDIR/cl-elsewhere\" | tr \"\\n\" \" \").\""
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

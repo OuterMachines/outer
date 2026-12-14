@@ -120,6 +120,77 @@ run places. Each `PlaceProfile` states its `confinementClass`,
 `recoverySupport` and `validatorRequirement`. Run `runPlaceConformance` with a
 `PlaceConformanceFixture` against the provider before advertising a profile.
 
+#### Disposable commands on a Place
+
+A Place driver can provide a fresh Linux guest for a declared command.
+The Gateway selects the Place, checks authority, reserves resources, transfers
+declared files, validates execution evidence and owns cancellation and
+publication. The driver can boot an image, restore a clean snapshot or branch
+prepared state.
+
+Include `DISPOSABLE_JOB_BROKER` (`declared_job:disposable.v1`) in the
+profile’s sorted, unique `placeCapabilities.brokers`. Advertise a Linux guest,
+a compatible Outer exec server and runtime target, a `kernel_local` validator
+independent of the provider, `isolated_cell`, `packet_only` and `place_owned`.
+The profile must deny direct network access, enforce its filesystem profile
+and resource limits, and authenticate the local transport. Only advertise the
+broker when the installed driver implements all of these steps.
+
+1. Read `preparation.disposableJob` in `capacity` and `prepare.boot`. Its
+   `reservationId` names one execution. Its `resources` and the preparation
+   deadline bound the work. The Task ID identifies the owner and does not
+   authorize access to the Task’s workspace.
+2. Report a positive charge in `units` against a consistent `limit` shared by
+   the provider’s jobs, running Places and spares on this computer. `active`
+   can also cap the number of instances. The Gateway checks this budget when
+   acquiring the lease. CPU, memory and storage reservations describe the
+   full logical request. At admission the worker sums the CPU and memory
+   reserved by active declared jobs across all providers on that computer.
+   An elastic provider may count shared pages once in its own budget if it
+   independently enforces the aggregate budget and each guest ceiling.
+   Account for private writes, growth and overhead. Current resident memory
+   alone gives no guarantee that a job will fit.
+3. Start with private writable state, no previous job data, no host or Task
+   mounts, no credentials and no external network device. Use the reservation
+   ID as the fresh dial-in `instanceKey`. Connect the supplied exec server
+   through that instance’s local relay. Set setup to `ready`. On
+   `prepare.take`, return the live `instanceId`, environment digest,
+   recovery handle and the reservation ID in `PlaceDriverPrepared.disposableJob`.
+   Never hand over a running Task runtime. If the guest uses a forwarded
+   Unix socket, ask for `jobSocket: true` in `host.dialIn` and forward the
+   returned `jobSocketPath` to that guest alone. Give the exec server the
+   instance credential over private input and use `relaySocketPath` for the
+   prepared endpoint. A driver needing a control socket can use
+   `placeDriverControlSocketName(instanceId)` in the notification socket
+   directory. If a local process exclusively hosts the guest, call
+   `host.dialInLaunched({ instanceId, processId })` as soon as it starts.
+   Outer records the process birth identity so it can confirm exit after a
+   restart. Never register a shared daemon or the driver itself.
+4. Keep the guest available until close or expiry. Handle `prepare.abort`,
+   `close`, `release` and worker loss by stopping the instance and discarding
+   its writable state. A job cannot return to the Task, remain as a spare or
+   resume another command. Cleanup must tolerate duplicate delivery. Only
+   acknowledge close once the environment has been retired. The worker holds
+   the capacity lease until it can confirm retirement. An unconfirmed stop
+   leaves the receipt in `needs_review` and publishes nothing.
+
+The guest needs a private writable `/workspace`, support for the exec
+server’s Linux isolation primitives and system tools on
+`/usr/local/bin:/usr/bin:/bin`. The worker checks the supplied binary,
+challenges the guest, verifies the executable under the command identity
+and transfers only declared files. No idle guest boots for discovery.
+A cold image has unknown executable availability. Select the Place explicitly
+to verify the command in the fresh guest. A running Task, its setup and its
+Runtime Packs do not prove what a new guest contains. Version 1 refuses
+mandatory Runtime Packs in a disposable guest.
+
+A Place’s devices describe what its environment can use. They do not grant
+access. A GPU needs owner authorization, a trusted inventory for the specific
+profile and a live capacity check. The current adapter verifies Linux host
+render devices. A guest needs its own discovery and launch-time device
+validation before it can offer a GPU. A required GPU fails closed and a
+preference permits a CPU fallback.
+
 ### Credentials
 
 A provider's runtime context holds `credentialRefs`, which say whether an

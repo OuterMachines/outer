@@ -106,6 +106,15 @@ function sectionLines(
         `[${item.authoredAt}] message from ${item.taskId}`,
         item.text ?? item.summary,
       ]
+    case "reaction": {
+      const verb = item.action === "add" ? "reacted" : "removed reaction"
+      const actor =
+        item.person === undefined ? item.taskId : item.person.contextIdentityId
+      return [
+        `[${item.authoredAt}] reaction from ${actor}`,
+        `${verb} ${item.emoji} on ${item.messageId}`,
+      ]
+    }
     case "model_call":
       return [
         `[${item.authoredAt}] model`,
@@ -135,6 +144,7 @@ function sectionKind(
     case "turn":
       return "turn"
     case "message":
+    case "reaction":
       return "message"
     case "model_call":
       return "reply"

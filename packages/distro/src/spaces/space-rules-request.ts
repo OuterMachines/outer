@@ -275,7 +275,7 @@ export function requestSpaceRulesChangeFor(
       asker?.administers === true
         ? {
             rules: proposed,
-            refused: { plugins: [], agent: false, managerComputers: false },
+            refused: { plugins: [], agent: false },
           }
         : withoutOwnerOnlyChanges({
             before: current?.file ?? null,

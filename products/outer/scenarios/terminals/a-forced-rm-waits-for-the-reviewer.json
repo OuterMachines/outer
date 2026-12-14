@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "terminals",
-    "shows": "Under Approve for me, rm -rf typed at a terminal's prompt is judged as bash judges it: it waits for the Space's reviewer, nothing is removed until the reviewer allows it, and then it runs"
+    "shows": "Under Approve for me, rm -rf on a folder outside temporary/ typed at a terminal's prompt is judged as bash judges it: it waits for the Space's reviewer, nothing is removed until the reviewer allows it, and then it runs"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -132,9 +132,53 @@
         },
         "match": {
           "messageIncludes": ["[arm]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "arm-checkout",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "arm-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/checkout/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "arm-checked-out",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "arm-task"
+        },
+        "match": {
+          "messageIncludes": ["[arm]"]
+        },
+        "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -151,13 +195,17 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "arm-request"
+          "$binding": "arm-checked-out"
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "mkdir -p temporary/arm-dir && touch temporary/arm-dir/kept && echo arm-made"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "mkdir -p folder/arm-dir && touch folder/arm-dir/kept && echo arm-made"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -203,9 +251,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rm' })); store('rm', id(out[0])); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rm'), text: \"rm -rf temporary/arm-dir\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'rm' })); store('rm', id(out[0])); await call('typed', () => tools.terminals.terminal_send({ terminal: load('rm'), text: \"rm -rf folder/arm-dir\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -228,7 +277,7 @@
           "messageIncludes": [
             "Review this request before it reaches the person",
             "[arm]",
-            "rm -rf temporary/arm-dir"
+            "rm -rf folder/arm-dir"
           ]
         },
         "timeoutMs": 15000
@@ -251,7 +300,7 @@
         "taskId": {
           "$binding": "arm-task"
         },
-        "path": "temporary/arm-dir/kept",
+        "path": "folder/arm-dir/kept",
         "exists": true
       },
       "assert": [
@@ -319,7 +368,7 @@
         "taskId": {
           "$binding": "arm-task"
         },
-        "path": "temporary/arm-dir/kept",
+        "path": "folder/arm-dir/kept",
         "exists": false
       },
       "assert": [

@@ -9,18 +9,10 @@ import { ChildProcess } from "effect/process"
 import { loadavg } from "node:os"
 import * as BunServices from "@outer/utils/bun-services"
 import { writeConvergenceJourneys } from "#outer-product-scenario/task-convergence/workload"
+import { SANDBOX_DOWNLOAD_HOSTS } from "#outer-product-scenario/sandbox-download-hosts"
 
 const PACKAGE_DOWNLOAD_HOSTS = [
-  {
-    host: "storage.googleapis.com",
-    reason:
-      "A sandboxed Task's session waits for the browser plugin's Chrome headless shell runtime pack, which downloads from Chrome for Testing here, and a test root holds no packs of its own.",
-  },
-  {
-    host: "registry.npmjs.org",
-    reason:
-      "A sandboxed Task's session waits for the terminals plugin's ghostty-web runtime pack, which downloads from the npm registry here, and a test root holds no packs of its own.",
-  },
+  ...SANDBOX_DOWNLOAD_HOSTS,
   {
     host: "ports.ubuntu.com",
     reason:

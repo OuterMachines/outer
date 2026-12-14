@@ -37,12 +37,22 @@ export const APP_SETTINGS_FIXTURE_RECORD: AppSettingsRecord = decodeRecord({
   updateChannels: ["stable", "beta", "local"],
   updates: { currentVersion: "0.42.0", status: "up-to-date" },
   releaseServer: { address: "http://127.0.0.1:47100/" },
+  developer: {
+    enabled: false,
+    exportTraces: false,
+    endpoint: "",
+    protocol: "http/protobuf",
+    host: "desktop",
+    revision: "",
+    hasToken: false,
+  },
   commandLine: { onPath: false },
   resetData: {},
 })
 
 const definedEntries = ({
   releaseServerAddress: _releaseServerAddress,
+  developer: _developer,
   ...patch
 }: AppSettingsGeneralPatch): Partial<AppSettingsRecord["general"]> =>
   Schema.decodeUnknownSync(AppSettingsGeneralPatchSchema)(
@@ -114,7 +124,23 @@ export const makeAppSettingsFixtureLayer = (
           record = {
             ...record,
             general: { ...record.general, ...definedEntries(patch) },
-            ...(releaseServer === undefined ? {} : { releaseServer }),
+          }
+          if (releaseServer !== undefined) record = { ...record, releaseServer }
+          if (patch.developer && record.developer) {
+            const { bearerToken, ...developer } = patch.developer
+            record = {
+              ...record,
+              developer: {
+                ...developer,
+                host: record.developer.host,
+                revision: String(Number(record.developer.revision) + 1),
+                hasToken:
+                  bearerToken === undefined
+                    ? record.developer.hasToken &&
+                      developer.endpoint === record.developer.endpoint
+                    : bearerToken !== null,
+              },
+            }
           }
           yield* publishRecord()
         }),

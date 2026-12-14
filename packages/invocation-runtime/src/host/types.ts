@@ -1,4 +1,3 @@
-import type { PlaceInUse } from "#runner-host/place-in-use"
 import type { ModelTransportEndpointScope } from "@outer/invocation-runtime/host/model-transport-endpoint"
 import type { AttemptLlmHost } from "@outer/invocation-runtime/host/llm-host"
 import type {
@@ -47,8 +46,8 @@ export interface HostSessionState {
   readonly programReadOnlyCommand: (
     request: RunnerReadOnlyCommand,
   ) => Promise<RunnerReadOnlyCommandResult>
+  readonly steerForeground: () => void
   readonly programPlaceHost: ProgramPlaceHost
-  readonly placeInUse: PlaceInUse
   readonly executionSurfaceHostControl?: ToolProgramHostControlServiceApi
   normalizedThreadPrompt?: ThreadPromptContext
   readonly model: RunnerModel | undefined

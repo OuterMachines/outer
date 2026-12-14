@@ -1,7 +1,10 @@
 import { DESKTOP_SHELL_BRIDGE_GLOBAL } from "@outer/client/desktop-shell-contract"
 import { contextBridge, ipcRenderer } from "electron"
 import { Effect } from "effect"
-import { desktopShellBridge } from "@main/desktop-shell-preload"
+import {
+  desktopBrowserPreviewBridge,
+  desktopShellBridge,
+} from "@main/desktop-shell-preload"
 import { installStartupAppearance } from "@/shared/startup-appearance"
 import {
   installStartupAccent,
@@ -30,4 +33,7 @@ Effect.runSync(
   ),
 )
 
-contextBridge.exposeInMainWorld(DESKTOP_SHELL_BRIDGE_GLOBAL, desktopShellBridge)
+contextBridge.exposeInMainWorld(DESKTOP_SHELL_BRIDGE_GLOBAL, {
+  ...desktopShellBridge,
+  browserPreview: desktopBrowserPreviewBridge,
+})

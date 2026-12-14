@@ -5,7 +5,7 @@ export const styles = stylex.create({
   card: {
     display: "flex",
     flexDirection: "column",
-    width: 560,
+    width: "100%",
     maxWidth: "100%",
     boxSizing: "border-box",
     padding: 4,

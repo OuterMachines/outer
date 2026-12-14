@@ -1,3 +1,4 @@
+import { folderMentionHandle } from "@outer/gate/contracts/folder-upload"
 import { Schema } from "effect"
 import { GatewayNonEmptyStringSchema } from "@outer/gate/contracts/common"
 import {
@@ -59,3 +60,48 @@ export type AccountFolders = Schema.Schema.Type<typeof AccountFoldersSchema>
 
 export const folderNameKey = (displayName: string) =>
   displayName.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US")
+
+export function renameAccountFolder(
+  inventory: AccountFolders,
+  folderId: string,
+  name: string,
+) {
+  const displayName = name.trim()
+  if (!displayName) return { error: "Enter a folder name." } as const
+  const line = inventory.folders.find((entry) => entry.folderId === folderId)
+  if (!line?.owned)
+    return { error: "Only a folder you own can be renamed." } as const
+  if (line.preparation)
+    return {
+      error: `${line.displayName} is still being made. Rename it once it is ready.`,
+    } as const
+  if (line.displayName === displayName) return { inventory } as const
+  const key = folderNameKey(displayName)
+  const others = inventory.folders.filter(
+    (entry) => entry.folderId !== folderId,
+  )
+  const taken = others.find(
+    (entry) =>
+      entry.owned &&
+      entry.preparation?.state !== "failed" &&
+      folderNameKey(entry.displayName) === key,
+  )
+  if (taken)
+    return {
+      error: `You already have a folder named ${taken.displayName}. Choose another name.`,
+    } as const
+  const mentionHandle =
+    folderNameKey(line.displayName) === key
+      ? line.mentionHandle
+      : folderMentionHandle(
+          displayName,
+          others.map((entry) => entry.mentionHandle),
+        )
+  return {
+    inventory: {
+      folders: inventory.folders.map((entry) =>
+        entry === line ? { ...entry, displayName, mentionHandle } : entry,
+      ),
+    },
+  } as const
+}

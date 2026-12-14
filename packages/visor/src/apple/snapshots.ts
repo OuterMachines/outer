@@ -249,6 +249,8 @@ const sealNotVerified = () =>
       "The helper did not verify the files it staged for the pack cache in time.",
   })
 
+export const APPLE_VIRTUALIZATION_SEAL_TIMEOUT_MS = 120_000
+
 export const awaitAppleVirtualizationSeal = <E, R>(
   seal: Effect.Effect<AppleVirtualizationAcceptedResult, E, R>,
 ) =>
@@ -258,7 +260,7 @@ export const awaitAppleVirtualizationSeal = <E, R>(
       schedule: Schedule.spaced("200 millis"),
     }),
     Effect.timeoutOrElse({
-      duration: "2 minutes",
+      duration: Duration.millis(APPLE_VIRTUALIZATION_SEAL_TIMEOUT_MS),
       orElse: () => Effect.fail(sealNotVerified()),
     }),
     Effect.filterOrFail(isAppleVirtualizationSealed, sealNotVerified),
@@ -283,6 +285,12 @@ export interface AppleVirtualizationPackCacheApi {
   readonly beginMachineSave: (
     identity: AppleVirtualizationMachineSaveIdentity,
   ) => Effect.Effect<Effect.Effect<void>, AppleVirtualizationPackCacheError>
+  readonly tryBeginMachineSave: (
+    identity: AppleVirtualizationMachineSaveIdentity,
+  ) => Effect.Effect<
+    Option.Option<Effect.Effect<void>>,
+    AppleVirtualizationPackCacheError
+  >
   readonly resolveMachine: (
     identity: AppleVirtualizationMachineSaveIdentity,
     options?: { readonly awaitSavingMs?: number },
@@ -360,14 +368,18 @@ export const makeAppleVirtualizationPackCache = (input: {
     )
     const beginMachineSave = (
       identity: AppleVirtualizationMachineSaveIdentity,
+      onlyIfIdle: boolean,
     ) =>
       Effect.gen(function* () {
         const ref = yield* appleVirtualizationMachineSaveRef(identity)
         const done = yield* Deferred.make<void>()
-        yield* Ref.update(savesInFlight, (current) =>
-          new Map(current).set(ref, [...(current.get(ref) ?? []), done]),
-        )
-        return Ref.update(savesInFlight, (current) => {
+        const started = yield* Ref.modify(savesInFlight, (current) => {
+          const pending = current.get(ref) ?? []
+          if (onlyIfIdle && pending.length > 0) return [false, current]
+          return [true, new Map(current).set(ref, [...pending, done])]
+        })
+        if (!started) return Option.none<Effect.Effect<void>>()
+        const ended = Ref.update(savesInFlight, (current) => {
           const next = new Map(current)
           const left = (current.get(ref) ?? []).filter(
             (pending) => pending !== done,
@@ -378,7 +390,9 @@ export const makeAppleVirtualizationPackCache = (input: {
         }).pipe(
           Effect.andThen(Deferred.succeed(done, undefined)),
           Effect.asVoid,
+          Effect.uninterruptible,
         )
+        return Option.some(ended)
       }).pipe(
         Effect.mapError(
           () =>
@@ -999,7 +1013,9 @@ export const makeAppleVirtualizationPackCache = (input: {
         resolve(identity).pipe(Effect.provideService(FileSystem, fs)),
       stage,
       publish: (input_) => provided(publish(input_)),
-      beginMachineSave: (identity) => beginMachineSave(identity),
+      beginMachineSave: (identity) =>
+        beginMachineSave(identity, false).pipe(Effect.map(Option.getOrThrow)),
+      tryBeginMachineSave: (identity) => beginMachineSave(identity, true),
       resolveMachine: (identity, options) =>
         resolveMachine(identity, options).pipe(
           Effect.provideService(FileSystem, fs),

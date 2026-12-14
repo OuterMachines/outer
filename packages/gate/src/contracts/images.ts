@@ -63,7 +63,7 @@ export const McpImageRequestSchema = Schema.Struct({
 }).annotate({
   identifier: "McpImageRequest",
   description:
-    "A plugin MCP server's request, while it answers one tool call, to make one image with the calling Task's Space's image service, from a prompt and up to five reference images. The Gateway reads each reference image at its path, absolute or relative to the Task's folder, in the Task's folder in the named place, or, when none is named, in the Task's folder where its Attempt runs and then in its place in use, never following a link, and writes the image under .outer/files/ in the Task's folder where its Attempt runs. The call id names the call in flight, so the Gateway reads, makes and writes as that call's Task and its person; the request never names a service, a Space or a person.",
+    "A plugin MCP server can request one image from the Task’s Space with a prompt and up to five reference images. Paths are absolute or relative to the Task folder. The Gateway looks in the named Place. If none is named, it checks the folder where the Attempt runs and then the selected Place. It never follows links. It saves the image under .outer/files/ where the Attempt runs. The active call ID identifies the Task and person. The request cannot select a Space, person or service.",
 })
 export type McpImageRequest = Schema.Schema.Type<typeof McpImageRequestSchema>
 

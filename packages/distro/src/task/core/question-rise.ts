@@ -132,7 +132,7 @@ function questionMessageLines(message: QuestionMessage | undefined) {
     ...(files === ""
       ? []
       : [
-          `Its message with the question carries files the person sees only if you attach them to your own send_message files when you pass the question on: ${files}.`,
+          `Its message with the question carries files the person sees only if you attach them to your own tools.tasks.sendMessage files when you pass the question on (embed them inline in text with ![caption](attachment:<filename>), :::compare[Title], or ![name](artifact:<filename>) so the update and passed-on card render together as one composed card): ${files}.`,
         ]),
   ]
 }
@@ -150,8 +150,8 @@ export function questionTurnText(input: {
     "Fields:",
     ...input.question.fields.map(fieldLine),
     ...questionMessageLines(input.message),
-    `Answer it yourself only if you know the answer: update_task with action "settle", taskId "${input.requestTaskId}" and answer {"values": {<field id>: <value>}}, where a choice's value is a list of its option ids and a text's value is a string.`,
-    `Otherwise pass it on unchanged, by reference, never retyped: with create_task, question {"passOn": "${input.requestTaskId}"}, it goes up to the Task above you; with no Task above you, show it to the person with send_message, question {"passOn": "${input.requestTaskId}"} and one line of context as its text. The person sees it only once you show it.`,
+    `Answer it yourself only if you know the answer: tools.tasks.update with action "settle", taskId "${input.requestTaskId}" and answer {"values": {<field id>: <value>}}, where a choice's value is a list of its option ids and a text's value is a string.`,
+    `Otherwise pass it on unchanged, by reference, never retyped: with tools.tasks.create, question {"passOn": "${input.requestTaskId}"}, it goes up to the Task above you; with no Task above you, show it to the person with tools.tasks.sendMessage, question {"passOn": "${input.requestTaskId}"} and your context (with any attached files embedded inline in text; the passed-on card docks at the bottom of your message). The person sees it only once you show it.`,
     "If you end your turn without answering it or passing it on, it goes on as it is, unless a question of your own to the person is open: then it waits for that answer, so one question of yours may cover several. Either way the answer goes straight to the Task that asked: you are told when it is answered and do not relay it.",
   ].join("\n")
 }

@@ -90,6 +90,7 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
     requireFolderRow,
     ownFolder,
     folderSharingOf,
+    assertLegacyAttachment,
     attachedFolders,
     attachmentCandidates,
     attachedOf,
@@ -507,7 +508,11 @@ export function makeRepositoryFolders(scope: RepositoryBindingsScope) {
             continue
           }
           const attached = yield* folderSharingOf(folderId).pipe(
-            Effect.map((sharing) => sharing.attachedTo(input.spaceId)),
+            Effect.flatMap((sharing) =>
+              assertLegacyAttachment(input.spaceId, sharing.row).pipe(
+                Effect.as(sharing.attachedTo(input.spaceId)),
+              ),
+            ),
             Effect.orElseSucceed(() => false),
           )
           if (!attached) {

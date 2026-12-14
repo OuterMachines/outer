@@ -527,11 +527,11 @@ function taskDefaultPlace(taskId: string) {
     const places = yield* Effect.serviceOption(TaskPlaces)
     const place = Option.isNone(places)
       ? undefined
-      : yield* places.value.placeInUseQuiet(taskId)
+      : yield* places.value.defaultPlace(taskId)
     if (place === undefined)
       return yield* Effect.fail(
         new Error(
-          "This Task has no place in use to read the file from; name one with place.",
+          "This Task has no default Place to read the file from; name one with place.",
         ),
       )
     return place

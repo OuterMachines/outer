@@ -1,9 +1,12 @@
 import {
+  dynamicSourceSegments,
+  dynamicCallableName,
+} from "#outer/apps/dynamic-tool-identity"
+import {
   type McpToolAnnotationHints,
   mcpToolAnnotations,
 } from "@outer/gate/contracts/callable-admission"
 import {
-  type OuterAddressOrigin,
   type GatewayRecord,
   outerCallableAddress,
   renderOuterAddress,
@@ -99,55 +102,6 @@ function dynamicToolResultSchema(input: {
   }
 }
 
-function addressSegment(value: string, fallback: string): string {
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9._~:@+-]+/g, "-")
-    .replaceAll(/-+/g, "-")
-    .replaceAll(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
-  return normalized || fallback
-}
-
-function callableNameSegment(value: string, fallback: string): string {
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9._-]+/g, "-")
-    .replaceAll(/-+/g, "-")
-    .replaceAll(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
-  return normalized || fallback
-}
-
-function callableAddressName(input: {
-  readonly sourceKind: DynamicToolSourceKind
-  readonly sourceId: string
-  readonly toolName: string
-}): string {
-  const prefix = input.sourceKind === "app_socket_provider" ? "app-tool" : "mcp"
-  return [
-    prefix,
-    callableNameSegment(input.sourceId, "source"),
-    callableNameSegment(input.toolName, "tool"),
-  ].join(".")
-}
-
-function sourceAddress(input: {
-  readonly origin: OuterAddressOrigin
-  readonly sourceKind: DynamicToolSourceKind
-  readonly sourceId: string
-}) {
-  const sourceKindSegment =
-    input.sourceKind === "app_socket_provider"
-      ? "app-socket-provider"
-      : "mcp-server"
-  return renderOuterAddress(input.origin, [
-    "dynamic-sources",
-    sourceKindSegment,
-    addressSegment(input.sourceId, "source"),
-  ])
-}
-
 export function publishedCallablesForDynamicToolSource(input: {
   readonly personId: string
   readonly spaceSlug: string
@@ -160,21 +114,17 @@ export function publishedCallablesForDynamicToolSource(input: {
   readonly tools: ReadonlyArray<DynamicToolDefinition>
 }): ReadonlyArray<PublishedCallable> {
   const origin = { identity: input.personId, space: input.spaceSlug }
-  const resolvedSourceAddress = sourceAddress({
-    origin,
-    sourceKind: input.sourceKind,
-    sourceId: input.sourceId,
-  })
+  const group = input.sourceKind === "mcp_server" ? "mcp" : "app"
+  const resolvedSourceAddress = renderOuterAddress(origin, [
+    "dynamic-sources",
+    ...dynamicSourceSegments(group, input.sourceId),
+  ])
   if (Result.isFailure(resolvedSourceAddress)) return []
 
   return input.tools.flatMap((tool) => {
     const address = outerCallableAddress(
       origin,
-      callableAddressName({
-        sourceKind: input.sourceKind,
-        sourceId: input.sourceId,
-        toolName: tool.name,
-      }),
+      dynamicCallableName(group, input.sourceId, tool.name),
     )
     if (Result.isFailure(address)) return []
 

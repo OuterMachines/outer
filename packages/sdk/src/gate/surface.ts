@@ -1,3 +1,5 @@
+import { ownerVolumes } from "#gate/volume-management"
+import { resourceBuilder } from "#gate/resource-builder"
 import { ExecutionSelectionTupleSchema } from "@outer/gate/contracts/execution-selection"
 import { validatePromptSelection } from "#prompt-selection.js"
 import type { ExecutionSelectionTuple } from "@outer/gate/contracts/execution-selection"
@@ -227,7 +229,7 @@ export type OuterSpacePromptResource = {
   ): Promise<OuterAcceptedTask>
 }
 
-export type OuterSpaceResource = {
+export type OuterSpaceResource = ReturnType<typeof resourceBuilder> & {
   readonly slug: string
   promptContext(input?: OuterPromptContextInput): OuterPromptContextResource
   readonly prompt: OuterSpacePromptResource
@@ -243,6 +245,7 @@ export type OuterSpacesSurface = {
 export type OuterWorkspaceSurface = OuterRuntimeSocketClient["workspace"]
 
 export type OuterSurface = {
+  readonly volumes: ReturnType<typeof ownerVolumes>
   readonly gateway: OuterGatewayTransportClient
   readonly runtime: OuterRuntimeSocketClient
   readonly assistant: OuterAssistantClient
@@ -522,6 +525,7 @@ function createOuterSurfaceFacade(input: {
     gateway: service.gateway,
     runtime: service.runtime,
     assistant: service.assistant,
+    volumes: ownerVolumes(service.gateway),
     spaces: {
       list: async (listInput) =>
         await runtime.runPromise(service.spaces.list(listInput)),
@@ -532,6 +536,7 @@ function createOuterSurfaceFacade(input: {
     space: (spaceSlug) =>
       createOuterSpaceFacade({
         runtime,
+        gateway: service.gateway,
         service: service.space(spaceSlug),
       }),
     subscribe: (listener) => service.subscribe(listener),
@@ -582,11 +587,13 @@ function createOuterSpaceServiceApi(input: {
 }
 
 function createOuterSpaceFacade(input: {
+  gateway: OuterGatewayTransportClient
   runtime: EffectRunner
   service: OuterSpaceServiceApi
 }): OuterSpaceResource {
   const { runtime, service } = input
   return {
+    ...resourceBuilder(input.gateway, service.slug),
     slug: service.slug,
     promptContext: (contextInput) =>
       createOuterPromptContextFacade({

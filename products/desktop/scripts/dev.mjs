@@ -26,6 +26,7 @@ const childEnvironment = (environment) =>
       purpose: "desktop_development",
       managedPlatform: environment,
       launchDeclaration: {
+        OUTER_TRACE_ENVIRONMENT: environment.OUTER_TRACE_ENVIRONMENT,
         OUTER_CLI_STATE_DIR: environment.OUTER_CLI_STATE_DIR,
         OUTER_DESKTOP_STATE_ROOT: environment.OUTER_DESKTOP_STATE_ROOT,
         OUTER_GATEWAY_HOST: environment.OUTER_GATEWAY_HOST,

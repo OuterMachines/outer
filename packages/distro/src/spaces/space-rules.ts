@@ -1,3 +1,6 @@
+import { boundFolders } from "#outer/spaces/bound-folders"
+import { canonicalJson } from "@outer/utils/canonical-json"
+import type { BoundFolder } from "@outer/gate/contracts/space-resources"
 import {
   managedPlaceDenialOf,
   managesSettingsFile,
@@ -115,6 +118,7 @@ type SpaceRulesChange = {
   readonly operationId?: string
   readonly offeredPlaces?: ReadonlyArray<OfferedPlaceDeclaration>
   readonly staged?: StagedSpaceRulesFiles
+  readonly reviewedBindings?: readonly BoundFolder[] | undefined
   readonly expectedVersionId?: string
 }
 
@@ -782,6 +786,53 @@ const makeSpaceRulesStore = Effect.gen(function* () {
           ),
         )
       yield* mayChange(found, input, prepared.folderVersionId)
+      const proposed = yield* decodedRules(input.text)
+      const prior =
+        revision.digest === null ? null : (yield* current(input.spaceId)).file
+      const changedWorkflows =
+        canonicalJson(
+          "workflowRequirements" in proposed
+            ? proposed.workflowRequirements
+            : null,
+        ) !==
+        canonicalJson(
+          prior && "workflowRequirements" in prior
+            ? prior.workflowRequirements
+            : null,
+        )
+      if (
+        changedWorkflows ||
+        "resourceBindings" in proposed ||
+        (prior && "resourceBindings" in prior)
+      ) {
+        const after = yield* boundFolders(proposed, input.spaceId)
+        const before = prior ? yield* boundFolders(prior, input.spaceId) : []
+        const managed = new Set(
+          [...before, ...after].map((entry) => entry.resource.id),
+        )
+        if (proposed.folders?.some(({ folderId }) => managed.has(folderId)))
+          return yield* Effect.fail(
+            failure(
+              "not_authorized",
+              "Use one Folder binding in Space settings to set its access.",
+            ),
+          )
+        if (
+          (changedWorkflows ||
+            canonicalJson(after) !== canonicalJson(before)) &&
+          (input.author.kind !== "person" ||
+            found.owner.kind !== "context_identity" ||
+            found.owner.contextIdentityId !== input.author.contextIdentityId ||
+            !input.reviewedBindings ||
+            canonicalJson(input.reviewedBindings) !== canonicalJson(after))
+        )
+          return yield* Effect.fail(
+            failure(
+              "not_authorized",
+              "Review Folder or saved workflow requirements as the Space owner before deploying.",
+            ),
+          )
+      }
       yield* proposedRules(input.spaceId, input.text, input.offeredPlaces)
       yield* refuseForeignWidening({
         spaceId: input.spaceId,

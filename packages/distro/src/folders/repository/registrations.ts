@@ -78,6 +78,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
     recordReceipt,
     receipt,
     assertSpaceAuthority,
+    assertLegacyAttachment,
     requireFolderRow,
     requireAuthorizedFolder,
     ownFolder,
@@ -216,6 +217,7 @@ export function makeRepositoryRegistrations(scope: RepositoryHeadsScope) {
             { folderId: input.folderId },
           ),
         )
+      yield* assertLegacyAttachment(input.spaceId, current.row)
       const prior = current.state.attachments.get(input.spaceId)
       if (
         prior?.attachedBy === undefined ||

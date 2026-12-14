@@ -19,6 +19,7 @@ import type {
   DesktopClientAppearanceLiveEvent,
   DesktopClientAppearanceSnapshot,
 } from "#internal/desktop-local-state-ipc"
+import type { DesktopBrowserPreviewBridge } from "#internal/desktop-browser-preview-ipc"
 import type { ClientMediaMenuRequest } from "#internal/desktop-media-menu-ipc"
 import type {
   DesktopClientApplicationActivityLiveEvent,
@@ -70,6 +71,7 @@ export interface DesktopShellBridge {
   readonly openLocationSettings?: () => Promise<void>
   readonly verifyTouchId?: (reason: string) => Promise<DesktopTouchIdResult>
   readonly pathReveal?: DesktopPathReveal
+  readonly browserPreview?: DesktopBrowserPreviewBridge
 }
 
 export const DesktopTouchIdResultSchema = Schema.Union([

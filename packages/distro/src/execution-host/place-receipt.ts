@@ -160,6 +160,35 @@ export function placeReceipts(
       return { kind: "answered" as const, result }
     }).pipe(Effect.orElseSucceed(() => uncertain))
 
+  const startedCommand = (scope: Scope, id: string) =>
+    Effect.gen(function* () {
+      const reply = yield* replay(scope, id)
+      if (
+        reply.kind !== "answered" ||
+        !reply.result.ok ||
+        reply.result.answer.kind !== "process.start"
+      )
+        return undefined
+      const row = yield* database.db
+        .select({ attemptId: receipts.attemptId })
+        .from(receipts)
+        .where(bound(scope, id))
+        .get()
+      if (!row) return undefined
+      return {
+        processId: reply.result.answer.processId,
+        attemptId: row.attemptId,
+        matches: (toolCallId: string | null) =>
+          toolCallId !== null &&
+          placeReceiptId(
+            scope,
+            computer,
+            { toolCallId, operation: { kind: "process.start" } },
+            row.attemptId,
+          ) === id,
+      }
+    }).pipe(Effect.orElseSucceed(() => undefined))
+
   const complete = (scope: Scope, id: string, result: PlaceCallResult) =>
     Effect.gen(function* () {
       const key = yield* keys.recipientKeyPair()
@@ -229,5 +258,5 @@ export function placeReceipts(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     )
-  return { admit, close, closed, complete, replay }
+  return { admit, close, closed, complete, replay, startedCommand }
 }

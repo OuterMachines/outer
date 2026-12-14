@@ -48,7 +48,7 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["Set up a schedule that ticks. [schedule-setup]"],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 40000
       },
@@ -62,37 +62,41 @@
         "requestId": { "$binding": "sl-creator-request" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "sl-listener",
-                  "goal": {
-                    "statement": "Answer each tick of the schedule. [schedule-listener]",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed",
-                  "standing": true,
-                  "triggers": [
-                    {
-                      "key": "sl-tick",
-                      "source": {
-                        "kind": "schedule",
-                        "schedule": {
-                          "kind": "interval",
-                          "anchorAt": "2026-01-01T00:00:00.000Z",
-                          "everyMs": 10000
-                        },
-                        "timezone": "UTC"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "sl-listener",
+                    "goal": {
+                      "statement": "Answer each tick of the schedule. [schedule-listener]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed",
+                    "standing": true,
+                    "triggers": [
+                      {
+                        "key": "sl-tick",
+                        "source": {
+                          "kind": "schedule",
+                          "schedule": {
+                            "kind": "interval",
+                            "anchorAt": "2026-01-01T00:00:00.000Z",
+                            "everyMs": 10000
+                          },
+                          "timezone": "UTC"
+                        }
                       }
-                    }
-                  ]
-                }
-              ]
+                    ]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -106,7 +110,7 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["Set up a schedule that ticks. [schedule-setup]"],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 25000
       },
@@ -177,7 +181,7 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["Set up a schedule that ticks. [schedule-setup]"],
-          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 25000
       },

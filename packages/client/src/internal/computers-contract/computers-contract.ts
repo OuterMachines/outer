@@ -2,6 +2,7 @@ import { Schema } from "effect"
 
 import { OuterIdentityColorIdSchema } from "#internal/identity-palette"
 import {
+  ComputerLeadTakeOverModeSchema,
   ComputerOfflineChoiceSchema,
   ComputerOfflineInputSchema,
   ComputerOfflineViewSchema,
@@ -201,6 +202,9 @@ export const ComputersPairingCommandSchema = Schema.Union([
   Schema.TaggedStruct("outer-names", { enabled: Schema.Boolean }),
   Schema.TaggedStruct("lead-order", {
     order: Schema.Array(NonEmptyString).check(Schema.isMinLength(1)),
+  }),
+  Schema.TaggedStruct("lead-take-over", {
+    mode: ComputerLeadTakeOverModeSchema,
   }),
 ])
 export type ComputersPairingCommand = typeof ComputersPairingCommandSchema.Type

@@ -1,3 +1,7 @@
+import type {
+  LibraryFolderRef,
+  SpaceResourceFailure,
+} from "@outer/gate/contracts/space-resources"
 import type { JournalAuthorInput } from "#outer/journal/journal-service"
 import { Journal } from "#outer/journal/journal"
 import { FolderHeads, type FolderHeadInput } from "#outer/folders/folder-heads"
@@ -88,6 +92,21 @@ export type FolderProvisionBindingRead = {
 }
 
 export type SpaceFolderRepositoryApi = {
+  readonly boundFiles: (
+    actor: OwnerPrincipalRef,
+    folderId: SpaceFolderId,
+    authorize: () => Effect.Effect<LibraryFolderRef, SpaceResourceFailure>,
+  ) => Effect.Effect<
+    {
+      readonly folder: Pick<
+        SpaceFolder,
+        "displayName" | "generation" | "kindId"
+      >
+      readonly resource: LibraryFolderRef
+      readonly head: SpaceFolderVersion
+    },
+    SpaceResourceFailure
+  >
   readonly ownerForFolder: (
     folderId: SpaceFolderId,
   ) => Effect.Effect<OwnerPrincipalRef, SpaceFolderError>
@@ -515,6 +534,7 @@ function makeRepository(
     getTaskRecord,
     sharing,
     get,
+    boundFiles,
     ownerForFolder,
     landingRefusals,
     assertNotRestricted,
@@ -594,6 +614,7 @@ function makeRepository(
     putCommitOperation,
   } = makeRepositoryMerges(foldersScope)
   return SpaceFolderRepository.of({
+    boundFiles,
     ownerForFolder,
     readsOnce: Effect.sync(() => {
       const reads = freshFolderBindingReads()

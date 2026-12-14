@@ -87,6 +87,12 @@
       "path": "capabilities/plugins/place-firecracker"
     },
     {
+      "path": "capabilities/plugins/place-smolvm"
+    },
+    {
+      "path": "capabilities/plugins/place-smolvm-cloud"
+    },
+    {
       "path": "capabilities/plugins/search-ranking"
     },
     {
@@ -148,6 +154,12 @@
     },
     {
       "path": "capabilities/plugins/github"
+    },
+    {
+      "path": "capabilities/plugins/notte"
+    },
+    {
+      "path": "capabilities/plugins/traceroot"
     },
     {
       "path": "capabilities/plugins/model-prices"

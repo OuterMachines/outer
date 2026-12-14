@@ -1164,6 +1164,28 @@ const entriesOf = (base: FolderBase) =>
       )
   })
 
+export function folderBasePrepared(
+  key: FolderBaseKey,
+  versionId: string,
+  computerId: string,
+) {
+  return Effect.gen(function* () {
+    const base = yield* newestFolderBase(key)
+    if (Option.isNone(base)) return false
+    const { manifest, tree } = base.value
+    if (
+      manifest.folderId !== key.folderId ||
+      manifest.baseClass !== key.baseClass ||
+      manifest.versionId !== versionId ||
+      (manifest.heldOn !== undefined && manifest.heldOn !== computerId)
+    )
+      return false
+    if (manifest.holds === "tree") return yield* folderAt(tree)
+    if (manifest.holds === "image") return manifest.image !== undefined
+    return Option.isSome(yield* entriesOf(base.value))
+  })
+}
+
 export function folderBaseDigests(key: FolderBaseKey) {
   return Effect.gen(function* () {
     const digests = new Set<string>()

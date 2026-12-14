@@ -94,7 +94,7 @@
         },
         "match": {
           "messageIncludes": ["[sxa]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -117,9 +117,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'sxa-idle' })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'sxa-idle' })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -256,7 +257,7 @@
         },
         "match": {
           "messageIncludes": ["[sxb]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -279,9 +280,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ place: 'local-computer', label: 'sxb-busy', command: 'sleep 900' })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.terminals.terminal_open({ place: 'local-computer', label: 'sxb-busy', command: 'sleep 900' })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

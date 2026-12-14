@@ -674,6 +674,7 @@ type GeneratedContributes = {
   spaceDeclarations: boolean
   promptSections?: boolean
   staticPromptSections?: Array<GatewayJsonValue>
+  placePromptSections?: Array<GatewayJsonValue>
   toolCallHooks?: Array<"before" | "after">
   requestReviewers?: Array<GatewayJsonValue>
   triggerSurface?: GatewayJsonValue
@@ -750,6 +751,13 @@ export function sourcePluginManifest(input: {
           version: section.version,
           content: section.content,
         }),
+      )
+    if (definition.placePromptSections !== undefined)
+      contributes.placePromptSections = definition.placePromptSections.flatMap(
+        (section) => {
+          const data = jsonData({ ...section })
+          return data === undefined ? [] : [data]
+        },
       )
     if (definition.requestReviewers !== undefined)
       contributes.requestReviewers = definition.requestReviewers.map(

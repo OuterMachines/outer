@@ -240,6 +240,59 @@ export const outerPlaceExecLaunches = sqliteTable(
   ],
 )
 
+export const outerDeclaredJobs = sqliteTable(
+  "outer_declared_jobs",
+  {
+    side: text("side", { enum: ["holder", "worker"] }).notNull(),
+    id: text("id").notNull(),
+    principalId: text("person_id").notNull(),
+    principalKind: text("principal_kind", {
+      enum: ["context_identity", "collective"],
+    })
+      .notNull()
+      .default("context_identity"),
+    spaceId: text("space_id").notNull(),
+    taskId: text("task_id").notNull(),
+    attemptId: text("attempt_id").notNull(),
+    operationId: text("operation_id").notNull(),
+    origin: text("origin").notNull(),
+    executor: text("executor").notNull(),
+    placeId: text("place_id").notNull(),
+    requestDigest: text("request_digest").notNull(),
+    requestJson: text("request_json").notNull(),
+    accessJson: text("access_json").notNull(),
+    startEntry: text("start_entry"),
+    startedAt: integer("started_at"),
+    actorId: text("actor_id"),
+    state: text("state"),
+    revision: integer("revision").notNull(),
+    receiptJson: text("receipt_json"),
+    commandResultJson: text("command_result_json"),
+    physicalJson: text("physical_json"),
+    canceledAt: integer("canceled_at"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (row) => [
+    primaryKey({ columns: [row.side, row.id] }),
+    index("outer_declared_jobs_owner_idx").on(row.side, row.taskId, row.state),
+    index("outer_declared_jobs_state_idx").on(row.side, row.state),
+    uniqueIndex("outer_declared_jobs_operation_idx").on(
+      row.side,
+      row.principalKind,
+      row.principalId,
+      row.spaceId,
+      row.taskId,
+      row.attemptId,
+      row.operationId,
+    ),
+    index("outer_declared_jobs_task_idx").on(
+      row.principalKind,
+      row.principalId,
+      row.taskId,
+    ),
+  ],
+)
+
 export const outerHostedPlaceReceipts = sqliteTable(
   "outer_hosted_place_receipts",
   {
@@ -299,6 +352,7 @@ export const outerPendingPlaceClosures = sqliteTable(
 export const joinedPlaceTables = {
   outerPendingPlaceClosures,
   outerHostedPlaceReceipts,
+  outerDeclaredJobs,
   outerTaskContinuity,
   outerPlaceJoinTokens,
   outerJoinedPlaces,

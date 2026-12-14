@@ -1,5 +1,4 @@
 import { hostDirectNetworkRefusal } from "@outer/services/host-process"
-import { readManagerComputersView } from "#outer/fleet/manager-computers"
 import {
   ATTACH_PLACE_CHANGE,
   DETACH_PLACE_CHANGE,
@@ -135,6 +134,7 @@ import {
 import { askSpaceVmRebuild } from "#outer/fleet/space-vm-rebuild-ask"
 import { pairedComputerOf } from "#outer/fleet/computer-peer-request"
 import { computerReadiness } from "#outer/fleet/computer-readiness"
+import { jobGpuHostCheck } from "#outer/execution-host/job-gpu"
 import { provisionOnComputer } from "#outer/execution-host/place-provision-command"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
 import { PlaceRegistry } from "#outer/execution-host/registry"
@@ -265,6 +265,10 @@ function spacePlaceMutation(input: {
     here: input.here,
   })
   const network = operation.network ?? current?.network
+  const jobGpu =
+    operation.jobGpu === undefined
+      ? current?.jobGpu
+      : (operation.jobGpu ?? undefined)
   const vmSize =
     operation.vmSize === undefined
       ? current?.vmSize
@@ -295,6 +299,7 @@ function spacePlaceMutation(input: {
   const computer = operation.computer ?? current?.computer.computerId
   if (computer !== undefined) mutation.computer = computer
   if (network !== undefined) mutation.network = network
+  if (jobGpu !== undefined) mutation.jobGpu = jobGpu
   if (vmSize !== undefined) mutation.vmSize = vmSize
   if (vmDiskBytes !== undefined) mutation.vmDiskBytes = vmDiskBytes
   if (vmCount !== undefined && vmCount !== 1) mutation.vmCount = vmCount
@@ -512,6 +517,8 @@ function spacePlaceViews(input: {
         }),
         ...(notInEffect === undefined ? {} : { notInEffect }),
       }
+    if (attachment && (attachment.jobGpu || declaration?.jobGpus))
+      view.jobGpu = attachment.jobGpu ?? null
     if (vm !== undefined) {
       view.vmSize = attachment?.vmSize ?? null
       view.vmDiskBytes = attachment?.vmDiskBytes ?? null
@@ -1242,7 +1249,6 @@ const PERSON_ONLY_OPERATIONS: ReadonlySet<ExecutionSettingsRequest["kind"]> =
     "detach_place",
     "set_default_place",
     "set_place_order",
-    "set_manager_computers",
     "configure_place",
     "configure_folder_instructions",
     "configure_idle_compaction",
@@ -1277,7 +1283,6 @@ const BACKGROUND_DECLARATION_OPERATIONS: ReadonlySet<
   "set_default_place",
   "set_place_order",
   "configure_place",
-  "set_manager_computers",
   "configure_folder_prewarm",
   "configure_folder_instructions",
   "configure_idle_compaction",
@@ -1838,25 +1843,6 @@ function spaceExecutionSettings(
         type: "conversations.idle_compaction.set",
         enabled: operation.enabled,
       }
-    } else if (operation.kind === "set_manager_computers") {
-      const known = new Set(
-        (yield* placeAuthority.computers).map(
-          (computer) => computer.computerId,
-        ),
-      )
-      const unknown = operation.managerComputers.flatMap((entry) =>
-        entry.kind === "computer" && !known.has(entry.computer)
-          ? [entry.computer]
-          : [],
-      )
-      if (unknown.length > 0)
-        return yield* new SpaceMessageActionError({
-          message: `unknown_computer: ${unknown.join(", ")} ${unknown.length === 1 ? "is not one of your computers" : "are not your computers"}, so this Space's manager computers did not change.`,
-        })
-      mutation = {
-        type: "runtime.managerComputers.set",
-        managerComputers: operation.managerComputers,
-      }
     } else {
       if (operation.kind === "configure_place") {
         const configured = attachedOn({
@@ -1880,6 +1866,16 @@ function spaceExecutionSettings(
         if (directNetworkUnavailable !== undefined)
           return yield* new SpaceMessageActionError({
             message: directNetworkUnavailable,
+          })
+        if (
+          operation.jobGpu !== undefined &&
+          !ownerPrincipalRefsEqual(
+            persistedSpace.ownerPrincipal,
+            context.actingPrincipal,
+          )
+        )
+          return yield* new SpaceMessageActionError({
+            message: "Only the Space owner can change access to a GPU.",
           })
         if (operation.vmSize !== undefined && operation.vmSize !== null) {
           const range = (yield* readPlaceVmFacts).get(
@@ -2279,19 +2275,34 @@ function spaceExecutionSettings(
             }),
         ),
       )
-    const managerComputers = yield* readManagerComputersView({
-      owner: persistedSpace.ownerPrincipal,
-      rules: currentRules.rules,
-      names: new Map(
-        (yield* placeAuthority.computers).map((computer) => [
-          computer.computerId,
-          computer.name,
-        ]),
-      ),
-    })
-    if (Option.isSome(managerComputers))
-      setup = { ...setup, managerComputers: managerComputers.value }
     const permissionRules = currentRules.file
+    const canDescribeResources =
+      mayChangeAgent &&
+      ownerPrincipalRefsEqual(
+        context.actingPrincipal,
+        persistedSpace.ownerPrincipal,
+      )
+    if (
+      canDescribeResources &&
+      currentRules.file.privateNetwork?.computers.length
+    ) {
+      const paired = new Set(
+        (yield* placeAuthority.computers).map(
+          (computer) => computer.computerId,
+        ),
+      )
+      const namedServices = currentRules.file.privateNetwork.computers.flatMap(
+        (computer) =>
+          paired.has(computer.computer)
+            ? Object.entries(computer.names ?? {}).flatMap(([name, port]) =>
+                computer.ports.includes(port)
+                  ? [{ name, computerId: computer.computer }]
+                  : [],
+              )
+            : [],
+      )
+      if (namedServices.length) setup = { ...setup, namedServices }
+    }
     setup = {
       ...setup,
       folderInstructionsMaxBytes:
@@ -2344,6 +2355,49 @@ function spaceExecutionSettings(
           concurrency: "unbounded",
         }),
       }
+    const gpuHostReady = yield* jobGpuHostCheck(thisComputerId)
+    const projectPlace = (place: SpacePlaceView) =>
+      Effect.gen(function* () {
+        if (place.computer === undefined) return place
+        const declared = offeredDeclaration(place)
+        const projected: SpacePlaceViewDraft = {
+          ...place,
+          permissions: spacePlacePermission({
+            rules: permissionRules,
+            placeId: place.placeId,
+            computer: place.computer.computerId,
+            declared,
+            cap: managedCap(managedPolicy, declared),
+          }),
+        }
+        if (
+          canDescribeResources &&
+          place.attached &&
+          !place.managedDenial &&
+          !place.unplaced &&
+          declared?.offeredDevices
+        )
+          projected.offeredDevices = declared.offeredDevices
+        if (
+          canDescribeResources &&
+          place.attached &&
+          !place.managedDenial &&
+          !place.unplaced &&
+          declared?.available &&
+          declared.confinement !== "unconfined" &&
+          declared.jobGpus &&
+          declared.owner &&
+          ownerPrincipalRefsEqual(declared.owner, context.actingPrincipal) &&
+          (yield* gpuHostReady(
+            place.computer.computerId,
+            context.actingPrincipal.contextIdentityId,
+          ))
+        )
+          projected.jobGpus = declared.jobGpus
+        else if (!canDescribeResources || place.managedDenial || place.unplaced)
+          delete projected.jobGpu
+        return projected
+      })
     setup = {
       ...setup,
       choices: setup.choices.filter(providerAllowed),
@@ -2352,20 +2406,8 @@ function spaceExecutionSettings(
         : {
             permissionChoices: setup.permissionChoices.filter(providerAllowed),
           }),
-      places: setup.places?.map((place) =>
-        place.computer === undefined
-          ? place
-          : {
-              ...place,
-              permissions: spacePlacePermission({
-                rules: permissionRules,
-                placeId: place.placeId,
-                computer: place.computer.computerId,
-                declared: offeredDeclaration(place),
-                cap: managedCap(managedPolicy, offeredDeclaration(place)),
-              }),
-            },
-      ),
+      places:
+        setup.places && (yield* Effect.forEach(setup.places, projectPlace)),
     }
     if (
       setup.places?.some(

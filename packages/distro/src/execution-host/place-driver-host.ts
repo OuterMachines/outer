@@ -440,12 +440,12 @@ export const makePlaceDriverHostBrokerDriver = (
         heldPorts.set(portsKey, held)
         return held
       })
+    const closeHandle = (recoveryHandle: Schema.Json) =>
+      retriedOnce("the close of this Place", (client) =>
+        client.call("close", { recoveryHandle, reason: CLOSED }),
+      ).pipe(Effect.asVoid, Effect.ensuring(forgetFolderVm(recoveryHandle)))
     const closePrepared = (recoveryHandle: Schema.Json) =>
-      unlessStoppingSilently(
-        retriedOnce("the close of this Task's VM", (client) =>
-          client.call("close", { recoveryHandle, reason: CLOSED }),
-        ).pipe(Effect.asVoid, Effect.ensuring(forgetFolderVm(recoveryHandle))),
-      ).pipe(
+      unlessStoppingSilently(closeHandle(recoveryHandle)).pipe(
         Effect.catch((cause) =>
           Effect.flatMap(gatewayIsStopping, (stopping) =>
             stopping
@@ -466,18 +466,71 @@ export const makePlaceDriverHostBrokerDriver = (
           ),
         ),
       )
-    const placeOf = (
-      input: PlaceHostPreparation,
-      prepared: PlaceDriverPrepared,
+    type PreparedLease = {
+      readonly prepared: PlaceDriverPrepared
+      readonly close: Effect.Effect<void>
+      readonly retireJob?: Effect.Effect<boolean>
+      handedOff: boolean
+    }
+    const acquirePrepared = (
+      take: Effect.Effect<PlaceDriverPrepared, PlaceError>,
     ) =>
+      Effect.acquireRelease(
+        Effect.gen(function* (): Effect.fn.Return<PreparedLease, PlaceError> {
+          const prepared = yield* take
+          if (prepared.disposableJob) {
+            let closed = false
+            const retireJob = Effect.gen(function* () {
+              if (!closed)
+                closed = yield* closeHandle(prepared.recoveryHandle).pipe(
+                  Effect.isSuccess,
+                )
+              return closed
+            })
+            const close = yield* Effect.cached(retireJob.pipe(Effect.asVoid))
+            return { prepared, close, retireJob, handedOff: false }
+          }
+          const close = yield* Effect.cached(
+            closePrepared(prepared.recoveryHandle),
+          )
+          return { prepared, close, handedOff: false }
+        }),
+        (lease) => (lease.handedOff ? Effect.void : lease.close),
+      )
+    const placeOf = (input: PlaceHostPreparation, lease: PreparedLease) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          const { prepared, close } = lease
           const recoveryHandle = prepared.recoveryHandle
-          const close = closePrepared(recoveryHandle)
-          let handedOff = false
-          yield* Effect.addFinalizer(() => (handedOff ? Effect.void : close))
+          const job = input.preparation.disposableJob
+          if (
+            prepared.disposableJob !== job?.reservationId ||
+            (job &&
+              (!lease.retireJob ||
+                prepared.target.guestPlatform !== "linux" ||
+                prepared.target.endpoint.link !== "local" ||
+                prepared.target.endpoint.openingBase64 !== undefined ||
+                prepared.target.runtimeHandOff !== undefined ||
+                prepared.sharedHostFolder !== undefined ||
+                prepared.shareId !== undefined ||
+                prepared.networkCard !== undefined ||
+                prepared.execEgressPorts?.length ||
+                prepared.workspacePathBindings?.length ||
+                !prepared.instanceId ||
+                !(yield* (yield* localPlaceHub).ownsJobRelay({
+                  instanceId: prepared.instanceId,
+                  reservationId: job.reservationId,
+                  providerId: input.binding.provider.providerId,
+                  socketPath: prepared.target.endpoint.path,
+                }))))
+          )
+            return yield* placeError({
+              code: "validation_failed",
+              message:
+                "The prepared Place did not provide the reserved private job environment.",
+            })
           yield* holding
-          const slot = input.place.taskId
+          const slot = job?.reservationId ?? input.place.taskId
           yield* Effect.acquireRelease(
             Effect.sync(() => {
               heldPlaces.set(slot, (heldPlaces.get(slot) ?? 0) + 1)
@@ -492,7 +545,7 @@ export const makePlaceDriverHostBrokerDriver = (
           const firstCopied = yield* restore(awaitingFirstVmCopy)
           const held = yield* restore(egressPortsHeldOf(prepared))
           const keep =
-            prepared.instanceId === undefined
+            job || prepared.instanceId === undefined
               ? undefined
               : keptByHub(prepared.instanceId)
           const place = yield* restore(
@@ -548,12 +601,14 @@ export const makePlaceDriverHostBrokerDriver = (
               reopensTaskFolders: true,
               keep,
               keptToolServer:
-                prepared.instanceId === undefined
+                job || prepared.instanceId === undefined
                   ? undefined
                   : keptToolServerByHub(prepared.instanceId),
             }),
           )
-          handedOff = true
+          lease.handedOff = true
+          if (job && lease.retireJob)
+            return { ...place, retireJob: lease.retireJob }
           const instanceId = prepared.instanceId
           const carded =
             prepared.networkCard === undefined
@@ -785,6 +840,12 @@ export const makePlaceDriverHostBrokerDriver = (
               ),
             ),
         )
+        if (booted.setup === "needed" && input.preparation.disposableJob)
+          return yield* placeError({
+            code: "validation_failed",
+            message:
+              "A disposable job needs a ready environment without Task setup.",
+          })
         if (booted.setup === "needed" && input.setup !== undefined) {
           const [sectionsRan, ran] = yield* Effect.timed(
             runPlaceDriverSetupSections({
@@ -830,14 +891,13 @@ export const makePlaceDriverHostBrokerDriver = (
             outcome: "completed",
           })
         }
-        const prepared = yield* Effect.uninterruptibleMask((restore) =>
-          restore(
-            client.call("prepare.take", {
+        return yield* acquirePrepared(
+          client
+            .call("prepare.take", {
               bootId: booted.bootId,
-            }),
-          ).pipe(Effect.tap(() => Ref.set(taken, true))),
+            })
+            .pipe(Effect.tap(() => Ref.set(taken, true))),
         )
-        return prepared
       }).pipe(Effect.mapError(failedAs))
     const spareOf = (
       input: PlaceHostSparePreparation,
@@ -954,7 +1014,10 @@ export const makePlaceDriverHostBrokerDriver = (
                   ),
                 ).pipe(Effect.onInterrupt(() => dropOnAbort))
                 if (prepared === null) return null
-                return yield* placeOf(task, prepared)
+                return yield* placeOf(
+                  task,
+                  yield* acquirePrepared(Effect.succeed(prepared)),
+                )
               }),
             ).pipe(Effect.provide(services)),
           prewarm,
@@ -984,16 +1047,10 @@ export const makePlaceDriverHostBrokerDriver = (
               }),
             )
           }
-          return yield* Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              const prepared = yield* restore(
-                retriedOnce("this Task's VM", (client) =>
-                  bootAndTake(client, input),
-                ),
-              )
-              return yield* placeOf(input, prepared)
-            }),
+          const lease = yield* retriedOnce("this Task's VM", (client) =>
+            bootAndTake(client, input),
           )
+          return yield* placeOf(input, lease)
         }).pipe(Effect.provide(services)),
       release: (input) =>
         retriedOnce("the release of this Task's VM", (client) =>

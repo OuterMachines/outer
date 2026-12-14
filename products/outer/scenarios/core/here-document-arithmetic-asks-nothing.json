@@ -90,9 +90,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat <<EOF > temporary/ha-product\n$((2*3))\nEOF\necho ha-written"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat <<EOF > temporary/ha-product\n$((2*3))\nEOF\necho ha-written"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

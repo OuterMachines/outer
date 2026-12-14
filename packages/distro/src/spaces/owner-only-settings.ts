@@ -46,14 +46,10 @@ export function withoutOwnerOnlyChanges(input: {
   const agent =
     canonicalJson(heldAgent ?? null) !==
     canonicalJson(input.proposed.policies.executionDefaults ?? null)
-  const heldManagers = input.before?.managerComputers
-  const managerComputers =
-    canonicalJson(heldManagers ?? null) !==
-    canonicalJson(input.proposed.managerComputers ?? null)
-  if (plugins.length === 0 && !agent && !managerComputers)
+  if (plugins.length === 0 && !agent)
     return {
       rules: input.proposed,
-      refused: { plugins, agent, managerComputers },
+      refused: { plugins, agent },
     }
   const rules: Types.Mutable<SpaceRules> = {
     ...input.proposed,
@@ -62,19 +58,14 @@ export function withoutOwnerOnlyChanges(input: {
       ? withAgentKept(input.proposed.policies, heldAgent)
       : input.proposed.policies,
   }
-  if (managerComputers) {
-    delete rules.managerComputers
-    if (heldManagers !== undefined) rules.managerComputers = heldManagers
-  }
-  return { rules, refused: { plugins, agent, managerComputers } }
+  return { rules, refused: { plugins, agent } }
 }
 
 export function ownerOnlyChangesRefused(refused: {
   readonly plugins: ReadonlyArray<string>
   readonly agent: boolean
-  readonly managerComputers: boolean
 }) {
-  return refused.plugins.length > 0 || refused.agent || refused.managerComputers
+  return refused.plugins.length > 0 || refused.agent
 }
 
 export function ownerOnlyChangesRefusal(input: {
@@ -82,15 +73,9 @@ export function ownerOnlyChangesRefusal(input: {
   readonly refused: {
     readonly plugins: ReadonlyArray<string>
     readonly agent: boolean
-    readonly managerComputers: boolean
   }
 }) {
   return [
-    ...(input.refused.managerComputers
-      ? [
-          `Only ${input.owner}, who owns this Space, chooses the computers its Tasks think on, so the change to its managerComputers was left out.`,
-        ]
-      : []),
     ...(input.refused.agent
       ? [
           `Only ${input.owner}, who owns this Space, chooses its agent and the models it uses, so the change to its executionDefaults was left out.`,

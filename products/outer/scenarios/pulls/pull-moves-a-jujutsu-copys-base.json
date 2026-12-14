@@ -156,9 +156,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/pj-repo && cd temporary/pj-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/pj-repo && cd temporary/pj-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && jj git init --colocate . && jj --config user.name=person --config user.email=person@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -346,10 +350,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["pj-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": ["pj-repo"] },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -374,7 +379,10 @@
         "match": {
           "messageIncludes": [
             "[pj-task]",
-            "Checked out pj-repo/ in local-computer-sandboxed: a working copy of your own branch of the Space's folder as it is now."
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"pj-repo/\"",
+            "\"made\": true"
           ]
         },
         "timeoutMs": 20000
@@ -398,11 +406,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pj-repo/mine.txt",
-              "text": "mine\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pj-repo/mine.txt",
+                "text": "mine\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -427,7 +439,12 @@
         "match": {
           "messageIncludes": [
             "[pj-task]",
-            "Made pj-repo/mine.txt in your own working copy of pj-repo/"
+            "status: completed",
+            "\"path\": \"pj-repo/mine.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pj-repo\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 5"
           ]
         },
         "timeoutMs": 10000
@@ -513,11 +530,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pj-repo/a.txt",
-              "text": "two\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pj-repo/a.txt",
+                "text": "two\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -542,8 +563,12 @@
         "match": {
           "messageIncludes": [
             "[pj-moves]",
-            "pj-repo/a.txt on your own branch of pj-repo/",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"pj-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pj-repo\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 4"
           ]
         },
         "timeoutMs": 10000
@@ -567,9 +592,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -594,7 +621,10 @@
         "match": {
           "messageIncludes": [
             "[pj-moves]",
-            "Merged your changes into pj-repo as "
+            "status: completed",
+            "\"folder\": \"pj-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -659,9 +689,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "pull"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "pull" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -686,8 +718,12 @@
         "match": {
           "messageIncludes": [
             "[pj-task]",
-            "copy of pj-repo/ now has what the Space's folder changed since it was taken: a.txt",
-            "The working copy is now based on the folder's current version, so a merge lands only its own changes."
+            "status: completed",
+            "\"folder\": \"pj-repo/\"",
+            "\"based\": \"moved\"",
+            "\"taken\": [",
+            "\"a.txt\"",
+            "\"clashes\": []"
           ]
         },
         "timeoutMs": 10000
@@ -751,9 +787,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; cd pj-repo; st=$(jj --no-pager st | grep -v '^Working' | grep -v '^Parent' | grep .); echo shown=$(printf '%s\\n' \"$st\" | grep -c . | tr -d ' '); printf '%s\\n' \"$st\"; cd ..; echo looked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; cd pj-repo; st=$(jj --no-pager st | grep -v '^Working' | grep -v '^Parent' | grep .); echo shown=$(printf '%s\\n' \"$st\" | grep -c . | tr -d ' '); printf '%s\\n' \"$st\"; cd ..; echo looked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -861,11 +901,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pj-repo/a.txt",
-              "text": "one\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pj-repo/a.txt",
+                "text": "one\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -890,8 +934,12 @@
         "match": {
           "messageIncludes": [
             "[pj-reverts]",
-            "pj-repo/a.txt on your own branch of pj-repo/",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"pj-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pj-repo\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 4"
           ]
         },
         "timeoutMs": 10000
@@ -915,9 +963,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -942,7 +992,10 @@
         "match": {
           "messageIncludes": [
             "[pj-reverts]",
-            "Merged your changes into pj-repo as "
+            "status: completed",
+            "\"folder\": \"pj-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -1007,9 +1060,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1034,7 +1089,10 @@
         "match": {
           "messageIncludes": [
             "[pj-task]",
-            "Merged your changes into pj-repo as "
+            "status: completed",
+            "\"folder\": \"pj-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -1099,9 +1157,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd temporary/pj-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd temporary/pj-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

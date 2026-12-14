@@ -73,7 +73,7 @@
         },
         "match": {
           "messageIncludes": ["[jg]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -96,12 +96,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "nohup sleep 3171 >/dev/null 2>&1 & echo $! > ../jg-sleeper.pid; echo jg-$(echo started)-$(cat ../jg-sleeper.pid)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "nohup sleep 3171 >/dev/null 2>&1 & echo $! > ../jg-sleeper.pid; echo jg-$(echo started)-$(cat ../jg-sleeper.pid)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -351,7 +353,7 @@
         },
         "match": {
           "messageIncludes": ["[jgr]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -374,12 +376,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "kill -0 \"$(cat ../jg-sleeper.pid)\" && echo jg-still-$(echo alive)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "kill -0 \"$(cat ../jg-sleeper.pid)\" && echo jg-still-$(echo alive)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -425,12 +429,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "kill \"$(cat ../jg-sleeper.pid)\" && rm ../jg-sleeper.pid && echo jg-$(echo stopped)",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "kill \"$(cat ../jg-sleeper.pid)\" && rm ../jg-sleeper.pid && echo jg-$(echo stopped)",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

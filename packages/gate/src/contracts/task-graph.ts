@@ -81,7 +81,7 @@ export const TaskCreatePlacesSchema = Schema.Union([
 ]).annotate({
   identifier: "TaskCreatePlaces",
   description:
-    "Where the Task works, as an older Outer names it: list, an ordered list of places the Space binds, the first that can take it its place in use, as place names them now; or parentWorkspace, for a child that works in its creator's working copy, as place \"<place>:parent\" names it now. with and readOnly are refused: a Task joins another Task's VM by the VM's name and builds on another Task's work from its branch. Omitted, the Space's own list.",
+    'Older Tasks use list for ordered Places, selecting the first available one for the Attempt. A missing list uses the Space’s order. The parentWorkspace option runs a child in its creator’s working copy, now spelled "<place>:parent". Outer rejects with and readOnly. Use the VM name to join another Task’s VM or its branch to build on its work.',
 })
 export type TaskCreatePlaces = Schema.Schema.Type<typeof TaskCreatePlacesSchema>
 
@@ -102,13 +102,15 @@ export type ParentWorkspaceRefusalReason = Schema.Schema.Type<
   typeof ParentWorkspaceRefusalReasonSchema
 >
 
+export const TASK_CREATE_PLACE_DESCRIPTION =
+  'Choose the Place for commands and tools when a call names none. Give one name such as "local-computer-sandboxed" or "firecracker@omarchy", a list in preference order, or a VM name such as "firecracker@omarchy:vm-3k9". The Task holds a named VM for its lifetime. Each Attempt keeps its selected Place. Omit place for the Space’s own order. A child with "<place>:parent" shares your working copy and VM there, sees unmerged edits, and ends with you without a separate merge.'
+
 export const TaskCreatePlaceSchema = Schema.Union([
   NonEmptyStringSchema,
   Schema.Array(NonEmptyStringSchema).check(Schema.isMinLength(1)),
 ]).annotate({
   identifier: "TaskCreatePlace",
-  description:
-    'Where the Task\'s commands and tools act when a call names no place: a place\'s name, such as "local-computer-sandboxed" or "firecracker@omarchy", or several in order, of which it uses the first that is up, or one VM by its own name, such as "firecracker@omarchy:vm-3k9", which the Task then holds for its life. Starting the Task is a places use of it. "<place>:parent", such as "local-computer-sandboxed:parent", makes your own child that works in your working copy and your VM in that place, ends with you and lands nothing itself. Omitted, the Space\'s own list. Never inherited from the Task that creates it.',
+  description: TASK_CREATE_PLACE_DESCRIPTION,
 })
 export type TaskCreatePlace = Schema.Schema.Type<typeof TaskCreatePlaceSchema>
 
@@ -215,7 +217,16 @@ export function taskCreateNodeWithPlaces(
       kind: "refused",
       issue: `Node ${node.key}, place: ${placed.issue}`,
     }
-  return placed.kind === "parent"
+  const namedVm = taskCreateVmNames(place).length > 0
+  if (namedVm && taskCreatePlaceNames(place).length !== 1)
+    return {
+      kind: "refused",
+      issue:
+        "Node " +
+        node.key +
+        " names a specific VM. Give that VM alone so work cannot move to another machine.",
+    }
+  return placed.kind === "parent" || namedVm
     ? { kind: "node", node: { ...withChildren, place } }
     : { kind: "node", node: { ...withChildren, places: placed.places } }
 }
@@ -311,7 +322,7 @@ export const TaskResultsToSchema = Schema.Union([
 ]).annotate({
   identifier: "TaskResultsTo",
   description:
-    "Who is woken by this Task's results instead of its creator: \"conversation\" for the Space conversation above you, or the id of a Task you may already message; a new root the Space conversation makes may also name one of the person's own root Tasks in its Space. That Task depends on this one and takes each result, each run of a recurring Task, as a turn, which costs it a model turn each time; the creator does not wait on it unless detached is false.",
+    'Who is woken by this Task\'s results instead of its creator: "conversation" for the Space conversation above you, or the id of a Task you may already message; a new root the Space conversation makes may also name one of the person\'s own root Tasks in its Space. That Task depends on this one and takes each result, each run of a recurring Task, as a turn, which costs it a model turn each time; the creator does not wait on it unless detached is false. Setting resultsTo (other than "nobody") on a non-standing new root Task settles it when its turn ends unless standing is true.',
 })
 export type TaskResultsTo = Schema.Schema.Type<typeof TaskResultsToSchema>
 
@@ -354,7 +365,7 @@ export const TaskCreateNodeFieldsSchema = Schema.Struct({
   cwd: Schema.optional(TaskCwdSchema),
   standing: Schema.optional(Schema.Boolean).annotate({
     description:
-      "A Task that stays open to run again: with triggers it is a recurring Task, running a new Attempt each time one fires, and it never settles on its own.",
+      "A Task that stays open to run again: set standing: true (without triggers) to keep a long-lived session, terminal, VM, or server open across turns without auto-settling even with resultsTo or detached: true (needs no approval card); with triggers it is a recurring Task, running a new Attempt each time one fires, and it never settles on its own.",
   }),
   triggers: Schema.optional(DeclarableTaskTriggerInputsSchema),
   forkTurns: Schema.optional(TaskForkTurnsSchema),
@@ -366,7 +377,7 @@ export const TaskCreateNodeFieldsSchema = Schema.Struct({
   runsAs: Schema.optional(TaskRunsAsSchema),
   detached: Schema.optional(Schema.Boolean).annotate({
     description:
-      "A child that outlives its parent's settlement: its parent does not wait on it, and the parent's settlement does not reach it, while the parent's cancel and stop do. A recurring Task (standing, with triggers) is detached unless this is false or parentWaits is true, either of which keeps its creator waiting, woken by every run's result at the cost of a model turn each time.",
+      "A child that outlives its parent's settlement: its parent does not wait on it, and the parent's settlement does not reach it, while the parent's cancel and stop do. A non-standing detached child settles when its turn ends unless standing is true. A recurring Task (standing, with triggers) is detached unless this is false or parentWaits is true, either of which keeps its creator waiting, woken by every run's result at the cost of a model turn each time.",
   }),
   resultsTo: Schema.optional(TaskResultsToSchema),
   wake: Schema.optional(TaskWakeSchema),

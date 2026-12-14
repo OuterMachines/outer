@@ -54,7 +54,7 @@ import {
 } from "#outer/task/core/addressed-command-kinds"
 import { memberTurnHolder } from "#outer/task/ingress/member-turn"
 import {
-  TASK_ASK_COMMAND,
+  isTaskAskCommand,
   TASK_COMMAND_RELAY,
   TaskAskCommandSchema,
   TaskCommandRelayPayloadSchema,
@@ -216,7 +216,7 @@ const makeFleetBlobPeerExchange = Effect.gen(function* () {
             )
           : Option.none<ReadonlySet<string>>()
       }
-      if (command.kind !== TASK_ASK_COMMAND)
+      if (!isTaskAskCommand(command.kind))
         return Option.none<ReadonlySet<string>>()
       const payload = yield* Schema.decodeUnknownEffect(TaskAskCommandSchema)(
         command.payload,
@@ -290,7 +290,7 @@ const makeFleetBlobPeerExchange = Effect.gen(function* () {
           )
             return turn.fromTask?.files ?? []
         }
-        if (command.kind === TASK_ASK_COMMAND && command.sentBy === "runtime") {
+        if (isTaskAskCommand(command.kind) && command.sentBy === "runtime") {
           const payload = yield* Schema.decodeUnknownEffect(
             TaskAskCommandSchema,
           )(command.payload, { onExcessProperty: "error" })

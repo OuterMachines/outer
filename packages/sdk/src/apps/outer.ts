@@ -1,4 +1,9 @@
 import {
+  FOLDER_FILE_MAX_READ_BYTES,
+  appendFolderCopy,
+  type FolderCopySource,
+} from "@outer/gate/contracts/space-folders"
+import {
   AppUserConnectionsListResultSchema,
   AppUserConnectionRevokedResultSchema,
   APP_UPLOAD_SCHEMA_VERSION,
@@ -1126,6 +1131,25 @@ export class OuterApp {
     },
   }
 
+  readonly folders = {
+    content: (
+      folderId: string,
+      path: string,
+      input: {
+        readonly signal?: AbortSignal
+        readonly copy?: FolderCopySource
+      } = {},
+    ) => {
+      const query = new URLSearchParams({ path })
+      if (input.copy) appendFolderCopy(query, input.copy)
+      return this.#binaryContent(
+        `/gateway/v1/apps/folders/${encodeURIComponent(folderId)}/files/content?${query.toString()}`,
+        input,
+        FOLDER_FILE_MAX_READ_BYTES,
+      )
+    },
+  }
+
   readonly evidence = {
     list: async (
       taskId: string,
@@ -1167,16 +1191,20 @@ export class OuterApp {
   async #binaryContent(
     path: string,
     input: { readonly signal?: AbortSignal },
+    maxBytes: number = APP_EVIDENCE_ARTIFACT_MAX_BYTE_LENGTH,
   ): Promise<OuterEvidenceContent> {
     const credential = await this.requireCredential()
     return await this.#requestDecoded(
       path,
       { method: "GET", token: credential.token, signal: input.signal },
-      (response) => this.#readBinaryContent(response),
+      (response) => this.#readBinaryContent(response, maxBytes),
     )
   }
 
-  async #readBinaryContent(response: Response): Promise<OuterEvidenceContent> {
+  async #readBinaryContent(
+    response: Response,
+    maxBytes: number,
+  ): Promise<OuterEvidenceContent> {
     if (!response.ok) {
       await parseGatewaySuccessResponse(response)
       throw new Error("Outer file content request failed")
@@ -1195,7 +1223,7 @@ export class OuterApp {
       !mediaType ||
       !Number.isSafeInteger(declaredByteLength) ||
       declaredByteLength < 0 ||
-      declaredByteLength > APP_EVIDENCE_ARTIFACT_MAX_BYTE_LENGTH ||
+      declaredByteLength > maxBytes ||
       !dispositionMatch?.[1] ||
       !dispositionMatch[2] ||
       !validDispositionFileName(dispositionMatch[2])

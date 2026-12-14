@@ -1,5 +1,15 @@
-import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
+import {
+  SqliteGatewayDatabase,
+  type SqliteGatewayDatabaseService,
+} from "@outer/gate-adapters/sqlite"
+import { gatewayHandleDigest } from "#outer/handles/child-attachments"
+import {
+  afterSqliteTransactionCommit,
+  SqliteTransactionContext,
+  withoutSqliteTransaction,
+  withSqliteTransaction,
+} from "#outer/database/sqlite-transaction"
+import { taskHasJobs } from "#outer/execution-host/declared-job-store"
 import {
   CLASSIFIER_MCP_METHOD,
   McpClassifyRequestSchema,
@@ -52,6 +62,7 @@ import {
   Layer,
   Option,
   Path,
+  Result,
   Schema,
   Scope,
   type Types,
@@ -247,10 +258,22 @@ export type HandleAccessTask = Pick<
   "taskId" | "identity" | "lineage" | "tools" | "replyOnly"
 >
 
+type ChildHandleSelection = {
+  readonly parentTaskId: string
+  readonly identity: TaskView["identity"]
+  readonly override: TaskHandlesOverride | undefined
+}
+
 export interface HandleServiceApi {
   readonly setTurnDelivery: (deliver: HandleTurnDelivery) => Effect.Effect<void>
+  readonly setTaskRelease: (
+    release: (taskId: string) => Effect.Effect<void>,
+  ) => Effect.Effect<void>
   readonly setHostRequests: (
     handlers: HandleHostRequests,
+  ) => Effect.Effect<void>
+  readonly releaseUnblockedTasks: (
+    taskIds: ReadonlyArray<string>,
   ) => Effect.Effect<void>
   readonly gatewayCommandInfo: (input: {
     readonly personId: string
@@ -299,11 +322,15 @@ export interface HandleServiceApi {
     readonly override: TaskHandlesOverride | undefined
     readonly restricted: boolean
   }) => Effect.Effect<string | undefined>
+  readonly childGatewayHandleDigest: (
+    input: ChildHandleSelection,
+  ) => Effect.Effect<string | null, Error>
   readonly inheritHandlesForTask: (input: {
     readonly parentTaskId: string
     readonly childTask: TaskView
     readonly override: TaskHandlesOverride | undefined
-  }) => Effect.Effect<void>
+    readonly expectedGatewayDigest?: string | null
+  }) => Effect.Effect<void, Error>
   readonly callGatewayHandleTool: (input: {
     readonly personId: string
     readonly spaceId: string
@@ -519,7 +546,67 @@ export const handlesLayer = Layer.effect(
     >()
     const hookedTasks = new Set<string>()
     let turnDelivery: HandleTurnDelivery | null = null
+    let taskRelease: ((taskId: string) => Effect.Effect<void>) | null = null
     let hostRequests: HandleHostRequests | null = null
+
+    const releaseTaskIfUnblocked = (
+      db: SqliteGatewayDatabaseService,
+      taskId: string,
+    ) =>
+      Effect.gen(function* () {
+        if (taskRelease === null) return
+        const task = yield* queries
+          .getTask(taskId)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+        if (
+          Option.isNone(task) ||
+          task.value.settlement?.lifecycle === "terminal"
+        )
+          return
+        const remainingHandles = yield* blockingHandlesOfTask(db, taskId)
+        if (remainingHandles.length > 0) return
+        const hasDeclaredJobs = yield* taskHasJobs(taskId).pipe(
+          Effect.provideService(SqliteGatewayDatabase, db),
+        )
+        if (hasDeclaredJobs) return
+        yield* taskRelease(taskId)
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "The Task could not advance after its blocking handle ended.",
+                { taskId, cause: Cause.pretty(cause) },
+              ),
+        ),
+      )
+
+    const releaseIfUnblocked = (taskIds: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        if (Option.isNone(database) || taskRelease === null) return
+        const unique = [...new Set(taskIds)]
+        if (unique.length === 0) return
+        const db = database.value
+        const run = Effect.forEach(
+          unique,
+          (taskId) => releaseTaskIfUnblocked(db, taskId),
+          { discard: true },
+        )
+        if (Option.isSome(yield* SqliteTransactionContext)) {
+          const outside = withoutSqliteTransaction(yield* Effect.context(), db)
+          yield* afterSqliteTransactionCommit(
+            run.pipe(
+              Effect.provide(outside),
+              Effect.forkIn(ownerScope),
+              Effect.asVoid,
+            ),
+            db,
+            `handles-release-unblocked:${unique.join(",")}`,
+          )
+          return
+        }
+        yield* run
+      }).pipe(Effect.ignore)
 
     const pluginRetireKey = (spaceId: string, pluginId: string) =>
       `${spaceId}\u0000${pluginId}`
@@ -592,9 +679,9 @@ export const handlesLayer = Layer.effect(
             serverId: handle.serverId,
             handleId: handle.handleId,
             taskId: task.taskId,
-          }).pipe(Effect.orElseSucceed(() => undefined))
-          if (existing !== undefined && existing.detachedReason === null)
-            return true
+          }).pipe(Effect.result)
+          if (Result.isFailure(existing)) return false
+          if (existing.success?.detachedReason === null) return true
         }
         if (restrictedTask(task)) return false
         if (handle.sharing === "space") return true
@@ -1204,7 +1291,11 @@ export const handlesLayer = Layer.effect(
       readonly reason: HandleDetachedReason
     }) =>
       Effect.gen(function* () {
-        if (Option.isNone(database)) return
+        const empty: ClosedHandleOutcome = {
+          closed: false,
+          detachedTaskIds: [],
+        }
+        if (Option.isNone(database)) return empty
         const db = database.value
         const remaining = yield* liveAttachmentsOfHandle(db, {
           serverId: input.handle.serverId,
@@ -1221,22 +1312,14 @@ export const handlesLayer = Layer.effect(
             })
             .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
         const now = yield* Clock.currentTimeMillis
-        let outcome: ClosedHandleOutcome = {
-          closed: false,
-          detachedTaskIds: [],
-        }
+        let outcome: ClosedHandleOutcome = empty
         if (input.handle.destroyWhen === "no_holders") {
           outcome = yield* closeHandleIfNoHolders(db, {
             serverId: input.handle.serverId,
             handleId: input.handle.handleId,
             reason: input.reason,
             atMillis: now,
-          }).pipe(
-            Effect.orElseSucceed(() => ({
-              closed: false,
-              detachedTaskIds: [],
-            })),
-          )
+          }).pipe(Effect.orElseSucceed(() => empty))
         } else if (
           input.handle.destroyWhen === "owner_ended" &&
           (input.role === "owner" ||
@@ -1250,14 +1333,9 @@ export const handlesLayer = Layer.effect(
             handleId: input.handle.handleId,
             reason: input.reason,
             atMillis: now,
-          }).pipe(
-            Effect.orElseSucceed(() => ({
-              closed: false,
-              detachedTaskIds: [],
-            })),
-          )
+          }).pipe(Effect.orElseSucceed(() => empty))
         }
-        if (!outcome.closed) return
+        if (!outcome.closed) return outcome
         clearTrailersForHandle(input.handle.serverId, input.handle.handleId)
         if (server !== undefined) {
           for (const otherTaskId of outcome.detachedTaskIds)
@@ -1276,6 +1354,7 @@ export const handlesLayer = Layer.effect(
             })
             .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
         }
+        return outcome
       })
 
     const applyHandleMeta = (input: {
@@ -1410,13 +1489,18 @@ export const handlesLayer = Layer.effect(
             serverId: input.server.serverId,
             handleId: input.meta.id,
           })
-          yield* sendDetachedAndMaybeClose({
+          const closedOutcome = yield* sendDetachedAndMaybeClose({
             handle: existing,
             taskId: input.task.taskId,
             role: prior?.role ?? "member",
             releaseOn: prior?.releaseOn ?? defaults.releaseOn,
             reason: "explicit",
           })
+          if (existing.blocksSettle)
+            yield* releaseIfUnblocked([
+              input.task.taskId,
+              ...(closedOutcome.closed ? closedOutcome.detachedTaskIds : []),
+            ])
           return
         }
         if (action === "close") {
@@ -1432,6 +1516,8 @@ export const handlesLayer = Layer.effect(
             atMillis: now,
           })
           clearTrailersForHandle(input.server.serverId, input.meta.id)
+          if (outcome.closed && existing.blocksSettle)
+            yield* releaseIfUnblocked(outcome.detachedTaskIds)
           if (outcome.closed)
             yield* input.server.client
               .request(HANDLE_CLOSED_MCP_METHOD, {
@@ -1474,7 +1560,7 @@ export const handlesLayer = Layer.effect(
             ? yield* getHandle(database.value, {
                 serverId: named.slice(0, colon),
                 handleId: named.slice(colon + 1),
-              }).pipe(Effect.orElseSucceed(() => undefined))
+              })
             : undefined
         const matched =
           exact !== undefined
@@ -1482,7 +1568,7 @@ export const handlesLayer = Layer.effect(
             : yield* findHandlesByIdInSpace(database.value, {
                 spaceId: creator.identity.spaceId,
                 handleId: named,
-              }).pipe(Effect.orElseSucceed(() => []))
+              })
         const liveMatched = matched.filter(
           (candidate) =>
             candidate.endedReason === null && candidate.goneAtMillis === null,
@@ -1515,6 +1601,81 @@ export const handlesLayer = Layer.effect(
             reason: `You do not hold or have authority to share handle ${named}.`,
           }
         return { ok: true as const, handle }
+      }).pipe(
+        Effect.orElseSucceed(() => ({
+          ok: false as const,
+          reason: "Could not confirm this handle on the owning Gateway.",
+        })),
+      )
+
+    const selectChildHandles = (
+      db: SqliteGatewayDatabaseService,
+      input: ChildHandleSelection,
+    ) =>
+      Effect.gen(function* () {
+        const read = yield* queries.getTask(input.parentTaskId)
+        if (
+          Option.isNone(read) ||
+          read.value.identity.spaceId !== input.identity.spaceId
+        )
+          return yield* Effect.fail(
+            new Error("The parent Task cannot share handles in this Space."),
+          )
+        const parent = read.value
+        const excluded = new Set(input.override?.detach ?? [])
+        const selected = new Map<
+          string,
+          {
+            readonly handle: HandleRow
+            readonly inherit: "none" | "children"
+            readonly releaseOn: "attempt_stop" | "task_end"
+            readonly inherited: boolean
+          }
+        >()
+        const shareable = (handle: HandleRow) =>
+          handle.spaceId === input.identity.spaceId &&
+          handle.sharing !== "exclusive" &&
+          (handle.sharing === "space" ||
+            handle.personId === "" ||
+            handle.personId === input.identity.personId)
+        if (input.override?.inherit !== false) {
+          for (const { handle, attachment } of yield* inheritableHandlesOfTask(
+            db,
+            input.parentTaskId,
+          )) {
+            if (
+              !shareable(handle) ||
+              excluded.has(handle.handleId) ||
+              excluded.has(`${handle.serverId}:${handle.handleId}`)
+            )
+              continue
+            selected.set(JSON.stringify([handle.serverId, handle.handleId]), {
+              handle,
+              inherit: attachment.inherit,
+              releaseOn: attachment.releaseOn,
+              inherited: true,
+            })
+          }
+        }
+        for (const named of input.override?.attach ?? []) {
+          const resolved = yield* resolveAttachableHandle(parent, named)
+          if (!resolved.ok || !shareable(resolved.handle))
+            return yield* Effect.fail(
+              new Error(
+                "The requested handle can no longer be attached to this child Task.",
+              ),
+            )
+          const { handle } = resolved
+          selected.set(JSON.stringify([handle.serverId, handle.handleId]), {
+            handle,
+            inherit: handle.locationKind === "gateway" ? "children" : "none",
+            releaseOn:
+              handle.locationKind === "gateway" ? "task_end" : "attempt_stop",
+            inherited: false,
+          })
+        }
+        const entries = [...selected.values()]
+        return { parent, entries }
       })
 
     const api: HandleServiceApi = {
@@ -1523,10 +1684,17 @@ export const handlesLayer = Layer.effect(
           turnDelivery = deliver
         }),
 
+      setTaskRelease: (release) =>
+        Effect.sync(() => {
+          taskRelease = release
+        }),
+
       setHostRequests: (handlers) =>
         Effect.sync(() => {
           hostRequests = handlers
         }),
+
+      releaseUnblockedTasks: (taskIds) => releaseIfUnblocked(taskIds),
 
       gatewayCommandInfo: (input) =>
         offersFor(input.personId).pipe(
@@ -1668,7 +1836,7 @@ export const handlesLayer = Layer.effect(
           ? Effect.void
           : Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis
-              yield* closeHandleRecord(database.value, {
+              const outcome = yield* closeHandleRecord(database.value, {
                 serverId: OUTER_JOB_HANDLE_SERVER_ID,
                 handleId: jobHandleId(
                   input.taskId,
@@ -1678,6 +1846,8 @@ export const handlesLayer = Layer.effect(
                 reason: input.reason,
                 atMillis: now,
               })
+              if (outcome.closed)
+                yield* releaseIfUnblocked(outcome.detachedTaskIds)
             }).pipe(Effect.ignore),
 
       listTaskHandles: (taskId) =>
@@ -1710,99 +1880,91 @@ export const handlesLayer = Layer.effect(
           return undefined
         }),
 
+      childGatewayHandleDigest: (input) =>
+        Effect.gen(function* () {
+          if (Option.isNone(database))
+            return yield* Effect.fail(
+              new Error(
+                "Automatic placement requires the owning Gateway's handle store.",
+              ),
+            )
+          const { parent, entries } = yield* selectChildHandles(
+            database.value,
+            input,
+          )
+          return yield* gatewayHandleDigest(
+            database.value,
+            parent,
+            entries.map((entry) => entry.handle),
+          )
+        }).pipe(
+          Effect.mapError((cause) => new Error(messageFromUnknown(cause))),
+        ),
+
       inheritHandlesForTask: (input) =>
-        Option.isNone(database)
-          ? Effect.void
-          : Effect.gen(function* () {
-              const db = database.value
-              const now = yield* Clock.currentTimeMillis
-              const detachSet = new Set(input.override?.detach ?? [])
-              const toAttach = new Map<
-                string,
-                {
-                  readonly handle: HandleRow
-                  readonly inherit: "none" | "children"
-                  readonly releaseOn: "attempt_stop" | "task_end"
-                  readonly inherited: boolean
-                }
-              >()
-              if (input.override?.inherit !== false) {
-                const inheritable = yield* inheritableHandlesOfTask(
+        Effect.gen(function* () {
+          if (Option.isNone(database)) {
+            if (input.expectedGatewayDigest !== undefined)
+              yield* Effect.fail(
+                new Error("Cannot confirm the selected Gateway handles."),
+              )
+            return
+          }
+          const db = database.value
+          const { parent, entries } = yield* selectChildHandles(db, {
+            parentTaskId: input.parentTaskId,
+            identity: input.childTask.identity,
+            override: input.override,
+          })
+          if (input.expectedGatewayDigest !== undefined) {
+            if (
+              parentTaskIdOf(input.childTask) !== parent.taskId ||
+              parent.rootRef.taskId !== input.childTask.rootRef.taskId ||
+              parent.identity.personId !== input.childTask.identity.personId ||
+              input.expectedGatewayDigest !==
+                (yield* gatewayHandleDigest(
                   db,
-                  input.parentTaskId,
-                ).pipe(Effect.orElseSucceed(() => []))
-                for (const row of inheritable) {
-                  if (
-                    detachSet.has(row.handle.handleId) ||
-                    detachSet.has(
-                      `${row.handle.serverId}:${row.handle.handleId}`,
-                    )
-                  )
-                    continue
-                  toAttach.set(
-                    `${row.handle.serverId}\u0000${row.handle.handleId}`,
-                    {
-                      handle: row.handle,
-                      inherit: row.attachment.inherit,
-                      releaseOn: row.attachment.releaseOn,
-                      inherited: true,
-                    },
-                  )
-                }
-              }
-              const explicitAttach = input.override?.attach ?? []
-              if (explicitAttach.length > 0) {
-                const parent = yield* queries
-                  .getTask(input.parentTaskId)
-                  .pipe(Effect.orElseSucceed(() => Option.none()))
-                if (Option.isSome(parent))
-                  for (const named of explicitAttach) {
-                    const resolved = yield* resolveAttachableHandle(
-                      parent.value,
-                      named,
-                    )
-                    if (!resolved.ok) continue
-                    toAttach.set(
-                      `${resolved.handle.serverId}\u0000${resolved.handle.handleId}`,
-                      {
-                        handle: resolved.handle,
-                        inherit:
-                          resolved.handle.locationKind === "gateway"
-                            ? "children"
-                            : "none",
-                        releaseOn:
-                          resolved.handle.locationKind === "gateway"
-                            ? "task_end"
-                            : "attempt_stop",
-                        inherited: false,
-                      },
-                    )
-                  }
-              }
-              for (const entry of toAttach.values()) {
-                yield* upsertHandleAttachment(db, {
-                  serverId: entry.handle.serverId,
+                  parent,
+                  entries.map((entry) => entry.handle),
+                ))
+            )
+              yield* Effect.fail(
+                new Error(
+                  "The parent Task's Gateway handles changed during placement. Check the Task before retrying.",
+                ),
+              )
+          }
+          const now = yield* Clock.currentTimeMillis
+          for (const entry of entries) {
+            const key = {
+              serverId: entry.handle.serverId,
+              handleId: entry.handle.handleId,
+              taskId: input.childTask.taskId,
+            }
+            if ((yield* attachmentOfTask(db, key)) !== undefined) continue
+            yield* upsertHandleAttachment(db, {
+              ...key,
+              role: "member",
+              inherit: entry.inherit,
+              releaseOn: entry.releaseOn,
+              attachedAtMillis: now,
+              usedAtMillis: now,
+            })
+            if (entry.handle.locationKind === "gateway") {
+              const server = yield* liveServerForHandle(entry.handle)
+              if (server !== undefined)
+                yield* sendAttached({
+                  server,
                   handleId: entry.handle.handleId,
-                  taskId: input.childTask.taskId,
+                  task: input.childTask,
                   role: "member",
-                  inherit: entry.inherit,
-                  releaseOn: entry.releaseOn,
-                  attachedAtMillis: now,
-                  usedAtMillis: now,
-                }).pipe(Effect.ignore)
-                if (entry.handle.locationKind === "gateway") {
-                  const server = yield* liveServerForHandle(entry.handle)
-                  if (server !== undefined)
-                    yield* sendAttached({
-                      server,
-                      handleId: entry.handle.handleId,
-                      task: input.childTask,
-                      role: "member",
-                      inherited: entry.inherited,
-                    })
-                }
-              }
-            }),
+                  inherited: entry.inherited,
+                })
+            }
+          }
+        }).pipe(
+          Effect.mapError((cause) => new Error(messageFromUnknown(cause))),
+        ),
 
       callGatewayHandleTool: (input) =>
         Effect.gen(function* () {
@@ -2185,6 +2347,11 @@ export const handlesLayer = Layer.effect(
                 atMillis: now,
               },
             ).pipe(Effect.orElseSucceed(() => []))
+            const unblockedTasks = closedHandles.flatMap((closed) =>
+              closed.blocksSettle ? closed.detachedTaskIds : [],
+            )
+            if (unblockedTasks.length > 0)
+              yield* releaseIfUnblocked(unblockedTasks)
             for (const closed of closedHandles) {
               clearTrailersForHandle(closed.serverId, closed.handleId)
               for (const server of matching) {

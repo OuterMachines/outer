@@ -252,6 +252,7 @@ export type PlaceHostPreparation = {
 }
 
 export type PlaceHostPrepared = {
+  readonly retireJob?: Effect.Effect<boolean>
   readonly physical: Omit<PlaceResource, "request">
   readonly share: (input: {
     readonly taskId: string

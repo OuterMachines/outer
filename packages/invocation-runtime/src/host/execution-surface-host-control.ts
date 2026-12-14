@@ -102,6 +102,13 @@ const decodeProgramStatus = Schema.decodeUnknownOption(
   ToolProgramExecutionStatus,
 )
 
+export function executionSurfaceProgramYield(
+  runtimeState: ExecutionSurfaceRuntimeState | null | undefined,
+) {
+  const port = runtimeState?.programYield
+  if (Predicate.isFunction(port)) port()
+}
+
 export function executionSurfaceProgramStop(
   runtimeState: ExecutionSurfaceRuntimeState | null | undefined,
 ) {
@@ -111,18 +118,6 @@ export function executionSurfaceProgramStop(
         await port(reason)
       }
     : undefined
-}
-
-const decodeProgramCatalog = Schema.decodeUnknownOption(
-  Schema.Struct({ namespaces: Schema.String, signatures: Schema.String }),
-)
-
-export function executionSurfaceProgramCatalog(
-  runtimeState: ExecutionSurfaceRuntimeState | null | undefined,
-) {
-  return Option.getOrUndefined(
-    decodeProgramCatalog(runtimeState?.programCatalog),
-  )
 }
 
 export function executionSurfaceProgramStatus(

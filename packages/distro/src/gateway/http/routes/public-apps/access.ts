@@ -1,3 +1,7 @@
+import {
+  OFFLINE_ACCESS_DEVICE_SCOPES,
+  SPACE_SHARING_DEVICE_SCOPES,
+} from "@outer/gate/contracts/app-management"
 import type { AppScope } from "@outer/gate"
 import { classifyFleetVirtualEndpointRoute } from "@outer/gate/contracts/fleet-app-route"
 import type { GatewayRouteContext } from "#outer/gateway/http/routes/context"
@@ -41,6 +45,15 @@ export const APP_OPERATION_SCOPES = {
   "apps.plugins.accounts.change": all("product-plugins.manage"),
   "apps.usage.get": all("user.read"),
   "apps.appPlaces.space": all("spaces.read"),
+  "apps.dictation.get": all("providers.read", "spaces.read"),
+  "apps.images.get": all("providers.read", "spaces.read"),
+  "apps.agents.list": all("providers.read", "spaces.read"),
+  "apps.agents.change": all(
+    "providers.read",
+    "providers.manage",
+    "spaces.read",
+    "spaces.update",
+  ),
   "apps.providers.list": all("providers.read"),
   "apps.providers.connectApiKey": all("providers.manage"),
   "apps.providers.connectToken": all("providers.manage"),
@@ -57,11 +70,98 @@ export const APP_OPERATION_SCOPES = {
   "apps.spaces.joinedPlaces.list": all("spaces.read"),
   "apps.spaces.joinedPlaces.release": all("spaces.update"),
   "apps.spaces.tasks": all("spaces.read", "tasks.read"),
+  "apps.spaces.folders": all("spaces.read", "folders.read"),
+  "apps.folders.files.list": all("folders.read"),
+  "apps.folders.files.content": all("folders.read"),
+  "apps.folders.files.mutate": all("folders.read", "folders.manage"),
+  "apps.folders.mirrors.list": all("folders.read", "computers.read"),
+  "apps.folders.mirrors.inspect": all(
+    "folders.read",
+    "folders.manage",
+    "computers.read",
+  ),
+  "apps.folders.mirrors.bind": all(
+    "folders.read",
+    "folders.manage",
+    "computers.read",
+  ),
+  "apps.folders.mirrors.unbind": all(
+    "folders.read",
+    "folders.manage",
+    "computers.read",
+  ),
+  "apps.folders.mirrors.update": all(
+    "folders.read",
+    "folders.manage",
+    "computers.read",
+  ),
+  "apps.folders.mirrors.sync": all(
+    "folders.read",
+    "folders.manage",
+    "computers.read",
+  ),
+  "apps.folders.setAuthority": all(
+    "folders.read",
+    "folders.manage",
+    "computers.read",
+  ),
+  "apps.folderUploads.step": all(
+    "folders.read",
+    "folders.manage",
+    "uploads.write",
+  ),
+  "apps.computerSetup.get": all("computers.read"),
+  "apps.computerSetup.change": all("computers.read", "computers.manage"),
+  "apps.computerStorage.get": all("computers.read"),
+  "apps.networkOptions.get": all("computers.read"),
+  "apps.networkOptions.change": all("computers.read", "computers.manage"),
+  "apps.appProductPlugins.downloads": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+  ),
+  "apps.appProductPlugins.updates": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+  ),
+  "apps.appProductPlugins.rollback": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+  ),
+  "apps.appProductPlugins.updateHistory": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+  ),
+  "apps.appProductPlugins.marketplaces.change": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+  ),
+  "apps.appProductPlugins.marketplaces.refresh": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+  ),
+  "apps.appProductPlugins.editCopy": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+    "folders.manage",
+  ),
+  "apps.appProductPlugins.folders.list": all("product-plugins.read"),
+  "apps.appProductPlugins.folders.change": all(
+    "product-plugins.read",
+    "product-plugins.manage",
+    "folders.manage",
+  ),
   "apps.folders.list": all("folders.read"),
   "apps.folders.change": all("folders.manage"),
   "apps.folders.create": all("folders.manage"),
   "apps.configDrafts.submit": all("interactions.reply"),
   "apps.computers.list": all("computers.read"),
+  "apps.computers.continuity": all(
+    "computers.read",
+    "spaces.read",
+    "folders.read",
+    "task.read",
+  ),
+  "apps.computers.offline.set": all(...OFFLINE_ACCESS_DEVICE_SCOPES),
   "apps.computers.change": all("computers.manage"),
   "apps.servedPorts.resolve": all("tasks.read"),
   "apps.spaces.documents": all("spaces.read"),
@@ -105,6 +205,26 @@ export const APP_OPERATION_SCOPES = {
   "apps.appProductPlugins.disable": all("product-plugins.manage"),
   "apps.events.create": all("events.submit"),
   "apps.events.stream.deprecated": open,
+  "apps.spaces.sharing.get": all("spaces.read", ...SPACE_SHARING_DEVICE_SCOPES),
+  "apps.spaces.invites.create": all(
+    "spaces.read",
+    ...SPACE_SHARING_DEVICE_SCOPES,
+  ),
+  "apps.spaces.invites.revoke": all(
+    "spaces.read",
+    ...SPACE_SHARING_DEVICE_SCOPES,
+  ),
+  "apps.spaces.members.update": all(
+    "spaces.read",
+    ...SPACE_SHARING_DEVICE_SCOPES,
+  ),
+  "apps.sharedSpaces.list": all("spaces.read", ...SPACE_SHARING_DEVICE_SCOPES),
+  "apps.sharedSpaces.join": all("spaces.read", ...SPACE_SHARING_DEVICE_SCOPES),
+  "apps.sharedSpaces.leave": all("spaces.read", ...SPACE_SHARING_DEVICE_SCOPES),
+  "apps.sharedSpaces.accounts.list": all(
+    "spaces.read",
+    ...SPACE_SHARING_DEVICE_SCOPES,
+  ),
   "apps.spaces.list": all("spaces.read"),
   "apps.spaces.create": all("spaces.create"),
   "apps.spaces.make": all("spaces.create"),

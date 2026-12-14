@@ -6,13 +6,14 @@ import {
   CONVERSATION_REACT_COMMAND,
   TASK_COMMAND_RELAY,
   TASK_RAISE_COMMAND,
+  TASK_RAISE_DECIDE_COMMAND,
   DELEGATED_TASK_COMMAND,
   DelegatedTaskCommandSchema,
   MEMBER_TURN_COMMAND,
   MEMBER_DELIVERED_COMMAND,
   FOLDER_MERGE_COMMAND,
   COPY_MERGE_COMMAND,
-  TASK_ASK_COMMAND,
+  isTaskAskCommand,
   RequestAnswerCommandSchema,
   RequestTaskAnswerCommandSchema,
   TaskAskCommandSchema,
@@ -49,7 +50,10 @@ import {
 import { receiveRequestAnswer } from "#outer/task/core/request-answer-relay"
 import { receiveRequestTaskAnswer } from "#outer/task/core/request-task-answer-relay"
 import { applyAddressedConversationReaction } from "#outer/conversation/conversation-reaction-relay"
-import { applyAddressedRaise } from "#outer/task/core/raise-relay"
+import {
+  applyAddressedRaise,
+  applyAddressedRaiseDecision,
+} from "#outer/task/core/raise-relay"
 import {
   applyAddressedTaskCommand,
   noteRefusedEndHere,
@@ -192,7 +196,7 @@ export const journalCommandReceiverLayer = Layer.effect(
           return yield* receiveRequestAnswer(input)
         if (input.command.kind === REQUEST_TASK_ANSWER_COMMAND)
           return yield* receiveRequestTaskAnswer(input)
-        if (input.command.kind === TASK_ASK_COMMAND)
+        if (isTaskAskCommand(input.command.kind))
           return yield* receiveTaskAsk(input)
         return yield* receiveSourceEvent(input)
       })
@@ -244,6 +248,8 @@ export const journalCommandReceiverLayer = Layer.effect(
             return yield* applyAddressedConversationReaction(command)
           if (command.kind === TASK_RAISE_COMMAND)
             return yield* applyAddressedRaise(command)
+          if (command.kind === TASK_RAISE_DECIDE_COMMAND)
+            return yield* applyAddressedRaiseDecision(command)
           if (command.kind === "task.return")
             return yield* applyAddressedTaskReturn(
               command,
@@ -310,7 +316,7 @@ export const journalCommandReceiverLayer = Layer.effect(
           if (
             command.kind === REQUEST_ANSWER_COMMAND ||
             command.kind === REQUEST_TASK_ANSWER_COMMAND ||
-            command.kind === TASK_ASK_COMMAND ||
+            isTaskAskCommand(command.kind) ||
             command.kind === TASK_SOURCE_EVENT_COMMAND
           )
             return (yield* receiveAddressed(input)).result
@@ -344,7 +350,7 @@ export const journalCommandReceiverLayer = Layer.effect(
         ),
       afterApplied: (command, result) =>
         Effect.gen(function* () {
-          if (command.kind === TASK_ASK_COMMAND) {
+          if (isTaskAskCommand(command.kind)) {
             const asked = decodeAsk(command.payload)
             const admitted = decodeAskResult(result)
             if (

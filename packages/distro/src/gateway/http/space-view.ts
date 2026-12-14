@@ -198,6 +198,8 @@ const threadReached = (
     const view = views.get(taskId)
     if (view === undefined || Option.isNone(view)) return true
     if (view.value.rootRef.taskId === threadId) return true
+    const continued = view.value.forkTurns?.fromTaskId
+    if (continued !== undefined && covers.has(continued)) return true
     if (
       (view.value.lineage ?? []).some(
         (edge) => edge.relation === "parent" && covers.has(edge.taskRef.taskId),
@@ -518,6 +520,7 @@ export function makeSpaceViewWatch(input: {
             : yield* taskTranscript({
                 taskId,
                 reader,
+                includeJobs: true,
                 after,
                 ...(thread.held === undefined ? {} : { threads: thread.held }),
               }).pipe(

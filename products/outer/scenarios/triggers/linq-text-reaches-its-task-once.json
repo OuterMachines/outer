@@ -7,7 +7,7 @@
     "The environment serves the Linq stand-in sites api.linqapp.com, prod.zero-service.linqapp.com and webhook.linqapp.com, and the product's marketplace lists linq"
   ],
   "artifacts": {
-    "shows": "With a Linq account added for the person's phone, the Linq app holds its relay; a text from that phone reaches the Space's conversation in the sandbox once, its send_message naming linq reaches the chat, and a follow-up text in the same chat reaches the same conversation once as a turn",
+    "shows": "A Linq chat starts the Space's conversation once in the sandbox. The reply through tools.tasks.sendMessage reaches that chat. A follow-up text in the same chat reaches the same conversation once as a new turn.",
     "guards": "A fault that reached a person: from 2026-11-21 to 2026-11-22 the Linq app never started, so no text reached Outer"
   },
   "requires": ["space", "harness"],
@@ -396,10 +396,11 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "text": "lt reply one",
-              "channel": "linq"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": { "text": "lt reply one", "channel": "linq" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -468,10 +469,7 @@
           "$binding": "lt-turn",
           "pointer": "/taskId"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 5000
       },
       "expectError": "deadline_exceeded",
@@ -608,10 +606,7 @@
           "$binding": "lt-turn",
           "pointer": "/taskId"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 5000
       },
       "expectError": "deadline_exceeded",

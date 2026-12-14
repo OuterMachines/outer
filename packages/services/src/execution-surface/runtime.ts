@@ -1,3 +1,8 @@
+import type { ProgramToolContract } from "#services/execution-surface/program-paths"
+export {
+  programToolPath,
+  type ProgramToolContract,
+} from "#services/execution-surface/program-paths"
 import type {
   ProcessorToolDefinition,
   ProcessorToolDescriptor,
@@ -5,6 +10,7 @@ import type {
 import {
   Effect,
   Context as EffectContext,
+  Layer,
   Option,
   Predicate,
   Result,
@@ -374,6 +380,7 @@ export const ToolProgramLifecycleResult = Schema.Struct({
   status: ToolProgramExecutionStatus,
   waitingOnTool: Schema.optional(ToolProgramActiveToolExecution),
   waitingOnTools: Schema.optional(Schema.Array(ToolProgramActiveToolExecution)),
+  waitingOutside: Schema.optional(Schema.Array(NonEmptyTrimmedString)),
   result: Schema.optional(Schema.Unknown),
   error: Schema.optional(ToolProgramPublicDiagnostic),
   diagnostics: Schema.Array(ToolExecutionDiagnostic),
@@ -511,12 +518,14 @@ export const ToolExecutionOpaqueJsonSchema = {
 } satisfies ToolExecutionJsonSchema
 
 export interface ExecutionSurfaceToolInventoryEntry {
+  readonly program?: ProgramToolContract
   tool: ProcessorToolDefinition
   descriptor: ProcessorToolDescriptor
   policyEnabled: boolean
 }
 
 export interface ToolExecutionCatalogEntry {
+  readonly program?: ProgramToolContract
   path: string
   tool: ProcessorToolDefinition
   descriptor: ProcessorToolDescriptor
@@ -748,7 +757,7 @@ export interface ToolDispatchHost {
 export interface LlmHost {
   invoke(
     input: LlmProgramRequest,
-    context: { readonly signal: AbortSignal },
+    context: { readonly signal: AbortSignal; readonly executionId?: string },
   ): Promise<Schema.Json>
 }
 
@@ -760,11 +769,28 @@ export interface ProgramReplayHost {
   invoke(input: ProgramReplayRequest): Promise<ProgramReplayResult>
 }
 
+export const WORKFLOW_MODULE_PREFIX = "// outer.workflow.modules.v1\n"
+export const WorkflowModules = Schema.Struct({
+  entry: Schema.String,
+  files: Schema.Record(Schema.String, Schema.String),
+})
+export const workflowSourceBytes = 262144
+export const workflowFileCount = 16
+export const workflowImportDepth = 8
+
 export const ProgramReadRequest = Schema.Struct({
   path: NonEmptyTrimmedString,
   place: Schema.optional(NonEmptyTrimmedString),
 })
 export type ProgramReadRequest = Schema.Schema.Type<typeof ProgramReadRequest>
+
+export const ProgramImageResult = Schema.Struct({
+  type: Schema.Literal("file"),
+  path: NonEmptyTrimmedString,
+  mimeType: NonEmptyTrimmedString,
+  bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+export type ProgramImageResult = Schema.Schema.Type<typeof ProgramImageResult>
 
 export const ProgramWriteRequest = Schema.Struct({
   path: NonEmptyTrimmedString,
@@ -790,10 +816,17 @@ export const ProgramRunRequest = Schema.Struct({
 })
 export type ProgramRunRequest = Schema.Schema.Type<typeof ProgramRunRequest>
 
+export const ProgramCommandChildRequest = Schema.Struct({
+  command: NonEmptyTrimmedString,
+  place: NonEmptyTrimmedString,
+})
+export type ProgramCommandChildRequest = typeof ProgramCommandChildRequest.Type
+
 export const ProgramRunResult = Schema.Struct({
   stdout: Schema.String,
   stderr: Schema.String,
   exitCode: Schema.NullOr(Schema.Int),
+  cwd: Schema.optional(Schema.NonEmptyString),
 })
 export type ProgramRunResult = Schema.Schema.Type<typeof ProgramRunResult>
 
@@ -809,10 +842,59 @@ export type ProgramPlaceCallContext = {
 }
 
 export interface ProgramPlaceHost {
+  resourceScope?(
+    scope: NonNullable<
+      import("@outer/services/sandbox/runner").RunnerPlaceListPayload["scope"]
+    >,
+  ): Promise<
+    Pick<
+      import("@outer/services/sandbox/runner").RunnerPlaceListResult,
+      "scope" | "resources"
+    >
+  >
+  selectAccount?(
+    selection: {
+      readonly accountAlias: string
+      readonly callableAddress: string
+    },
+    context: ProgramPlaceCallContext,
+  ): Promise<
+    | { readonly kind: "selected_space_account" }
+    | { readonly kind: "account_id"; readonly accountId: string }
+  >
+  resources?(): Promise<
+    import("@outer/services/sandbox/runner").RunnerPlaceListResult["resources"]
+  >
+  job?(
+    request: import("@outer/services/sandbox/runner").ProgramJobInput,
+    context: ProgramPlaceCallContext,
+  ): Promise<import("@outer/services/sandbox/runner").RunnerJobResult>
+  withdrawnTools?(signal?: AbortSignal): Promise<readonly string[]>
+  waitForChild?(
+    ids: readonly [string, ...string[]],
+    signal: AbortSignal,
+  ): Promise<Schema.Json>
+  planCommand?(
+    request: import("@outer/services/sandbox/runner").ProgramCommand,
+  ): Promise<
+    import("@outer/services/sandbox/runner").RunnerPlaceListResult["planned"]
+  >
+  startCommand?(
+    request: ProgramCommandChildRequest,
+    context: ProgramPlaceCallContext,
+  ): Promise<{ readonly taskId: string; readonly key: string }>
+  currentPlace?(): string | undefined
+  sourceReader?(
+    signal: AbortSignal,
+  ): (path: string, remaining: number) => Promise<string>
   read(
     input: ProgramReadRequest,
     context: Omit<ProgramPlaceCallContext, "callId">,
   ): Promise<string>
+  readImage?(
+    input: ProgramReadRequest,
+    context: Omit<ProgramPlaceCallContext, "callId">,
+  ): Promise<ProgramImageResult>
   run(
     input: ProgramRunRequest,
     context: ProgramPlaceCallContext,
@@ -832,6 +914,7 @@ export interface ExecutionSurfaceBootstrapInput extends Record<
   string,
   unknown
 > {
+  readonly programOperations?: readonly string[]
   rawToolInventory: ExecutionSurfaceToolInventoryEntry[]
   toolProgramOwner?: Omit<ToolProgramExecutionOwnerData, "controllerToolCallId">
   runtimeAbi?: string
@@ -1061,6 +1144,7 @@ export function buildToolExecutionCatalog(
       const path = nextUniqueProgrammaticToolPath(basePath, usedPaths)
 
       return {
+        ...(entry.program ? { program: entry.program } : {}),
         path,
         tool,
         descriptor: {
@@ -1110,7 +1194,7 @@ function formatTypeScriptPropertyName(value: string): string {
 }
 
 function collapseWhitespace(value: string): string {
-  return value.replace(/\s+/g, " ").trim()
+  return value.replace(/\s+/g, " ").replaceAll("*/", "* /").trim()
 }
 
 function objectSchemaToTypeScript(
@@ -1130,7 +1214,9 @@ function objectSchemaToTypeScript(
     if (record.additionalProperties === true) {
       return "Record<string, unknown>"
     }
-    return "{}"
+    return record.additionalProperties === false
+      ? "Record<string, never>"
+      : "{}"
   }
 
   const required = new Set(
@@ -1167,6 +1253,9 @@ export function toolExecutionJsonSchemaToTypeScript(
   const record = decodeToolExecutionJsonSchema(schema)
   if (!record) return "unknown"
   const type = record.type
+
+  const impossible = decodeToolExecutionJsonSchema(record.not)
+  if (impossible && !Object.keys(impossible).length) return "never"
 
   if (Object.hasOwn(record, "const")) {
     return valueToTypeScriptLiteral(record.const)
@@ -1210,9 +1299,21 @@ export function toolExecutionJsonSchemaToTypeScript(
   if (type === "null") return "null"
   if (type === "array") {
     if (Array.isArray(record.prefixItems)) {
-      return `[${record.prefixItems
-        .map((entry) => toolExecutionJsonSchemaToTypeScript(entry, indentLevel))
-        .join(", ")}]`
+      const items = record.prefixItems.map((entry) =>
+        toolExecutionJsonSchemaToTypeScript(entry, indentLevel),
+      )
+      if (
+        record.items !== false &&
+        !(
+          typeof record.maxItems === "number" && record.maxItems <= items.length
+        )
+      )
+        items.push(
+          "...Array<" +
+            toolExecutionJsonSchemaToTypeScript(record.items, indentLevel) +
+            ">",
+        )
+      return "[" + items.join(", ") + "]"
     }
     return `Array<${toolExecutionJsonSchemaToTypeScript(
       record.items,
@@ -1658,14 +1759,85 @@ function compactCatalogPath(value: string): string {
   return tokenizeCatalogQuery(value).join("")
 }
 
+function catalogTokenStem(value: string): string {
+  if (value.length >= 7 && value.endsWith("ing")) return value.slice(0, -3)
+  if (value.length >= 7 && value.endsWith("ed")) return value.slice(0, -2)
+  return value
+}
+
+const CATALOG_STOPWORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "at",
+  "be",
+  "by",
+  "for",
+  "from",
+  "in",
+  "is",
+  "of",
+  "on",
+  "or",
+  "that",
+  "the",
+  "this",
+  "to",
+  "tool",
+  "with",
+])
+
+function stripToolsRootPrefix(value: string): string {
+  return value.trim().replace(/^tools\./iu, "")
+}
+
+function effectiveCatalogQueryTokens(value: string): string[] {
+  const tokens = tokenizeCatalogQuery(stripToolsRootPrefix(value))
+  if (tokens.length <= 1) return tokens
+  const filtered = tokens.filter((token) => !CATALOG_STOPWORDS.has(token))
+  return filtered.length > 0 ? filtered : tokens
+}
+
 function catalogTokenMatches(query: string, candidate: string): boolean {
   if (query === candidate) return true
+  if (query.length >= 6 && candidate.startsWith(query)) return true
+  const queryStem = catalogTokenStem(query)
+  if (queryStem.length >= 4 && queryStem === catalogTokenStem(candidate)) {
+    return true
+  }
   const longest = Math.max(query.length, candidate.length)
   const allowance = longest >= 8 ? 2 : longest >= 4 ? 1 : 0
   return allowance > 0 && levenshteinDistance(query, candidate) <= allowance
 }
 
-function descriptorSourceText(descriptor: ToolExecutionDescriptor): string {
+function tokenFieldMatchScore(
+  token: string,
+  tokens: ReadonlyArray<string>,
+  exactScore: number,
+  fuzzyScore: number,
+): number {
+  if (tokens.includes(token)) return exactScore
+  return tokens.some((candidate) => catalogTokenMatches(token, candidate))
+    ? fuzzyScore
+    : 0
+}
+
+type SearchableOperation = Pick<
+  ToolExecutionDescriptor,
+  | "path"
+  | "namespace"
+  | "name"
+  | "displayName"
+  | "description"
+  | "pluginId"
+  | "serviceId"
+  | "toolPackageId"
+  | "toolPackageDisplayName"
+  | "toolName"
+> & { readonly source?: ToolExecutionSource }
+
+function descriptorSourceText(descriptor: SearchableOperation): string {
   return [
     descriptor.source,
     descriptor.pluginId || "",
@@ -1678,83 +1850,146 @@ function descriptorSourceText(descriptor: ToolExecutionDescriptor): string {
     .toLowerCase()
 }
 
-function descriptorSearchText(descriptor: ToolExecutionDescriptor): string {
-  return [
-    descriptor.path,
+function descriptorSearchText(descriptor: SearchableOperation): string {
+  const names = [
+    stripToolsRootPrefix(descriptor.path),
     descriptor.name,
     descriptor.displayName || "",
-    descriptor.description,
-    descriptor.namespace,
+    stripToolsRootPrefix(descriptor.namespace),
+  ].join("\n")
+  return [
+    names,
+    names.toLowerCase(),
+    descriptor.description.toLowerCase(),
     descriptorSourceText(descriptor),
-  ]
-    .join("\n")
-    .toLowerCase()
+  ].join("\n")
 }
 
 function scoreToolExecutionDescriptor(
-  descriptor: ToolExecutionDescriptor,
+  descriptor: SearchableOperation,
   query: string,
 ): number {
-  const normalizedQuery = normalizedCatalogPath(query)
-  if (!normalizedQuery) return 0
+  const queryTokens = effectiveCatalogQueryTokens(query)
+  const trimmedLowerQuery = query.trim().toLowerCase()
+  if (queryTokens.length === 0) {
+    return trimmedLowerQuery &&
+      descriptorSearchText(descriptor).toLowerCase().includes(trimmedLowerQuery)
+      ? 1
+      : 0
+  }
 
-  const path = normalizedCatalogPath(descriptor.path)
-  const name = normalizedCatalogPath(descriptor.name)
-  const description = normalizedCatalogPath(descriptor.description)
-  const sourceText = normalizedCatalogPath(descriptorSourceText(descriptor))
+  const pathTokens = tokenizeCatalogQuery(stripToolsRootPrefix(descriptor.path))
+  const nameTokens = tokenizeCatalogQuery(descriptor.name)
+  const descriptionTokens = tokenizeCatalogQuery(descriptor.description)
+  const sourceTokens = tokenizeCatalogQuery(descriptorSourceText(descriptor))
   const candidateTokens = tokenizeCatalogQuery(descriptorSearchText(descriptor))
-  let score = 0
 
-  if (descriptor.path.toLowerCase() === query.trim().toLowerCase()) {
-    score += 100_000
-  }
-  if (path === normalizedQuery) score += 80_000
-  if (name === normalizedQuery) score += 60_000
-  if (compactCatalogPath(descriptor.path) === compactCatalogPath(query)) {
-    score += 40_000
-  }
-  if (path.includes(normalizedQuery)) score += 4_000
-  if (name.includes(normalizedQuery)) score += 3_500
-  if (description.includes(normalizedQuery)) score += 2_000
-  if (sourceText.includes(normalizedQuery)) score += 1_500
+  let matchedCount = 0
+  let exactTokenCount = 0
+  let fieldScoreSum = 0
 
-  for (const token of tokenizeCatalogQuery(normalizedQuery)) {
-    if (tokenizeCatalogQuery(path).includes(token)) score += 1_000
-    if (tokenizeCatalogQuery(name).includes(token)) score += 800
-    if (tokenizeCatalogQuery(description).includes(token)) score += 400
-    if (tokenizeCatalogQuery(sourceText).includes(token)) score += 300
+  for (const token of queryTokens) {
     if (
       !candidateTokens.some((candidate) =>
         catalogTokenMatches(token, candidate),
       )
     ) {
-      score -= 2_000
+      continue
+    }
+    matchedCount += 1
+    if (candidateTokens.includes(token)) {
+      exactTokenCount += 1
+    }
+    fieldScoreSum +=
+      tokenFieldMatchScore(token, pathTokens, 1_000, 300) +
+      tokenFieldMatchScore(token, nameTokens, 800, 240) +
+      tokenFieldMatchScore(token, descriptionTokens, 400, 120) +
+      tokenFieldMatchScore(token, sourceTokens, 300, 90)
+  }
+
+  if (matchedCount === 0) return 0
+
+  const totalTokens = queryTokens.length
+  const allMatched = matchedCount === totalTokens
+  const rawNormalizedQuery = normalizedCatalogPath(stripToolsRootPrefix(query))
+  const path = pathTokens.join(".")
+  const name = nameTokens.join(".")
+  const description = descriptionTokens.join(".")
+  const sourceText = sourceTokens.join(".")
+  const precisionBonus = Math.round(
+    (200 * matchedCount) /
+      Math.max(1, nameTokens.length + Math.min(20, descriptionTokens.length)),
+  )
+
+  let score =
+    matchedCount * 10_000 +
+    (allMatched ? 100_000 : 0) +
+    Math.round((exactTokenCount * 2_000) / totalTokens) +
+    Math.round(fieldScoreSum / totalTokens) +
+    precisionBonus
+
+  if (allMatched) {
+    if (descriptor.path.toLowerCase() === trimmedLowerQuery) {
+      score += 200_000
+    }
+    if (
+      trimmedLowerQuery &&
+      descriptor.path.toLowerCase().endsWith(`.${trimmedLowerQuery}`)
+    ) {
+      score += 20_000
+    }
+    if (rawNormalizedQuery) {
+      if (path === rawNormalizedQuery) score += 150_000
+      if (name === rawNormalizedQuery) score += 120_000
+      if (compactCatalogPath(descriptor.path) === compactCatalogPath(query)) {
+        score += 80_000
+      }
+      if (path.includes(rawNormalizedQuery)) score += 4_000
+      if (name.includes(rawNormalizedQuery)) score += 3_500
+      if (description.includes(rawNormalizedQuery)) score += 2_000
+      if (sourceText.includes(rawNormalizedQuery)) score += 1_500
     }
   }
 
-  return Math.max(0, score)
+  return score
 }
 
 function descriptorMatchesCatalogSearch(input: {
-  descriptor: ToolExecutionDescriptor
+  descriptor: SearchableOperation
   query: string
   namespace: string
 }): boolean {
-  if (
-    input.namespace &&
-    !input.descriptor.path.toLowerCase().startsWith(input.namespace)
-  ) {
-    return false
+  if (input.namespace) {
+    const lowerPath = input.descriptor.path.toLowerCase()
+    const matchesNamespace = input.namespace.endsWith(".")
+      ? lowerPath.startsWith(input.namespace)
+      : lowerPath === input.namespace ||
+        lowerPath.startsWith(`${input.namespace}.`)
+    if (!matchesNamespace) return false
   }
   if (!input.query) return true
-  const candidateTokens = tokenizeCatalogQuery(
-    descriptorSearchText(input.descriptor),
-  )
-  return tokenizeCatalogQuery(input.query).every((queryToken) =>
-    candidateTokens.some((candidate) =>
-      catalogTokenMatches(queryToken, candidate),
-    ),
-  )
+  return scoreToolExecutionDescriptor(input.descriptor, input.query) > 0
+}
+
+export function programMatchScore(
+  path: string,
+  description: string,
+  query: string,
+) {
+  const dot = path.lastIndexOf(".")
+  const descriptor: SearchableOperation = {
+    path,
+    description,
+    name: path.slice(dot + 1),
+    namespace: path.slice(0, dot),
+  }
+  const lower = query.toLowerCase()
+  if (!tokenizeCatalogQuery(query).length)
+    return (path + "\n" + description).toLowerCase().includes(lower)
+      ? 1
+      : undefined
+  const score = scoreToolExecutionDescriptor(descriptor, query)
+  return score > 0 ? score : undefined
 }
 
 function levenshteinDistance(a: string, b: string): number {
@@ -1888,10 +2123,44 @@ function catalogNamespaces(
     .sort((left, right) => left.path.localeCompare(right.path))
 }
 
-export function makeToolExecutionCatalogService(input: {
-  rawToolInventory: ExecutionSurfaceToolInventoryEntry[]
-}): ToolExecutionCatalogServiceApi {
-  const descriptors = buildToolExecutionDescriptors(input.rawToolInventory)
+export function toolExecutionCatalogLayer(
+  inventory:
+    | (() => ExecutionSurfaceToolInventoryEntry[])
+    | { readonly descriptors: ToolExecutionDescriptor[] },
+  withdrawn?: ReadonlySet<string>,
+) {
+  return Layer.sync(ToolExecutionCatalogService, () =>
+    makeToolExecutionCatalogService(
+      typeof inventory === "function"
+        ? {
+            rawToolInventory: inventory(),
+            withdrawn,
+          }
+        : inventory,
+    ),
+  )
+}
+
+export function makeToolExecutionCatalogService(
+  input:
+    | { readonly descriptors: ToolExecutionDescriptor[] }
+    | {
+        rawToolInventory: ExecutionSurfaceToolInventoryEntry[]
+        readonly withdrawn?: ReadonlySet<string>
+      },
+): ToolExecutionCatalogServiceApi {
+  const descriptors =
+    "descriptors" in input
+      ? input.descriptors
+      : input.withdrawn?.size
+        ? buildToolExecutionCatalog(input.rawToolInventory)
+            .filter(
+              ({ descriptor }) =>
+                !descriptor.callableAddress ||
+                !input.withdrawn?.has(descriptor.callableAddress),
+            )
+            .map((entry) => buildToolExecutionDescriptor(entry))
+        : buildToolExecutionDescriptors(input.rawToolInventory)
   const byPath = new Map(
     descriptors.map((descriptor) => [descriptor.path, descriptor]),
   )

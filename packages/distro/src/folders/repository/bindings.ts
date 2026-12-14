@@ -69,6 +69,8 @@ export function makeRepositoryBindings(scope: RepositoryRegistrationsScope) {
     receipt,
     rebindTaskFolders,
     attachedAccess,
+    destinationHandles,
+    folderPolicy,
     currentFolderRegistration,
     assertCurrentRegistrationUsable,
     taskPerson,
@@ -464,6 +466,14 @@ export function makeRepositoryBindings(scope: RepositoryRegistrationsScope) {
             binding.kind === "workspace" ? [binding.folderName] : [],
           ),
         )
+        const policy =
+          pending.length && folders.some((f) => f.role === null)
+            ? yield* folderPolicy(rootSpace.spaceId)
+            : null
+        const handles = policy?.aliases.size
+          ? yield* destinationHandles(rootSpace.spaceId, policy)
+          : null
+        for (const alias of policy?.aliases ?? []) folderNames.add(alias)
         const newBindings = yield* Effect.forEach(pending, (selection) => {
           const registration = registrationById.get(selection.registrationId)!
           const folder = folders.find(
@@ -488,10 +498,12 @@ export function makeRepositoryBindings(scope: RepositoryRegistrationsScope) {
           }
           const released = releasedByFolderId.get(folder.folderId)
           const folderName =
-            released?.kind === "workspace"
+            released?.kind === "workspace" &&
+            !policy?.aliases.has(released.folderName)
               ? released.folderName
               : freeTaskFolderName(
-                  registration.source.mentionHandle,
+                  handles?.names.get(folder.folderId)?.local ??
+                    registration.source.mentionHandle,
                   folderNames,
                 )
           folderNames.add(folderName)

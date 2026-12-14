@@ -1,3 +1,4 @@
+import { recordedJobGpus } from "#outer/execution-host/computer-job-gpus"
 import {
   PlaceProvisioningService,
   type PlaceProvisioningApi,
@@ -30,7 +31,7 @@ import type { TaskPlaceEntry } from "@outer/gate/contracts/place"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
 import { SqliteTransactionContext } from "#outer/database/sqlite-transaction"
-import { Context, Data, Effect, Exit, Layer, Option } from "effect"
+import { Context, Data, Effect, Exit, Layer, Option, type Types } from "effect"
 import { outerServerSettings } from "#outer/database/identity-auth-schema"
 import { tableReadFamily } from "#outer/database/table-read-cache"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
@@ -399,7 +400,7 @@ export const spacePlaceAttachmentsLayer = Layer.effect(
         }
         for (const offered of reports) {
           const declared = offered.declared
-          found.set(placeKey(declared.placeId, offered.computerId), {
+          const entry: Types.Mutable<OfferedPlace> = {
             ...declared,
             owner,
             host: { computerId: offered.computerId },
@@ -414,8 +415,12 @@ export const spacePlaceAttachmentsLayer = Layer.effect(
               offered.available &&
               !(yield* provisioning.blocks(declared.placeId)),
             confinement: offered.confinement,
-            ...(offered.joined === undefined ? {} : { joined: offered.joined }),
-          })
+          }
+          if (offered.offeredDevices !== undefined)
+            entry.offeredDevices = offered.offeredDevices
+          if (offered.jobGpus) entry.jobGpus = offered.jobGpus
+          if (offered.joined !== undefined) entry.joined = offered.joined
+          found.set(placeKey(declared.placeId, offered.computerId), entry)
         }
         for (const provisioner of provisioners) {
           if (!(yield* provisioning.listable(provisioner))) continue
@@ -435,6 +440,7 @@ export const spacePlaceAttachmentsLayer = Layer.effect(
           owner === null
             ? []
             : yield* readComputerPlaces({ database, person: owner })
+        const gpus = yield* recordedJobGpus(database, owner)
         const vmPlugins = new Map(
           (owner === null
             ? []
@@ -480,6 +486,9 @@ export const spacePlaceAttachmentsLayer = Layer.effect(
               found.set(placeKey(declared.placeId, computer.computerId), {
                 ...declared,
                 ...offeredBy(declared.placeId, computer.computerId),
+                jobGpus: gpus.get(
+                  placeKey(declared.placeId, computer.computerId),
+                ),
                 owner,
                 host: { computerId: computer.computerId },
                 hostName,

@@ -73,12 +73,19 @@
         "requestId": { "$binding": "home-request" },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "for v in HOME ",
-                { "$binding": "harness", "pointer": "/home/private" },
-                "; do p=\"$(printenv \"$v\")\"; d=\"$p\"; r=\"\"; while [ -n \"$d\" ] && [ ! -d \"$d\" ]; do r=\"/${d##*/}$r\"; d=\"${d%/*}\"; done; if [ -n \"$d\" ]; then printf '%s=%s%s/\\n' \"$v\" \"$(cd -P \"$d\" && pwd)\" \"$r\"; else printf '%s=%s (no such folder)\\n' \"$v\" \"$p\"; fi; done"
-              ]
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "for v in HOME ",
+                    { "$binding": "harness", "pointer": "/home/private" },
+                    "; do p=\"$(printenv \"$v\")\"; d=\"$p\"; r=\"\"; while [ -n \"$d\" ] && [ ! -d \"$d\" ]; do r=\"/${d##*/}$r\"; d=\"${d%/*}\"; done; if [ -n \"$d\" ]; then printf '%s=%s%s/\\n' \"$v\" \"$(cd -P \"$d\" && pwd)\" \"$r\"; else printf '%s=%s (no such folder)\\n' \"$v\" \"$p\"; fi; done"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

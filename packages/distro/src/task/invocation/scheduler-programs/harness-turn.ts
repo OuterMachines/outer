@@ -1,3 +1,4 @@
+import type { ProgramActivity } from "@outer/gate/contracts/program-activity"
 import type { ConversationHarnessHead } from "#outer/conversation/conversation-values"
 import type { HarnessApproval } from "@outer/gate/contracts/space-place-permission"
 import { ExecutionCoreCommit } from "#outer/execution-core/ports"
@@ -7,6 +8,7 @@ import {
   startFailureSummary,
 } from "#outer/execution-host/place-start"
 import { RESUME_REFUSED } from "#outer/place/resumed-turn"
+import { agentCalls, traceAgentTurn } from "#outer/telemetry/agent-trace"
 import { RunningToolCalls } from "#outer/conversation/running-tool-calls"
 import {
   makeReplyTypingObserver,
@@ -26,6 +28,7 @@ import {
   type RunnerAttemptResourceCounters,
   type RunnerError,
   type RunnerEvent,
+  type RunnerToolProgramLifecycleFrame,
   runnerStreamEventCrossesToHost,
 } from "@outer/invocation-runtime-protocol"
 import { runnerProtocolError } from "@outer/invocation-runtime-protocol/codec"
@@ -315,6 +318,7 @@ export const harnessTurnsLayer = Layer.effect(
     const run = (input: HarnessTurnInput) =>
       Effect.gen(function* () {
         const attempt = input.live.attempt
+        const trace = yield* agentCalls
         const typing = makeReplyTypingObserver({
           taskId: input.task.taskId,
           attemptId: attempt.attemptId,
@@ -324,19 +328,52 @@ export const harnessTurnsLayer = Layer.effect(
         let collectedEvidenceRefs: ReadonlyArray<TaskEvidenceRef> = []
         const toolCallsSeen = new Map<string, HarnessToolCallSeen>()
         let toolCallsUnfinished: ReadonlyArray<string> = []
+        const programActivity = new Map<string, ProgramActivity>()
+        const lifecycleFrame = (
+          frame: RunnerToolProgramLifecycleFrame,
+        ): RunnerToolProgramLifecycleFrame => {
+          if (
+            frame.kind !== "opened" &&
+            frame.kind !== "paused" &&
+            frame.kind !== "terminal"
+          )
+            return frame
+          const { activity, ...update } = frame
+          if (
+            activity &&
+            activity.executionId === frame.executionId &&
+            frame.owner.taskId === attempt.taskId &&
+            frame.owner.attemptId === attempt.attemptId &&
+            activity.status ===
+              (frame.kind === "opened"
+                ? "running"
+                : frame.kind === "paused"
+                  ? "paused"
+                  : frame.status)
+          ) {
+            const key = frame.executionId + "/" + activity.status
+            if (programActivity.size >= 64 && !programActivity.has(key)) {
+              const first = programActivity.keys().next()
+              if (!first.done) programActivity.delete(first.value)
+            }
+            programActivity.set(key, activity)
+          }
+          return update
+        }
         const onEvent = (
           event: RunnerEvent,
         ): Effect.Effect<void, RunnerError> => {
           if (event.type === "runner.tool_program.lifecycle") {
+            const frame = lifecycleFrame(event.frame)
             const applyLifecycle =
               (event.frame.kind === "paused" ||
                 event.frame.kind === "terminal") &&
               event.frame.publicTraceRef
                 ? toolProgramLifecycleMaintenance
-                    .deliverPublicTraceFrame(event.frame)
+                    .deliverPublicTraceFrame(frame)
                     .pipe(Effect.mapError(runnerErrorFromUnknown))
                 : toolProgramLifecycle
-                    .apply(event.frame)
+                    .apply(frame)
                     .pipe(Effect.mapError(runnerErrorFromUnknown))
             return applyLifecycle.pipe(
               Effect.flatMap(() =>
@@ -423,6 +460,7 @@ export const harnessTurnsLayer = Layer.effect(
           }
           return conversationEvidence
             .recordHarnessToolCall({
+              programActivity,
               attempt,
               turnIndex: 0,
               streamEvent: event.event,
@@ -440,6 +478,8 @@ export const harnessTurnsLayer = Layer.effect(
               Effect.tap((seen) =>
                 Effect.sync(() => {
                   if (Option.isNone(seen)) return
+                  if (!toolCallsSeen.has(seen.value.toolCallId))
+                    trace?.tool(seen.value)
                   toolCallsSeen.set(seen.value.toolCallId, seen.value)
                   if (Option.isSome(seen.value.evidenceRef))
                     collectedEvidenceRefs = mergeEvidenceRefs(
@@ -554,6 +594,9 @@ export const harnessTurnsLayer = Layer.effect(
         const egress = Schema.decodeUnknownOption(ModelEgressSettlementSchema)(
           output.metadata?.modelEgressSettlement,
         )
+        if (trace && Option.isSome(egress))
+          for (const call of egress.value.calls)
+            trace.model(call, input.session.modelId)
         if (Option.isSome(egress))
           collectedEvidenceRefs = mergeEvidenceRefs(
             collectedEvidenceRefs,
@@ -828,6 +871,12 @@ export const harnessTurnsLayer = Layer.effect(
         })),
         Effect.ensuring(forgetAttemptTextRepairs(input.live.attempt.attemptId)),
         Effect.provide(runnerPlace),
+        traceAgentTurn({
+          taskId: input.task.taskId,
+          attemptId: input.live.attempt.attemptId,
+          agentId: input.task.executionSelection.selection?.agentId,
+          name: input.session.harnessId ?? input.session.processorId,
+        }),
       )
     return HarnessTurns.of({ run })
   }),

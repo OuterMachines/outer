@@ -459,6 +459,14 @@ const fixtureFolders = (space: OuterName): ReadonlyArray<SpaceThreadFolder> =>
           kind: "Managed folder",
           family: "materializable_file_tree",
         },
+        {
+          id: "volume:studio-renders-fixture",
+          name: "Studio renders",
+          handle: "renders",
+          kind: "Volume",
+          family: "materializable_file_tree",
+          mode: "volume",
+        },
       ]
     : []
 

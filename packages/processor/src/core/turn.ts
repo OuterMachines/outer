@@ -1560,7 +1560,7 @@ export function createSessionEventProcessor(input: {
         )
         const args = rootEvent.args
         const toolInput = normalizeToolInput(args)
-        const now = Date.now()
+        const now = normalizeTimestamp(rootEvent.timestamp)
         const contentIndex = resolveToolContentIndex({
           assistant: currentAssistant,
           event: rootEvent,
@@ -1634,7 +1634,7 @@ export function createSessionEventProcessor(input: {
         )
         const result = rootEvent.result
         const isError = rootEvent.isError === true
-        const now = Date.now()
+        const now = normalizeTimestamp(rootEvent.timestamp)
         const contentIndex = resolveToolContentIndex({
           assistant: currentAssistant,
           event: rootEvent,
@@ -1669,7 +1669,8 @@ export function createSessionEventProcessor(input: {
           },
         }
 
-        const start = existing?.startedAt || now
+        const start = existing?.startedAt ?? now
+        const end = Math.max(start, now)
         const metadata = normalizeToolMetadata(asObject(result)?.details)
         const outputText = buildToolResultText(result)
         const title =
@@ -1708,7 +1709,7 @@ export function createSessionEventProcessor(input: {
               metadata,
               time: {
                 start,
-                end: now,
+                end,
               },
             }
           : {
@@ -1722,7 +1723,7 @@ export function createSessionEventProcessor(input: {
               metadata,
               time: {
                 start,
-                end: now,
+                end,
               },
             }
 
@@ -1732,7 +1733,7 @@ export function createSessionEventProcessor(input: {
           assistant: currentAssistant,
           part,
           attachments,
-          timestamp: now,
+          timestamp: end,
         })
         emitTranscriptPartCompleted(currentAssistant, part)
         clearFinalizedAssistantWhenSettled(currentAssistant)
@@ -2311,6 +2312,7 @@ export function createProgrammaticTurnEmitter(input: {
         toolCallId: toolInput.toolCallID,
         toolName: toolInput.toolName,
         args: toolInput.args,
+        timestamp,
         ...(typeof toolInput.title === "string" && toolInput.title.trim()
           ? { title: toolInput.title.trim() }
           : undefined),
@@ -2327,6 +2329,7 @@ export function createProgrammaticTurnEmitter(input: {
         args: toolResult.args,
         result: toolResult.result,
         isError: toolResult.isError === true,
+        timestamp,
         ...(typeof toolResult.title === "string" && toolResult.title.trim()
           ? { title: toolResult.title.trim() }
           : undefined),

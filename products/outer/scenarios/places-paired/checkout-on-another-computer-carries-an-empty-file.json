@@ -59,7 +59,10 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "pe-task" },
-        "match": { "messageIncludes": ["[pe]"], "toolName": "bash" },
+        "match": {
+          "messageIncludes": ["[pe]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -72,11 +75,15 @@
         "requestId": { "$binding": "pe-request" },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "folder/kept/.keep",
-              "text": ""
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/kept/.keep",
+                "text": ""
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -90,7 +97,14 @@
         "kind": "model",
         "taskId": { "$binding": "pe-task" },
         "match": {
-          "messageIncludes": ["folder/kept/.keep on your own branch"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"folder/kept/.keep\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"folder\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 0"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -104,16 +118,20 @@
         "requestId": { "$binding": "pe-written" },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  { "$binding": "paired-second-computer" }
-                ]
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -127,7 +145,14 @@
         "kind": "model",
         "taskId": { "$binding": "pe-task" },
         "match": {
-          "messageIncludes": ["is not on the disk your working copy is kept on"]
+          "messageIncludes": [
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "\"path\": \"",
+            "\"made\": true",
+            "/gateways/second/"
+          ]
         },
         "timeoutMs": 15000
       },
@@ -141,15 +166,19 @@
         "requestId": { "$binding": "pe-checked-out" },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "test -f folder/kept/.keep && test ! -s folder/kept/.keep && echo empty-file-on-second",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  { "$binding": "paired-second-computer" }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "test -f folder/kept/.keep && test ! -s folder/kept/.keep && echo empty-file-on-second",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -173,7 +202,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "pe-seen" },
-        "actions": [{ "tool": "task_files", "input": { "action": "merge" } }]
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -184,7 +222,11 @@
         "kind": "model",
         "taskId": { "$binding": "pe-task" },
         "match": {
-          "messageIncludes": ["Merged your changes into folder"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 10000
       },

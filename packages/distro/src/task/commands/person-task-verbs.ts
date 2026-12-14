@@ -1,3 +1,8 @@
+import {
+  jobProcesses,
+  runningProcessRefusal,
+} from "#outer/task/commands/running-processes"
+import { DeclaredJobHost } from "#outer/execution-host/declared-job-peer"
 import { notePersonStart } from "#outer/task/triggers/schedule-pacing"
 import { TaskBusyRefusalCode } from "@outer/gate/contracts/task-intake"
 import {
@@ -291,6 +296,7 @@ export function executeTaskVerbLocally(input: {
             )
         : command.kind === "task.stop"
           ? scheduler.interruptTask({
+              stopJobs: input.sentBy.kind === "person",
               taskId: task.taskId,
               reason: command.reason,
               commandKey: command.commandId,
@@ -401,6 +407,29 @@ function settleTask(
   return Effect.gen(function* () {
     const before = yield* currentTask(input.taskId)
     if (before.settlement?.lifecycle === "terminal") return before
+    const host = Option.getOrUndefined(
+      yield* Effect.serviceOption(DeclaredJobHost),
+    )
+    const jobs = yield* jobProcesses(
+      host,
+      input.taskId,
+      yield* Clock.currentTimeMillis,
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PersonTaskVerbRefused({
+            code: "unavailable",
+            message: cause.message,
+            cause,
+          }),
+      ),
+    )
+    const blocked = runningProcessRefusal(input.taskId, false, jobs)
+    if (blocked)
+      return yield* new PersonTaskVerbRefused({
+        code: "refused",
+        message: blocked.message,
+      })
     if (before.status !== "done")
       yield* scheduler
         .interruptTask(input)

@@ -619,6 +619,7 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
       }),
     )
     const session$ = (request: {
+      readonly attemptId?: string
       readonly modelTransport?: WorkerModelTransport
       readonly packs: WorkerPacks
       readonly plugin: string | null
@@ -731,7 +732,20 @@ export function openExecutorWorker(input: { readonly channel: RunnerChannel }) {
             return opened
           }),
         )
-      })
+      }).pipe(
+        Effect.tapError((cause) =>
+          Effect.gen(function* () {
+            if (
+              request.attemptId === undefined ||
+              !Schema.is(RunnerErrorSchema)(cause) ||
+              cause.code !== "channel_closed"
+            )
+              return
+            cutOff.add(request.attemptId)
+            yield* fail(cause)
+          }),
+        ),
+      )
     const channel = (
       close: RunnerChannel["close"],
       running: Effect.Effect<void> = Effect.void,

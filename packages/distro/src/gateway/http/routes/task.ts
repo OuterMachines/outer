@@ -1,3 +1,5 @@
+import { TaskJobCancelRequestSchema } from "@outer/gate/contracts/space-resources/job-peer"
+import { cancelTaskJob } from "#outer/execution-host/task-job-control"
 import {
   OfflineTaskOwner,
   supportsOfflineTasks,
@@ -166,6 +168,7 @@ import * as NodeCrypto from "@outer/utils/node-crypto"
 type DecodedVerb = {
   readonly verb: TaskVerbCommand
   readonly reopen: boolean
+  readonly clientMessageId?: string
 }
 
 const decodeTaskTurnRequest = decodeRequest(TaskTurnRequestSchema, {
@@ -729,7 +732,7 @@ function listTaskSummaries(input: GatewayRouteInput) {
   })
 }
 
-function remoteTaskProxyErrorResponse(
+export function remoteTaskProxyErrorResponse(
   input: GatewayRouteInput,
   error: GuestRoomProxyError,
 ) {
@@ -1340,6 +1343,58 @@ const endWaitRefusalStatus = {
   unavailable: 503,
 } as const
 
+function stopTaskJob(input: GatewayRouteInput, scope: TaskRouteScope) {
+  const { request, options } = input
+  return Effect.gen(function* () {
+    const found = yield* viewerVisibleTask({
+      queries: scope.taskQueries,
+      taskId: scope.taskId,
+      ownerPrincipal: scope.ownerPrincipal,
+      reader: { kind: "person", personId: scope.personId },
+      window: NO_TASK_CONTENT,
+    })
+    if (Option.isNone(found)) return notFound(request, options)
+    const task = found.value
+    const issue = yield* taskControlRefusal({
+      task,
+      caller: scope.ownerPrincipal,
+      operation: "cancel",
+      tenancyOwner: yield* tenancyOwnerOf(scope),
+    })
+    if (issue !== undefined) return forbidden(request, options, issue)
+    const command = Schema.decodeUnknownOption(TaskJobCancelRequestSchema)({
+      taskId: scope.taskId,
+      spaceId: task.spaceRef.spaceId,
+      receiptId: routeParameter(input, "receiptId"),
+    })
+    if (Option.isNone(command))
+      return badRequest(request, options, "Provide a valid job receipt.")
+    const stopped = yield* cancelTaskJob(scope.personId, command.value).pipe(
+      Effect.result,
+    )
+    if (Result.isFailure(stopped)) {
+      const { code, message } = stopped.failure
+      if (code === "not_found") return notFound(request, options, message)
+      if (code === "denied") return forbidden(request, options, message)
+      return refusal(request, options, {
+        status: code === "unavailable" ? 503 : 409,
+        code,
+        message,
+      })
+    }
+    return ok(
+      request,
+      options,
+      yield* taskResponse({
+        personId: scope.personId,
+        task,
+        reader: taskReaderOf(input.auth),
+      }),
+      stopped.success.pending ? 202 : 200,
+    )
+  })
+}
+
 function endTaskWait(input: GatewayRouteInput, scope: TaskRouteScope) {
   const { options, request } = input
   return Effect.gen(function* () {
@@ -1444,6 +1499,9 @@ function verbOnTask(action: TaskVerbAction) {
                       : { whenBusy: turn.whenBusy }),
                   },
                   reopen: turn.reopen === true,
+                  ...(turn.clientMessageId === undefined
+                    ? {}
+                    : { clientMessageId: turn.clientMessageId }),
                 }),
               ),
             )
@@ -1479,6 +1537,9 @@ function verbOnTask(action: TaskVerbAction) {
           taskId: scope.taskId,
           key: verb.commandId,
           text: verb.text,
+          ...(command.clientMessageId === undefined
+            ? {}
+            : { clientMessageId: command.clientMessageId }),
         }).pipe(Effect.result)
         if (Result.isFailure(reopened))
           return reopened.failure instanceof ThreadOpen
@@ -1696,6 +1757,7 @@ export const taskOperations = {
       sendBody: true,
     }),
   ),
+  "task.cancelJob": nativeRootSpaceVisible(taskRoute(stopTaskJob)),
   "task.endWait": nativeRootSpaceVisible(taskRoute(endTaskWait)),
   "task.idleCompaction.get": nativeRootSpaceVisible(
     taskRoute(taskIdleCompactionRoute(false)),

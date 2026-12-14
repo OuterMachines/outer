@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[cb]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -107,7 +107,7 @@
         },
         "match": {
           "messageIncludes": ["[cb]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -117,6 +117,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "cb-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"local-computer-sandboxed\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
           }
         }
       ]
@@ -130,11 +168,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -158,7 +203,7 @@
         },
         "match": {
           "messageIncludes": ["[cb]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -168,6 +213,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "cb-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"made\": false"
           }
         }
       ]
@@ -181,10 +264,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "(nohup sh -c 'sleep 3; printf from-the-vm > folder/both.txt' >/dev/null 2>&1 &); echo cb-vm-$((40+2))",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "(nohup sh -c 'sleep 3; printf from-the-vm > folder/both.txt' >/dev/null 2>&1 &); echo cb-vm-$((40+2))",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -230,10 +317,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/both.txt",
-              "content": "from-the-task"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/both.txt",
+                "content": "from-the-task"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -279,10 +370,14 @@
         },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/other.txt",
-              "content": "other-from-the-task"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "folder/other.txt",
+                "content": "other-from-the-task"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -328,9 +423,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "sleep 6; echo cb-slept-$((40+2))"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "sleep 6; echo cb-slept-$((40+2))" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -376,10 +473,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "printf 'first-%s-%s' \"$(cat folder/both.txt)\" \"$(cat folder/other.txt)\"",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "printf 'first-%s-%s' \"$(cat folder/both.txt)\" \"$(cat folder/other.txt)\"",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -425,10 +526,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "printf 'again-%s' \"$(cat folder/both.txt)\"",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "printf 'again-%s' \"$(cat folder/both.txt)\"",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

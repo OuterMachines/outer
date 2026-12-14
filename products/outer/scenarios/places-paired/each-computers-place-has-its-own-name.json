@@ -182,8 +182,12 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -206,21 +210,18 @@
         },
         "match": {
           "messageIncludes": [
+            "status: completed",
             {
               "$concat": [
-                "\"placeId\":\"",
-                {
-                  "$binding": "en-first-name"
-                },
+                "\"placeId\": \"",
+                { "$binding": "en-first-name" },
                 "\""
               ]
             },
             {
               "$concat": [
-                "\"placeId\":\"",
-                {
-                  "$binding": "en-second-name"
-                },
+                "\"placeId\": \"",
+                { "$binding": "en-second-name" },
                 "\""
               ]
             }

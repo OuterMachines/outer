@@ -35,6 +35,14 @@ import {
   type DiffFileSummary,
 } from "#components/document-preview/document-diff"
 import { styles as s } from "#components/document-preview/document-preview.stylex"
+import { ZoomControls } from "#components/document-preview/zoom-controls"
+import {
+  attachPinchZoom,
+  centerOf,
+  clampZoom,
+  zoomKeepingPoint,
+  type ZoomRange,
+} from "#internal/pinch-zoom/pinch-zoom"
 import { PreviewThreadBody } from "#components/document-preview/preview-thread-body"
 
 const OfficeDocumentPreview = lazy(
@@ -45,6 +53,18 @@ export type OfficePreviewDocument = {
   readonly kind: OfficeDocumentKind
   readonly bytes: Uint8Array
 }
+
+export type DocumentPreviewComment = {
+  readonly id: string
+  readonly label: string
+  readonly text: string
+}
+
+const OFFICE_COMMENT_LABELS = {
+  pptx: "Comment on a slide",
+  docx: "Comment on text",
+  xlsx: "Comment on cells",
+} satisfies Record<OfficeDocumentKind, string>
 
 export type DocumentPreviewImage = {
   readonly src: string
@@ -182,6 +202,15 @@ const isTextEntryTarget = (target: EventTarget | null) =>
   (target.isContentEditable ||
     target.closest("input, textarea, select, [role=slider]") !== null)
 
+const IMAGE_ZOOM: ZoomRange = { min: 0.5, max: 8 }
+const MEDIA_PADDING = 24
+
+type NaturalImageSize = {
+  readonly src: string
+  readonly width: number
+  readonly height: number
+}
+
 function DocumentImageStage({
   image,
   onActiveNameChange,
@@ -199,6 +228,10 @@ function DocumentImageStage({
   )
   const [index, setIndex] = useState(startIndex)
   const [zoom, setZoom] = useState(1)
+  const [natural, setNatural] = useState<NaturalImageSize>()
+  const [available, setAvailable] = useState({ width: 0, height: 0 })
+  const scrollerRef = useRef<HTMLDivElement | null>(null)
+  const imageRef = useRef<HTMLImageElement | null>(null)
 
   const current = gallery[index] ?? gallery[0]
   const step = (delta: number) => {
@@ -229,17 +262,96 @@ function DocumentImageStage({
     return () => view.removeEventListener("keydown", onKeyDown)
   }
 
+  const zoomAt = useCallback(
+    (factor: number, clientX: number, clientY: number) => {
+      const scroller = scrollerRef.current
+      const target = imageRef.current
+      if (!scroller || !target) return
+      zoomKeepingPoint(scroller, target, clientX, clientY, () =>
+        setZoom((value) => clampZoom(value * factor, IMAGE_ZOOM)),
+      )
+    },
+    [],
+  )
+
+  const zoomAtCenter = (factor: number) => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const center = centerOf(scroller)
+    zoomAt(factor, center.clientX, center.clientY)
+  }
+
+  const attachScroller = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollerRef.current = element
+      if (!element) return undefined
+      const measure = () => {
+        const width = Math.max(0, element.clientWidth - MEDIA_PADDING * 2)
+        const height = Math.max(0, element.clientHeight - MEDIA_PADDING * 2)
+        setAvailable((previous) =>
+          previous.width === width && previous.height === height
+            ? previous
+            : { width, height },
+        )
+      }
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(element)
+      const detachPinch = attachPinchZoom(element, (gesture) =>
+        zoomAt(gesture.factor, gesture.clientX, gesture.clientY),
+      )
+      return () => {
+        observer.disconnect()
+        detachPinch()
+      }
+    },
+    [zoomAt],
+  )
+
+  const naturalSize =
+    current !== undefined && natural?.src === current.src ? natural : undefined
+  const fit =
+    naturalSize !== undefined && available.width > 0 && available.height > 0
+      ? Math.min(
+          1,
+          available.width / naturalSize.width,
+          available.height / naturalSize.height,
+        )
+      : undefined
+
   return (
     <div ref={stepWithArrowKeys} {...stylex.props(s.mediaStage)}>
-      <div {...stylex.props(s.mediaScroll)}>
+      <div ref={attachScroller} {...stylex.props(s.mediaScroll)}>
         {current ? (
           <img
+            ref={imageRef}
             src={current.src}
             alt={current.alt}
             draggable={false}
-            onDoubleClick={() => setZoom((value) => (value === 1 ? 2 : 1))}
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget
+              if (naturalWidth > 0 && naturalHeight > 0) {
+                setNatural({
+                  src: current.src,
+                  width: naturalWidth,
+                  height: naturalHeight,
+                })
+              }
+            }}
+            onDoubleClick={(event) =>
+              zoomAt(zoom === 1 ? 2 : 1 / zoom, event.clientX, event.clientY)
+            }
             {...stylex.props(s.mediaImage)}
-            style={zoom === 1 ? undefined : { transform: `scale(${zoom})` }}
+            style={
+              naturalSize !== undefined && fit !== undefined
+                ? {
+                    width: naturalSize.width * fit * zoom,
+                    height: naturalSize.height * fit * zoom,
+                    maxWidth: "none",
+                    maxHeight: "none",
+                  }
+                : undefined
+            }
           />
         ) : null}
       </div>
@@ -248,34 +360,12 @@ function DocumentImageStage({
         role="toolbar"
         aria-label="Image controls"
       >
-        <IconButton
-          icon="minus"
-          label="Zoom out"
-          round
-          size="compact"
-          disabled={zoom <= 0.5}
-          onPress={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+        <ZoomControls
+          zoom={zoom}
+          range={IMAGE_ZOOM}
+          onZoomBy={zoomAtCenter}
+          onReset={() => zoomAtCenter(1 / zoom)}
         />
-        <span {...stylex.props(s.mediaToolbarLabel)}>
-          {`${String(Math.round(zoom * 100))}%`}
-        </span>
-        <IconButton
-          icon="plus"
-          label="Zoom in"
-          round
-          size="compact"
-          disabled={zoom >= 4}
-          onPress={() => setZoom((value) => Math.min(4, value + 0.25))}
-        />
-        {zoom !== 1 ? (
-          <IconButton
-            icon="refresh"
-            label="Reset zoom"
-            round
-            size="compact"
-            onPress={() => setZoom(1)}
-          />
-        ) : null}
         {gallery.length > 1 ? (
           <>
             <span aria-hidden="true" {...stylex.props(s.mediaToolbarDivider)} />
@@ -341,6 +431,7 @@ export function DocumentPreview({
   defaultThreadOpen,
   onClose,
   onDownload,
+  onComment,
   origin,
 }: {
   readonly name: string
@@ -358,9 +449,11 @@ export function DocumentPreview({
   readonly defaultThreadOpen?: boolean
   readonly onClose: () => void
   readonly onDownload?: () => void
+  readonly onComment?: (comment: DocumentPreviewComment) => void
   readonly origin?: HTMLElement
 }) {
   const title = useId()
+  const [commentSession, setCommentSession] = useState<number>()
   const [diffFiles, setDiffFiles] = useState<DiffFiles>()
   const [officeState, setOfficeState] = useState<{
     readonly source: OfficePreviewDocument | undefined
@@ -526,6 +619,24 @@ export function DocumentPreview({
                   }
                 />
               ) : null}
+              {office !== undefined && onComment !== undefined ? (
+                <IconButton
+                  icon="inspect"
+                  label={
+                    commentSession === undefined
+                      ? OFFICE_COMMENT_LABELS[office.kind]
+                      : "Cancel comment"
+                  }
+                  pressed={commentSession !== undefined}
+                  native
+                  size="compact"
+                  onPress={() =>
+                    setCommentSession((current) =>
+                      current === undefined ? Date.now() : undefined,
+                    )
+                  }
+                />
+              ) : null}
               {hasSpeakerNotes ? (
                 <IconButton
                   icon={showNotes ? "eye-off" : "eye"}
@@ -633,6 +744,22 @@ export function DocumentPreview({
                     kind={office.kind}
                     bytes={office.bytes}
                     showNotes={showNotes}
+                    commenting={
+                      commentSession === undefined || onComment === undefined
+                        ? undefined
+                        : {
+                            session: commentSession,
+                            onComment: (label, text) => {
+                              onComment({
+                                id: `office-comment-${String(commentSession)}-${String(Date.now())}`,
+                                label,
+                                text,
+                              })
+                              setCommentSession(undefined)
+                            },
+                            onExit: () => setCommentSession(undefined),
+                          }
+                    }
                     onDetails={handleOfficeDetails}
                     onHasNotesChange={handleHasNotes}
                   />

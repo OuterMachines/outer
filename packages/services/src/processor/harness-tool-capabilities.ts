@@ -35,7 +35,6 @@ export const HarnessToolCapabilitySchema = Schema.Struct({
   inputSchema: JsonRecordSchema,
   outputSchema: Schema.optional(JsonRecordSchema),
   annotations: ToolAnnotationsSchema,
-  codeMode: Schema.optional(Schema.Literal(true)),
   callHints: Schema.optional(Schema.Literal(true)).annotate({
     description:
       "Each call names the tool it calls in tool, its app in app, its arguments in arguments and its hints, as an app tool does; those hints decide whether it asks, as an MCP call's do, and an approval for the Task holds for that app's tool; the declared annotations stand for a call that names no hints.",

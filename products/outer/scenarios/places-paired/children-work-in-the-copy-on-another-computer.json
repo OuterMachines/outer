@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places-paired",
-    "shows": "A Pi Task on first whose place in use is second's sandbox makes children in its working copy there, local-computer-sandboxed@<second's computer>:parent: an agent child is created pinned to second, writes a note in the Task's folder on second and wakes the Task, which reads the note there; a shell program child, a command child, is created pinned to second's sandbox, runs its command in the Task's folder on second, writes its output file there and wakes the Task with exit 0; the Task itself runs on first"
+    "shows": "The parent runs on the first computer and shares its working copy on the second computer with two children. The agent child writes a note and the JavaScript program child runs a command that writes a log and exits successfully. Both wake the parent, which reads both files in the second computer’s sandbox."
   },
   "requires": [
     "paired-space-id",
@@ -97,9 +97,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo cs-parent-$(pwd)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo cs-parent-$(pwd)" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -145,31 +147,33 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "cs-helper",
-              "nodes": [
-                {
-                  "key": "cs-helper",
-                  "goal": {
-                    "statement": "Write a note in your creator's copy there. [csh]",
-                    "details": null
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      {
-                        "$binding": "paired-second-computer"
-                      },
-                      ":parent"
-                    ]
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "cs-helper",
+                "nodes": [
+                  {
+                    "key": "cs-helper",
+                    "goal": {
+                      "statement": "Write a note in your creator's copy there. [csh]",
+                      "details": null
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        { "$binding": "paired-second-computer" },
+                        ":parent"
+                      ]
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -192,7 +196,19 @@
           "$binding": "cs-task"
         },
         "match": {
-          "messageIncludes": ["Created 1 Task: cs-helper"]
+          "messageIncludes": [
+            "status: completed",
+            "\"created\": [",
+            "\"key\": \"cs-helper\"",
+            "\"taskId\": \"task:",
+            {
+              "$concat": [
+                "\"parentTaskId\": \"",
+                { "$binding": "cs-task" },
+                "\""
+              ]
+            }
+          ]
         },
         "timeoutMs": 20000
       },
@@ -313,9 +329,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo cs-helper-wrote > cs-helper-note.txt && echo cs-helper-in-$(pwd)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo cs-helper-wrote > cs-helper-note.txt && echo cs-helper-in-$(pwd)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -407,9 +427,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "cat cs-helper-note.txt; echo cs-read-done"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat cs-helper-note.txt; echo cs-read-done"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -432,7 +456,7 @@
           "$binding": "cs-task"
         },
         "match": {
-          "messageIncludes": ["cs-helper-wrote\ncs-read-done"]
+          "messageIncludes": ["cs-helper-wrote\\ncs-read-done"]
         },
         "timeoutMs": 20000
       },
@@ -455,32 +479,34 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "cs-command",
-              "nodes": [
-                {
-                  "key": "cs-command",
-                  "goal": {
-                    "statement": "Run the command in your creator's copy.",
-                    "details": null
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      {
-                        "$binding": "paired-second-computer"
-                      },
-                      ":parent"
-                    ]
-                  },
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "echo cs-ran-$(pwd); sleep 1; echo cs-ended"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "cs-command",
+                "nodes": [
+                  {
+                    "key": "cs-command",
+                    "goal": {
+                      "statement": "Run the command in your creator's copy.",
+                      "details": null
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        { "$binding": "paired-second-computer" },
+                        ":parent"
+                      ]
+                    },
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "return await run(\"{ echo cs-ran-$(pwd); sleep 1; echo cs-ended; } > temporary/cs-output.log && cat temporary/cs-output.log && realpath temporary/cs-output.log\")"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -503,7 +529,19 @@
           "$binding": "cs-task"
         },
         "match": {
-          "messageIncludes": ["Created 1 Task: cs-command"]
+          "messageIncludes": [
+            "status: completed",
+            "\"created\": [",
+            "\"key\": \"cs-command\"",
+            "\"taskId\": \"task:",
+            {
+              "$concat": [
+                "\"parentTaskId\": \"",
+                { "$binding": "cs-task" },
+                "\""
+              ]
+            }
+          ]
         },
         "timeoutMs": 20000
       },
@@ -609,7 +647,12 @@
           "$binding": "cs-task"
         },
         "match": {
-          "messageIncludes": ["cs-ended", "exit 0 after"]
+          "messageIncludes": [
+            "cs-ended",
+            "\"stderr\":\"\",\"exitCode\":0",
+            "/gateways/second/",
+            "/temporary/cs-output.log"
+          ]
         },
         "timeoutMs": 30000
       },
@@ -619,6 +662,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "matches": "\\{\"stdout\":\"cs-ran-/[^\"\\n]*/gateways/second/[^\"\\n]*\\\\ncs-ended\\\\n/[^\"\\n]*/gateways/second/[^\"\\n]*/temporary/cs-output\\.log\\\\n\",\"stderr\":\"\",\"exitCode\":0\\}"
           }
         }
       ]
@@ -648,8 +697,54 @@
         {
           "pointer": "/summary",
           "expect": {
-            "matches": "^exit 0 after [^\\n]*\\ncs-ran-/[^\\n]*/gateways/second/[^\\n]*\\ncs-ended\\nFull output: /[^\\n]*/gateways/second/"
+            "matches": "^\\{\"stdout\":\"cs-ran-/[^\"\\n]*/gateways/second/[^\"\\n]*\\\\ncs-ended\\\\n/[^\"\\n]*/gateways/second/[^\"\\n]*/temporary/cs-output\\.log\\\\n\",\"stderr\":\"\",\"exitCode\":0\\}$"
           }
+        }
+      ]
+    },
+    {
+      "id": "cs-reads-log",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cs-woken" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "cat temporary/cs-output.log && realpath temporary/cs-output.log"
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cs-log-read",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cs-task" },
+        "match": {
+          "messageIncludes": ["cs-ended\\n/", "/temporary/cs-output.log"]
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": {
+            "matches": "\"stdout\": \"cs-ran-/[^\"\\\\]*/gateways/second/[^\"\\\\]*\\\\ncs-ended\\\\n/[^\"\\\\]*/gateways/second/[^\"\\\\]*/temporary/cs-output\\.log\\\\n\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/14/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },
@@ -658,7 +753,7 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "cs-woken"
+          "$binding": "cs-log-read"
         },
         "actions": [
           {

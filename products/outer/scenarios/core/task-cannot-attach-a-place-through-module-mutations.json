@@ -116,7 +116,7 @@
         },
         "match": {
           "messageIncludes": ["[po]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -139,10 +139,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo \"read=$(outer api invoke spaces.list --select /status)\"; outer api invoke users.me.spaces.moduleMutations.apply --input '{\"path\":{\"spaceSlug\":\"scenarios\"},\"body\":{\"mutations\":[{\"type\":\"runtime.places.attach\",\"placeId\":\"local-computer\"}]}}'",
-              "timeout": 60
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo \"read=$(outer api invoke spaces.list --select /status)\"; outer api invoke users.me.spaces.moduleMutations.apply --input '{\"path\":{\"spaceSlug\":\"scenarios\"},\"body\":{\"mutations\":[{\"type\":\"runtime.places.attach\",\"placeId\":\"local-computer\"}]}}'"
+              },
+              "yield_time_ms": 60000
             }
           }
         ]

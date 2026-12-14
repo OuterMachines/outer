@@ -28,6 +28,7 @@ import {
   withEnvironmentEgress,
 } from "#runner-host/place-mcp-servers"
 import type { RunnerHostBridgeApi } from "@outer/invocation-runtime/tools/host-bridge"
+import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 import {
   Effect,
   Context as EffectContext,
@@ -84,10 +85,20 @@ export function mcpToolRunsOnce(input: {
   )
 }
 
-function failedCall(call: McpProxyToolCall, message: string): ToolResult {
+function failedCall(
+  call: McpProxyToolCall,
+  message: string,
+  refused = false,
+): ToolResult {
   return {
-    content: [{ type: "input_text", text: message }],
-    details: { serverId: call.serverId, toolName: call.toolName },
+    content: [
+      { type: "input_text", text: redactCredentialTextForModel(message) },
+    ],
+    details: {
+      serverId: call.serverId,
+      toolName: call.toolName,
+      ...(refused ? { refused: true } : {}),
+    },
     isError: true,
   }
 }
@@ -355,10 +366,11 @@ function callThroughHost(input: {
       return failedCall(
         call,
         `The MCP tool ${call.serverId}.${call.toolName} is not in this Attempt's tools.`,
+        true,
       )
     const args = decodeMcpToolArguments(call.arguments)
     if (Option.isNone(args))
-      return failedCall(call, "MCP tool arguments must be a JSON object.")
+      return failedCall(call, "MCP tool arguments must be a JSON object.", true)
     const reply = await input
       .call(
         {
@@ -439,10 +451,11 @@ function callInPlaceThroughHost(input: {
       return failedCall(
         call,
         `${named} was called without a call id, so it was not sent to ${where}.`,
+        true,
       )
     const given = decodePlaceArguments(call.arguments)
     if (Option.isNone(given))
-      return failedCall(call, "MCP tool arguments must be a JSON object.")
+      return failedCall(call, "MCP tool arguments must be a JSON object.", true)
     const request: Types.Mutable<PlaceCallRequest> = {
       toolCallId: call.toolCallId,
       toolName: call.modelToolName,
@@ -511,6 +524,7 @@ export interface RunnerMcpProxyApi {
     serverId: string
     tool: ProcessorToolDefinition
     mcpToolName?: string
+    method?: string
   }>
 }
 

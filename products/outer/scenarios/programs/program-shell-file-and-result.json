@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "programs",
-    "shows": "A shell program child that runs in the folder its agent parent checked out writes a file there while it runs, and settles in one Attempt in the sandbox with a result that gives its exit code, the last lines of its output and where its whole output is; its parent then settles."
+    "shows": "A JavaScript program child runs a command in the parent's sandbox and checkout. The command writes the proof file, returns its output once, and the parent restores the file before settling."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -85,10 +85,7 @@
         "taskId": {
           "$binding": "shell-parent"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -108,10 +105,16 @@
         "requestId": {
           "$binding": "shell-request"
         },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/outer/checkout/actions"
-        }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": "all" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [
         {
@@ -130,10 +133,7 @@
         "taskId": {
           "$binding": "shell-parent"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -143,6 +143,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"folder\": \"folder/\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"made\": true" }
         }
       ]
     },
@@ -155,24 +167,28 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "shell-task",
-              "nodes": [
-                {
-                  "key": "shell-task",
-                  "goal": {
-                    "statement": "Write the proof file and report.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed:parent",
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "printf 'program-proof-ok' > folder/proof.txt; sleep 8; printf 'shell done'"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "shell-task",
+                "nodes": [
+                  {
+                    "key": "shell-task",
+                    "goal": {
+                      "statement": "Write the proof file and report.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed:parent",
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "return await run(\"printf 'program-proof-ok' > folder/proof.txt; sleep 8; printf 'shell done'\")"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -198,10 +214,7 @@
           "messageIncludes": [
             "Check out, then hand the shell work to a child in your folder. [shell]"
           ],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 20000
       },
@@ -212,6 +225,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"key\": \"shell-task\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "in its creator's working copy" }
         }
       ]
     },
@@ -385,13 +410,7 @@
         {
           "pointer": "",
           "expect": {
-            "matches": "^exit 0 after "
-          }
-        },
-        {
-          "pointer": "",
-          "expect": {
-            "contains": "\nshell done\nFull output: "
+            "equals": "{\"stdout\":\"shell done\",\"stderr\":\"\",\"exitCode\":0}"
           }
         }
       ]
@@ -454,10 +473,7 @@
           "messageIncludes": [
             "Check out, then hand the shell work to a child in your folder. [shell]"
           ],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 20000
       },
@@ -467,6 +483,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "{\"stdout\":\"shell done\",\"stderr\":\"\",\"exitCode\":0}"
           }
         }
       ]
@@ -480,11 +502,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "restore",
-              "paths": ["all"],
-              "to": "base"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "restore", "paths": ["all"], "to": "base" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -507,7 +529,12 @@
           "$binding": "shell-parent"
         },
         "match": {
-          "messageIncludes": ["folder: took back folder/"]
+          "messageIncludes": [
+            "status: completed",
+            "\"folder\": \"folder\"",
+            "\"paths\": [",
+            "proof.txt"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -518,6 +545,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "contains": "\"saved\": \"v1\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": { "matches": "\"paths\":\\s*\\[\\s*\"proof.txt\"\\s*\\]" }
         }
       ]
     },
@@ -528,10 +567,16 @@
         "requestId": {
           "$binding": "shell-parent-restored"
         },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/outer/settle/actions"
-        }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [
         {
@@ -550,10 +595,7 @@
         "taskId": {
           "$binding": "shell-parent"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
@@ -563,6 +605,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "\"settle\": true" }
         }
       ]
     },

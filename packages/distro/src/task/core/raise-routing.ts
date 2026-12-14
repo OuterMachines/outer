@@ -24,6 +24,10 @@ import { tableReadFamily } from "#outer/database/table-read-cache"
 import type { FleetFactJsonValue } from "@outer/gate/contracts/fleet-fact"
 import { ConversationReader } from "#outer/conversation/conversation-reader"
 import { Journal } from "#outer/journal/journal"
+import {
+  journalHeldElsewhereIn,
+  journalSeatRefusedIn,
+} from "#outer/journal/commit-refusal"
 import { announceTaskCommit } from "#outer/task/persistence/task-commits"
 import { commitTaskEntry } from "#outer/task/persistence/task-stream"
 import {
@@ -135,6 +139,12 @@ type RaiseLedgerServices = Journal | ConversationReader | Crypto.Crypto
 export class RaiseCommitFailed extends Data.TaggedError("RaiseCommitFailed")<{
   readonly message: string
   readonly cause: unknown
+}> {}
+
+export class RaiseHeldElsewhere extends Data.TaggedError("RaiseHeldElsewhere")<{
+  readonly record: RaiseRecord
+  readonly index: number
+  readonly closesCard: boolean
 }> {}
 
 function commitRaise<V>(input: {
@@ -597,9 +607,10 @@ export function decideRaise(input: {
   readonly reason?: string
   readonly to?: string
   readonly at: string
+  readonly relayWhenHeldElsewhere?: boolean
 }): Effect.Effect<
   { readonly record: RaiseRecord; readonly closesCard: boolean },
-  RaiseRefused | RaiseCommitFailed,
+  RaiseRefused | RaiseCommitFailed | RaiseHeldElsewhere,
   SqliteGatewayDatabase | RaiseLedgerServices
 > {
   return Effect.gen(function* () {
@@ -629,30 +640,46 @@ export function decideRaise(input: {
     if (record.state === "with_person" && input.outcome === "passed_on")
       return yield* new RaiseRefused({
         code: "raise_at_person",
-        message: `Raise ${raiseId} already reached the person through you, so it goes no further: tell them what they need to know, then call raise with handled once it is dealt with.`,
+        message: `Raise ${raiseId} already reached the person through you, so it goes no further: tell them what they need to know, then call tools.tasks.raise with handled once it is dealt with.`,
       })
     const index = heldHere ? record.route.length - 1 : record.route.length
-    if (!heldHere)
-      yield* stepRaise({
-        record,
-        step: { kind: "told", index, catcherTaskId: input.catcherTaskId },
-        at: input.at,
-        key: [String(index)],
-      })
-    const step: Types.Mutable<Extract<TaskRaiseStep, { kind: "decided" }>> = {
-      kind: "decided",
-      index,
-      outcome: input.outcome,
-    }
-    if (input.reason !== undefined) step.reason = input.reason
-    if (input.to !== undefined) step.to = input.to
-    yield* stepRaise({ record, step, at: input.at, key: [String(index)] })
+    const closesCard = !heldHere
+    const recordSteps = Effect.gen(function* () {
+      if (!heldHere)
+        yield* stepRaise({
+          record,
+          step: { kind: "told", index, catcherTaskId: input.catcherTaskId },
+          at: input.at,
+          key: [String(index)],
+        })
+      const step: Types.Mutable<Extract<TaskRaiseStep, { kind: "decided" }>> = {
+        kind: "decided",
+        index,
+        outcome: input.outcome,
+      }
+      if (input.reason !== undefined) step.reason = input.reason
+      if (input.to !== undefined) step.to = input.to
+      yield* stepRaise({ record, step, at: input.at, key: [String(index)] })
+    })
+    yield* input.relayWhenHeldElsewhere === true
+      ? recordSteps.pipe(
+          Effect.catchIf(
+            (failure) =>
+              journalSeatRefusedIn(failure.cause) ||
+              journalHeldElsewhereIn(failure.cause),
+            () =>
+              Effect.fail(
+                new RaiseHeldElsewhere({ record, index, closesCard }),
+              ),
+          ),
+        )
+      : recordSteps
     return {
       record: Option.getOrElse(
         yield* readRaise(raiseId).pipe(Effect.orDie),
         () => record,
       ),
-      closesCard: !heldHere,
+      closesCard,
     }
   })
 }

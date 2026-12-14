@@ -1,3 +1,4 @@
+import { rememberStreamedBlob } from "#internal/attachment-blobs"
 import { installedDesktopShellBridge } from "#internal/desktop-shell-bridge"
 import { OuterClientSpaceNavigation } from "#internal/space-navigation"
 import {
@@ -24,6 +25,7 @@ import {
 } from "@outer/gate/contracts/folder-upload"
 import {
   folderNameKey,
+  renameAccountFolder,
   AccountFolderDefinitionSchema,
   AccountFoldersSchema,
 } from "@outer/gate/contracts/account-folders"
@@ -45,6 +47,16 @@ import {
   SpaceCapabilitiesResultSchema,
   SpaceCreateInputSchema,
 } from "@outer/gate/contracts/spaces"
+import {
+  SpaceResourceViewSchema,
+  SpaceResourcePlanSchema,
+  SpaceResourceProposalSchema,
+} from "@outer/gate/contracts/space-resources"
+import {
+  VolumeInputSchema,
+  VolumeListSchema,
+  VolumeResultSchema,
+} from "@outer/gate/contracts/volume"
 import { ComputerPairingOverviewSchema } from "@outer/gate/contracts/computer-pairing"
 import {
   RetentionJobSchema,
@@ -53,6 +65,7 @@ import {
 } from "@outer/gate/contracts/retention"
 import {
   FolderAuthoritySchema,
+  appendFolderCopy,
   FolderAuthoritySetResultSchema,
   FolderCaptureSourceSchema,
   FolderFilesListResultSchema,
@@ -88,6 +101,8 @@ import {
 import { RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT } from "@outer/gate/contracts/runtime-rpc"
 import {
   personRecordsChanged,
+  spaceRecordsChanged,
+  personComputersChanged,
   watchLiveChanges,
   type SocketReadsSource,
 } from "#internal/records-changed"
@@ -171,7 +186,37 @@ export const AccountFolderPreparationSchema = Schema.Struct({
 export type AccountFolderPreparation =
   typeof AccountFolderPreparationSchema.Type
 
+const FolderAccessInputSchema = Schema.Union([
+  Schema.Struct({
+    phase: Schema.Literal("review"),
+    proposal: SpaceResourceProposalSchema,
+  }),
+  Schema.Struct({
+    phase: Schema.Literal("save"),
+    plan: SpaceResourcePlanSchema,
+  }),
+])
+const FolderAccessResultSchema = Schema.Union([
+  Schema.Struct({
+    phase: Schema.Literal("review"),
+    plan: SpaceResourcePlanSchema,
+  }),
+  Schema.Struct({
+    phase: Schema.Literal("save"),
+    view: SpaceResourceViewSchema,
+  }),
+])
+const FolderAccessLocationSchema = Schema.Struct({
+  computerId: Text,
+  role: Schema.Literals(["host", "replica", "mount"]),
+  displayName: Text,
+})
+
 export const AccountFolderEntrySchema = Schema.Struct({
+  boundOnly: Schema.optional(Schema.Boolean),
+  mentionHandle: Schema.optional(Text),
+  mode: Schema.optional(Schema.Literals(["volume", "versioned"])),
+  locations: Schema.optional(Schema.Array(FolderAccessLocationSchema)),
   folderId: Text,
   displayName: Text,
   kind: Schema.String,
@@ -192,6 +237,7 @@ export type AccountFolderEntry = typeof AccountFolderEntrySchema.Type
 
 export const AccountFolderListSchema = Schema.Struct({
   folders: Schema.Array(AccountFolderEntrySchema),
+  access: Schema.optional(Schema.Array(SpaceResourceViewSchema)),
   spaces: Schema.Array(CreationSpaceSchema),
 })
 export type AccountFolderList = typeof AccountFolderListSchema.Type
@@ -295,17 +341,6 @@ export const FolderFileReadRequestSchema = Schema.Struct({
 })
 export type FolderFileReadRequest = typeof FolderFileReadRequestSchema.Type
 
-const appendFolderCopy = (
-  query: URLSearchParams,
-  copy: FolderFileReadRequest,
-) => {
-  if (copy.reviewVersion !== undefined)
-    query.set("reviewVersion", copy.reviewVersion)
-  if (copy.pendingFrom !== undefined) query.set("pendingFrom", copy.pendingFrom)
-  if (copy.pendingVersion !== undefined)
-    query.set("pendingVersion", copy.pendingVersion)
-}
-
 export const FolderFileReadResultSchema = Schema.Struct({
   src: Schema.NonEmptyString,
   mediaType: Schema.String,
@@ -324,10 +359,26 @@ export type SpaceDeleteInput = typeof SpaceDeleteInputSchema.Type
 
 const SpaceFolderInputSchema = Schema.Struct({ slug: Text })
 
+const VolumeRequestSchema = Schema.Struct({
+  folderId: Text,
+  input: VolumeInputSchema,
+})
+
 export const CreationCommandSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("catalog") }),
   Schema.Struct({ kind: Schema.Literal("choose-folder") }),
-  Schema.Struct({ kind: Schema.Literal("account-folders") }),
+  Schema.Struct({
+    kind: Schema.Literal("account-folders"),
+    details: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("folder-access"),
+    input: FolderAccessInputSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("volume"),
+    ...VolumeRequestSchema.fields,
+  }),
   Schema.Struct({ kind: Schema.Literal("spaces") }),
   Schema.Struct({
     kind: Schema.Literal("attach-folder"),
@@ -436,6 +487,14 @@ export const CreationResultSchema = Schema.Union([
     list: AccountFolderListSchema,
   }),
   Schema.Struct({
+    kind: Schema.Literal("folder-access"),
+    result: FolderAccessResultSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("volume"),
+    result: VolumeResultSchema,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("spaces"),
     spaces: Schema.Array(CreationSpaceSchema),
   }),
@@ -515,10 +574,15 @@ export class OuterClientCreation extends Context.Service<
     readonly create: (
       input: CreationInput,
     ) => Effect.Effect<CreationSuccess, CreationFailure>
-    readonly accountFolders: () => Effect.Effect<
-      AccountFolderList,
-      CreationFailure
-    >
+    readonly folderAccess?: (
+      input: typeof FolderAccessInputSchema.Type,
+    ) => Effect.Effect<typeof FolderAccessResultSchema.Type, CreationFailure>
+    readonly volume?: (
+      input: typeof VolumeRequestSchema.Type,
+    ) => Effect.Effect<typeof VolumeResultSchema.Type, CreationFailure>
+    readonly accountFolders: (
+      details?: boolean,
+    ) => Effect.Effect<AccountFolderList, CreationFailure>
     readonly preparationChanges?: Effect.Effect<
       Effect.Effect<void>,
       never,
@@ -1026,10 +1090,16 @@ export const SpaceFolderResource = Resource.define({
 })
 
 const AccountFoldersInputSchema = Schema.Struct({
+  details: Schema.optionalKey(Schema.Boolean),
+  hidden: Schema.optionalKey(Schema.Boolean),
   version: Schema.Literal(1),
 })
 
-const ACCOUNT_FOLDERS_KEY = "account-folders" as const
+const AccountFolderKeySchema = Schema.Literals([
+  "account-folders",
+  "account-folder-details",
+  "account-folders-hidden",
+])
 
 const encodeAccountFolders = Schema.encodeSync(AccountFolderListSchema)
 const sameAccountFolders = Schema.toEquivalence(AccountFolderListSchema)
@@ -1041,32 +1111,46 @@ export const AccountFoldersResource = Resource.define({
   failure: CreationFailureSchema,
   requires: [OuterClientCreation] as const,
   key: {
-    codec: Schema.Literal(ACCOUNT_FOLDERS_KEY),
-    select: () => ACCOUNT_FOLDERS_KEY,
+    codec: AccountFolderKeySchema,
+    select: (
+      input: typeof AccountFoldersInputSchema.Type,
+    ): typeof AccountFolderKeySchema.Type =>
+      input.hidden
+        ? "account-folders-hidden"
+        : input.details
+          ? "account-folder-details"
+          : "account-folders",
   },
   mode: "observer",
   refreshOn: "none",
   acquire: (input: {
     readonly input: typeof AccountFoldersInputSchema.Type
-    readonly key: typeof ACCOUNT_FOLDERS_KEY
+    readonly key: typeof AccountFolderKeySchema.Type
     readonly publish: ResourceObserverPublisher<
       typeof AccountFolderListSchema.Encoded
     >
   }): Effect.Effect<void, CreationFailure, OuterClientCreation | Scope.Scope> =>
     Effect.gen(function* () {
+      if (input.input.hidden) {
+        yield* input.publish.initial({ folders: [], spaces: [] })
+        yield* input.publish.drain
+        return yield* Effect.never
+      }
       const creation = yield* OuterClientCreation
       const changed =
         creation.preparationChanges === undefined
           ? undefined
           : yield* creation.preparationChanges
-      let shown = yield* creation.accountFolders()
+      let shown = yield* creation.accountFolders(input.input.details)
       yield* input.publish.initial(encodeAccountFolders(shown))
       yield* input.publish.drain
       if (changed === undefined) return yield* Effect.never
       return yield* Effect.forever(
         Effect.gen(function* () {
           yield* changed
-          const next = yield* creation.accountFolders().pipe(Effect.option)
+          const next = yield* creation
+            .accountFolders(input.input.details)
+            .pipe(Effect.option)
           if (Option.isNone(next) || sameAccountFolders(shown, next.value))
             return
           shown = next.value
@@ -1133,6 +1217,32 @@ export const AccountFolderPreparationResource = Resource.define({
       }
       return yield* Effect.never
     }),
+})
+
+export const FolderAccessAction = Action.define({
+  id: "workspace.folder.access",
+  input: FolderAccessInputSchema,
+  success: FolderAccessResultSchema,
+  failure: CreationFailureSchema,
+  requires: [OuterClientCreation],
+  concurrency: { policy: "serialize" },
+  diagnostics: {
+    codec: Schema.Struct({ redacted: Schema.Literal(true) }),
+    map: () => ({ redacted: true }),
+  },
+  failurePresentation: {
+    codec: Schema.Struct({ label: Schema.String }),
+    map: (failure) => ({ label: failure.message }),
+  },
+  run: ({ input }) =>
+    Effect.flatMap(
+      OuterClientCreation,
+      (creation) =>
+        creation.folderAccess?.(input) ??
+        Effect.fail(
+          creationFailure("Folder access is unavailable on this computer."),
+        ),
+    ),
 })
 
 export const FolderAttachAction = Action.define({
@@ -1509,7 +1619,8 @@ export const makeCreationLayer = (
         const timeout =
           command.kind === "set-folder-authority" ||
           command.kind === "bind-folder-mirror" ||
-          command.kind === "sync-folder-mirror"
+          command.kind === "sync-folder-mirror" ||
+          command.kind === "volume"
             ? ("5 minutes" as const)
             : ("60 seconds" as const)
         return Effect.tryPromise(() => invoke(command)).pipe(
@@ -1551,11 +1662,19 @@ export const makeCreationLayer = (
         preparationChanges:
           live === undefined
             ? undefined
-            : watchLiveChanges(live, (event) =>
-                personRecordsChanged(
-                  event,
-                  RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
-                ),
+            : watchLiveChanges(
+                live,
+                (event) =>
+                  spaceListChanged(event) ||
+                  personComputersChanged(event) ||
+                  spaceRecordsChanged(
+                    event,
+                    RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+                  ) ||
+                  personRecordsChanged(
+                    event,
+                    RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+                  ),
               ),
         chooseFolder: () =>
           request({ kind: "choose-folder" }).pipe(
@@ -1612,8 +1731,31 @@ export const makeCreationLayer = (
               return result
             }),
           ),
-        accountFolders: () =>
-          request({ kind: "account-folders" }).pipe(
+        folderAccess: (input) =>
+          request({ kind: "folder-access", input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "folder-access"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("Folder access could not be updated."),
+                  ),
+            ),
+          ),
+        volume: (input) =>
+          request({ kind: "volume", ...input }).pipe(
+            Effect.flatMap((result) =>
+              result.kind === "volume"
+                ? Effect.succeed(result.result)
+                : Effect.fail(
+                    creationFailure("The Volume could not be updated."),
+                  ),
+            ),
+          ),
+        accountFolders: (details) =>
+          request({
+            kind: "account-folders",
+            ...(details ? { details: true } : {}),
+          }).pipe(
             Effect.flatMap((result) =>
               result.kind === "account-folders"
                 ? Effect.succeed(result.list)
@@ -2099,6 +2241,39 @@ export const makeCreationGatewayCommand = ({
             Schema.Struct({ spaces: Schema.Array(CreationSpaceSchema) }),
           )).spaces,
         }
+      const permissionsPath = "/gateway/v1/internal/space-folders/resources"
+      if (command.kind === "folder-access") {
+        const { input } = command
+        if (input.phase === "review") {
+          const plan = yield* call(
+            "POST",
+            permissionsPath + "/plan",
+            SpaceResourcePlanSchema,
+            input.proposal,
+          )
+          return { kind: "folder-access", result: { phase: "review", plan } }
+        }
+        const view = yield* call(
+          "POST",
+          permissionsPath + "/deploy",
+          SpaceResourceViewSchema,
+          input.plan,
+        )
+        return { kind: "folder-access", result: { phase: "save", view } }
+      }
+      if (command.kind === "volume")
+        return {
+          kind: "volume",
+          result: yield* call(
+            "POST",
+            "/gateway/v1/internal/space-folders/" +
+              encodeURIComponent(command.folderId) +
+              "/volume",
+            VolumeResultSchema,
+            command.input,
+            "5 minutes",
+          ),
+        }
       if (command.kind === "account-folders") {
         const [spaces, account, available, pairing, allMirrors] =
           yield* Effect.all(
@@ -2128,6 +2303,26 @@ export const makeCreationGatewayCommand = ({
             ],
             { concurrency: "unbounded" },
           )
+        const overview = Option.getOrUndefined(pairing)
+        const names = new Map(
+          overview === undefined
+            ? []
+            : [
+                overview.computer,
+                ...overview.computers.map((c) => c.computer),
+              ].map(
+                ({ identity }) =>
+                  [identity.computerId, identity.displayName] as const,
+              ),
+        )
+        const location = (
+          computerId: string,
+          role: typeof FolderAccessLocationSchema.Type.role,
+        ) => ({
+          computerId,
+          role,
+          displayName: names.get(computerId) ?? "Unknown computer",
+        })
         const mirrorsResult = Option.getOrUndefined(allMirrors)
         const gatewayComputer =
           Option.getOrUndefined(pairing)?.computer.identity.computerId ??
@@ -2224,6 +2419,28 @@ export const makeCreationGatewayCommand = ({
               }
               if (authority !== undefined) entry.authority = authority
               if (
+                command.details &&
+                line.owned &&
+                line.family === "materializable_file_tree" &&
+                authority?.kind !== "remote"
+              ) {
+                entry.mode = "versioned"
+                entry.mentionHandle = line.mentionHandle
+                const host =
+                  authority?.kind === "computer"
+                    ? authority.computerId
+                    : (overview?.lead?.acting ??
+                      (overview?.computers.length === 0
+                        ? gatewayComputer
+                        : undefined))
+                entry.locations = [
+                  ...(host === undefined ? [] : [location(host, "host")]),
+                  ...folderMirrors.map((mirror) =>
+                    location(mirror.computerId, "mount"),
+                  ),
+                ]
+              }
+              if (
                 line.source !== undefined &&
                 (authority === undefined || authority.kind === "computer")
               )
@@ -2244,9 +2461,83 @@ export const makeCreationGatewayCommand = ({
             }),
           { concurrency: 4 },
         )
+        if (!command.details)
+          return {
+            kind: "account-folders",
+            list: { folders: folders.flat(), spaces: spaces.spaces },
+          }
+        const [views, volumes] = yield* Effect.all(
+          [
+            Effect.forEach(
+              spaces.spaces,
+              (space) =>
+                call(
+                  "GET",
+                  permissionsPath + "?spaceId=" + encodeURIComponent(space.id),
+                  SpaceResourceViewSchema,
+                ).pipe(Effect.option),
+              { concurrency: 4 },
+            ),
+            call(
+              "GET",
+              "/gateway/v1/internal/space-folders/volumes",
+              VolumeListSchema,
+            ).pipe(Effect.option),
+          ],
+          { concurrency: 2 },
+        )
+        const access = views.flatMap((view) =>
+          Option.isSome(view) ? [view.value] : [],
+        )
+        const entries: AccountFolderEntry[] = folders.flat()
+        for (const volume of Option.getOrUndefined(volumes)?.volumes ?? []) {
+          if (entries.some((entry) => entry.folderId === volume.resource.id))
+            continue
+          entries.push({
+            folderId: volume.resource.id,
+            displayName: volume.displayName,
+            kind: "Volume",
+            mode: "volume",
+            boundOnly: true,
+            family: "materializable_file_tree",
+            owned: true,
+            generation: volume.generation,
+            spaceIds: [],
+            locations: volume.locations.flatMap((item) =>
+              item.role === "executor"
+                ? []
+                : [location(item.computerId, item.role)],
+            ),
+          })
+        }
+        for (const view of access)
+          for (const binding of view.bindings) {
+            const ref = binding.stamp.resource
+            if (
+              ref.kind !== "folder" ||
+              entries.some((entry) => entry.folderId === ref.id)
+            )
+              continue
+            entries.push({
+              folderId: ref.id,
+              displayName: binding.descriptor.displayName,
+              kind: binding.mode === "volume" ? "Volume" : "Managed folder",
+              mode: binding.mode,
+              boundOnly: true,
+              family: "materializable_file_tree",
+              owned: false,
+              generation: 0,
+              spaceIds: [],
+              locations: binding.descriptor.locations.flatMap((item) =>
+                item.role === "executor"
+                  ? []
+                  : [location(item.computerId, item.role)],
+              ),
+            })
+          }
         return {
           kind: "account-folders",
-          list: { folders: folders.flat(), spaces: spaces.spaces },
+          list: { folders: entries, spaces: spaces.spaces, access },
         }
       }
       if (command.kind === "attach-folder") {
@@ -2287,43 +2578,15 @@ export const makeCreationGatewayCommand = ({
           AccountSettingsViewSchema,
         )
         const existing = yield* inventory(account)
-        const line = existing.folders.find(
-          (entry) => entry.folderId === command.folderId,
+        const renamed = renameAccountFolder(
+          existing,
+          command.folderId,
+          displayName,
         )
-        if (line === undefined || line.owned !== true)
-          return yield* Effect.fail(
-            creationFailure("Only a folder you own can be renamed."),
-          )
-        if (line.preparation !== undefined)
-          return yield* Effect.fail(
-            creationFailure(
-              `${line.displayName} is still being made. Rename it once it is ready.`,
-            ),
-          )
-        if (line.displayName === displayName)
+        if (renamed.error !== undefined)
+          return yield* Effect.fail(creationFailure(renamed.error))
+        if (renamed.inventory === existing)
           return { kind: "folder-changed", folderId: command.folderId }
-        const taken = existing.folders.find(
-          (entry) =>
-            entry.folderId !== line.folderId &&
-            entry.owned === true &&
-            entry.preparation?.state !== "failed" &&
-            folderNameKey(entry.displayName) === folderNameKey(displayName),
-        )
-        if (taken !== undefined)
-          return yield* Effect.fail(
-            creationFailure(
-              `You already have a folder named ${taken.displayName}. Choose another name.`,
-            ),
-          )
-        const mentionHandle =
-          folderNameKey(line.displayName) === folderNameKey(displayName)
-            ? line.mentionHandle
-            : makeFolderMentionHandle(
-                displayName,
-                existing.folders
-                  .filter((entry) => entry.folderId !== line.folderId)
-                  .map((entry) => entry.mentionHandle),
-              )
         const result = yield* call(
           "PUT",
           accountPath,
@@ -2333,13 +2596,7 @@ export const makeCreationGatewayCommand = ({
             files: [
               {
                 path: "folders.json",
-                content: JSON.stringify({
-                  folders: existing.folders.map((entry) =>
-                    entry.folderId === line.folderId
-                      ? { ...entry, displayName, mentionHandle }
-                      : entry,
-                  ),
-                }),
+                content: JSON.stringify(renamed.inventory),
               },
             ],
           },
@@ -2509,7 +2766,7 @@ export const makeCreationGatewayCommand = ({
         return {
           kind: "folder-file-read",
           result: {
-            src: URL.createObjectURL(response.body),
+            src: rememberStreamedBlob(response.body, "folder"),
             mediaType: response.body.type || "application/octet-stream",
           },
         }

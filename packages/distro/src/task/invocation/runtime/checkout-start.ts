@@ -74,7 +74,7 @@ export function checkoutStarts(input: {
           if (from !== null && same)
             return { startedFrom: from, version: copy.base.version }
           return yield* startRefused(
-            `${folder.folderName}/ is already checked out from ${from === null ? "the Folder" : startSaid(from)}, and a checkout cannot change where a copy started. Merge its changes, or throw them away with task_files restore and to "base", and settle; a new Task can start elsewhere. ${NOTHING}`,
+            `${folder.folderName}/ is already checked out from ${from === null ? "the Folder" : startSaid(from)}, and a checkout cannot change where a copy started. Merge its changes, or throw them away with tools.files.task restore and to "base", and settle; a new Task can start elsewhere. ${NOTHING}`,
           )
         }
         return yield* runtime.startTaskCopyAt({

@@ -1,5 +1,6 @@
 import { makePermitsInTurn } from "@outer/utils/permits-in-turn"
 import type { TaskPlaceBinding } from "@outer/gate/contracts/place"
+import type { OfferedPlace } from "@outer/gate/contracts/space-places"
 import type {
   McpServerNetwork,
   TaskPlaceSessionAttachment,
@@ -14,6 +15,7 @@ import {
   makePlaceCapacity,
   makePlaceLifecycle,
   type PlaceBeingPrepared,
+  type PlaceCapacityCharge,
   type PlaceCapacityPriority,
   type PlacePoolPreparationInput,
   type PlacePreparationInput,
@@ -127,6 +129,7 @@ export type PreparedTaskPlace = {
   readonly defaultPlace: {
     readonly name: string
     readonly computer: string | null
+    readonly declaration: OfferedPlace | null
   } | null
   readonly processorPluginId: string | null
   readonly apiContextPath: string
@@ -207,6 +210,7 @@ export type TaskPlaceRecipe = {
   readonly capacity: {
     readonly host: string
     readonly active?: number | undefined
+    readonly charge?: PlaceCapacityCharge
     readonly source?: string
   }
   readonly prepare: Effect.Effect<
@@ -284,22 +288,27 @@ function makeTaskPlaceRuntime() {
       !heldGeneration(entry.generation.lineage, entry.generation.generation)
     const staleBeside = (opened: InstanceGeneration) =>
       [...(generationTasks.get(opened.lineage) ?? [])].flatMap(
-        ([taskId, task]) =>
-          taskId !== opened.taskId &&
-          !task.standIn &&
-          task.generation !== opened.generation &&
-          ((task.profile !== undefined &&
-            opened.profile !== undefined &&
-            task.profile !== opened.profile) ||
-            (task.followedRules !== undefined &&
-              opened.followedRules !== undefined &&
-              task.followedRules !== opened.followedRules) ||
-            (task.packs !== undefined &&
-              opened.packs !== undefined &&
-              task.packs.processor === opened.packs.processor &&
-              task.packs.digest !== opened.packs.digest))
+        ([taskId, task]) => {
+          const sameProcessor =
+            task.packs === undefined ||
+            opened.packs === undefined ||
+            task.packs.processor === opened.packs.processor
+          return taskId !== opened.taskId &&
+            !task.standIn &&
+            task.generation !== opened.generation &&
+            sameProcessor &&
+            ((task.profile !== undefined &&
+              opened.profile !== undefined &&
+              task.profile !== opened.profile) ||
+              (task.followedRules !== undefined &&
+                opened.followedRules !== undefined &&
+                task.followedRules !== opened.followedRules) ||
+              (task.packs !== undefined &&
+                opened.packs !== undefined &&
+                task.packs.digest !== opened.packs.digest))
             ? [taskId]
-            : [],
+            : []
+        },
       )
     const pluginHolds = new Map<
       string,
@@ -358,6 +367,7 @@ function makeTaskPlaceRuntime() {
               placeId: recipe.placeId,
               identity: recipe.identity,
               source: recipe.capacity.source,
+              charge: recipe.capacity.charge,
             },
             priority,
             keeps: recipe.keeps,
@@ -424,6 +434,7 @@ function makeTaskPlaceRuntime() {
           id: input.id,
           taskId: input.id,
           source: input.capacity.source,
+          charge: input.capacity.charge,
           priority: "prewarm",
           room: "free",
         })
@@ -702,6 +713,7 @@ function makeTaskPlaceRuntime() {
                         id: `instance:${acquired.key}`,
                         taskId: `instance:${acquired.key}`,
                         source: input.capacity.source,
+                        charge: input.capacity.charge,
                         priority: "prewarm",
                         room: "occupied",
                       })
@@ -815,6 +827,19 @@ function makeTaskPlaceRuntime() {
     return {
       prepare,
       recordingCommandSession,
+      acquireJob: (id: string, capacity: TaskPlaceRecipe["capacity"]) =>
+        Effect.gen(function* () {
+          const host = yield* permit.withPermits(1)(hostFor(capacity))
+          const lease = yield* host.capacity.acquire({
+            id,
+            taskId: id,
+            source: capacity.source,
+            charge: capacity.charge,
+            priority: "work",
+            room: "reclaim",
+          })
+          return yield* lease.activate
+        }),
       hold,
       instance,
       instanceOpen,

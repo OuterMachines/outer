@@ -1,13 +1,13 @@
 {
   "id": "program-input-reuses-its-review-until-a-bad-score",
   "lane": "L2",
-  "budgetMs": 90000,
+  "budgetMs": 120000,
   "prerequisites": [
     "The harness's configure unit has completed in this environment"
   ],
   "artifacts": {
     "suite": "terminals",
-    "shows": "Under Approve for me, typing into a running program is reviewed as computer use is: the first send waits for the reviewer, the next runs at once on that good score while it is scored in the background, and after a bad background score the next send waits for the reviewer again"
+    "shows": "Under Approve for me, typing into a running program is reviewed as computer use is: the first send waits for the reviewer, the next sends run at once on that good score until the strided background rescore fires, and after a bad background score the next send waits for the reviewer again"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -132,7 +132,7 @@
         },
         "match": {
           "messageIncludes": ["[apr]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -155,9 +155,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'calc', command: 'bc -q' })); store('calc', id(out[0])); await call('first', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('calc'), text: \"40+2\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'calc', command: 'bc -q' })); store('calc', id(out[0])); await call('first', () => tools.terminals.terminal_send({ terminal: load('calc'), text: \"40+2\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -249,9 +250,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('second', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('calc'), text: \"20+3\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('second', () => tools.terminals.terminal_send({ terminal: load('calc'), text: \"20+3\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -289,7 +291,125 @@
       ]
     },
     {
-      "id": "apr-score-second",
+      "id": "apr-third-reuse",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apr-seconded"
+        },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('thirdReuse', () => tools.terminals.terminal_send({ terminal: load('calc'), text: \"10+1\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apr-third-reused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apr-task"
+        },
+        "match": {
+          "messageIncludes": ["thirdReuse {", "11"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apr-no-early-rescore",
+      "operation": "model.requests",
+      "input": {
+        "match": {
+          "messageIncludes": [
+            "Review this request before it reaches the person",
+            "[apr]"
+          ]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apr-fourth-reuse",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "apr-third-reused"
+        },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('fourthReuse', () => tools.terminals.terminal_send({ terminal: load('calc'), text: \"30+4\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apr-fourthed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "apr-task"
+        },
+        "match": {
+          "messageIncludes": ["fourthReuse {", "34"]
+        },
+        "timeoutMs": 10000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "apr-score-fourth",
       "operation": "wait",
       "input": {
         "kind": "model",
@@ -297,7 +417,7 @@
           "messageIncludes": [
             "Review this request before it reaches the person",
             "[apr]",
-            "20+3"
+            "30+4"
           ]
         },
         "timeoutMs": 15000
@@ -317,7 +437,7 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "apr-score-second"
+          "$binding": "apr-score-fourth"
         },
         "actions": [
           {
@@ -339,13 +459,14 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "apr-seconded"
+          "$binding": "apr-fourthed"
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('third', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('calc'), text: \"90+9\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('third', () => tools.terminals.terminal_send({ terminal: load('calc'), text: \"90+9\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

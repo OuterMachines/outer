@@ -171,6 +171,7 @@ function portsBoundAtClaim(input: {
       serveLocal: input.endpoints.serveLocal,
     }),
     callTool,
+    shownToolResult: async (result) => session().shownToolResult(result),
     authorizeNativeTool: async (request) =>
       session().authorizeNativeTool(request),
     recordNativeToolResult: async (request) =>

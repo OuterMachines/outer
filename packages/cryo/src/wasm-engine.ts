@@ -7,9 +7,20 @@ import {
   zstdDecompressSync,
 } from "node:zlib"
 import { Schema } from "effect"
-import { buildStaticPrelude } from "#cryo/bootstrap"
+import { buildStaticPrelude, disableDynamicCode } from "#cryo/bootstrap"
 import type { CryoJsonObject } from "#cryo/json"
-import { CRYO_WASM_FILE } from "#cryo/wasm-file"
+import {
+  CRYO_WASM_FILE,
+  LEGACY_WASM_FILE,
+  LEGACY_WASM_SHA256,
+} from "#cryo/wasm-file"
+import wasmManifest from "#cryo-wasm-manifest" with { type: "json" }
+import {
+  CryoModuleIdentitySchema,
+  type CryoModulePlan,
+  type CryoModuleIdentity,
+  validateModulePlan,
+} from "#cryo/module-plan"
 
 export const CRYO_MAGIC = new Uint8Array([
   0x43, 0x52, 0x59, 0x4f, 0x31, 0x00, 0x00, 0x00,
@@ -46,7 +57,8 @@ export interface SnapshotHeader {
   readonly maxMemoryBytes: number
   readonly maxStackBytes: number
   readonly allowEval: boolean
-  readonly codec: "zstd" | "gzip"
+  readonly codec: "zstd" | "gzip" | "zstd-delta-v2"
+  readonly memorySha256?: string
   readonly delta: boolean
   readonly baselineKind?: "prelude" | "raw"
   readonly rawMemoryBytes: number
@@ -54,6 +66,7 @@ export interface SnapshotHeader {
   readonly consoleEntries: ReadonlyArray<ConsoleEntry>
   readonly activeCpuMs: number
   readonly metadata?: CryoJsonObject
+  readonly modules?: CryoModuleIdentity
 }
 
 interface CompressedPayload {
@@ -83,7 +96,10 @@ const SnapshotHeaderSchema = Schema.Struct({
   maxMemoryBytes: Schema.Number,
   maxStackBytes: Schema.Number,
   allowEval: Schema.Boolean,
-  codec: Schema.Literals(["zstd", "gzip"]),
+  codec: Schema.Literals(["zstd", "gzip", "zstd-delta-v2"]),
+  memorySha256: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  ),
   delta: Schema.Boolean,
   baselineKind: Schema.optionalKey(Schema.Literals(["prelude", "raw"])),
   rawMemoryBytes: Schema.Number,
@@ -102,6 +118,7 @@ const SnapshotHeaderSchema = Schema.Struct({
   ),
   activeCpuMs: Schema.Number,
   metadata: Schema.optionalKey(Schema.JsonObject),
+  modules: Schema.optionalKey(CryoModuleIdentitySchema),
 })
 
 const decodeSnapshotHeader = Schema.decodeUnknownSync(
@@ -138,6 +155,7 @@ function bindWasmExports(raw: WebAssembly.Exports): CryoWasmExports {
   const cryo_init = requireWasmExport(raw, "cryo_init")
   const cryo_drain_jobs = requireWasmExport(raw, "cryo_drain_jobs")
   const cryo_eval = requireWasmExport(raw, "cryo_eval")
+  const cryo_module = raw.cryo_module
   const cryo_resolve_call = requireWasmExport(raw, "cryo_resolve_call")
   const cryo_reject_call = requireWasmExport(raw, "cryo_reject_call")
   const cryo_gc = requireWasmExport(raw, "cryo_gc")
@@ -160,6 +178,13 @@ function bindWasmExports(raw: WebAssembly.Exports): CryoWasmExports {
     cryo_drain_jobs: () => Number(cryo_drain_jobs()),
     cryo_eval: (codePtr, codeLen, filenamePtr, filenameLen) =>
       Number(cryo_eval(codePtr, codeLen, filenamePtr, filenameLen)),
+    cryo_module: (codePtr, codeLen, filenamePtr, filenameLen, start) => {
+      if (typeof cryo_module !== "function")
+        throw new Error("This Cryo engine cannot load modules")
+      return Number(
+        cryo_module(codePtr, codeLen, filenamePtr, filenameLen, start),
+      )
+    },
     cryo_resolve_call: (callId, hasValue, jsonPtr, jsonLen) =>
       Number(cryo_resolve_call(callId, hasValue, jsonPtr, jsonLen)),
     cryo_reject_call: (callId, msgPtr, msgLen) =>
@@ -186,6 +211,13 @@ interface CryoWasmExports {
     codeLen: number,
     filenamePtr: number,
     filenameLen: number,
+  ) => number
+  readonly cryo_module: (
+    codePtr: number,
+    codeLen: number,
+    filenamePtr: number,
+    filenameLen: number,
+    start: number,
   ) => number
   readonly cryo_resolve_call: (
     callId: number,
@@ -223,11 +255,28 @@ let cachedWasm: {
   readonly module: WebAssembly.Module
 } | null = null
 
+export function supportsCryoSnapshot(wasmSha256: string): boolean {
+  return (
+    wasmSha256 === wasmManifest.wasmSha256 || wasmSha256 === LEGACY_WASM_SHA256
+  )
+}
+
+function snapshotEngine(digest: string, explicit?: string) {
+  return (
+    explicit ?? (digest === LEGACY_WASM_SHA256 ? LEGACY_WASM_FILE : undefined)
+  )
+}
+
 export function loadCryoWasm(wasmPath?: string) {
   if (!wasmPath && cachedWasm) return cachedWasm
   const resolved = wasmPath ?? CRYO_WASM_FILE
   const bytes = new Uint8Array(readFileSync(resolved))
   const sha256 = createHash("sha256").update(bytes).digest("hex")
+  if (
+    (resolved === CRYO_WASM_FILE && sha256 !== wasmManifest.wasmSha256) ||
+    (resolved === LEGACY_WASM_FILE && sha256 !== LEGACY_WASM_SHA256)
+  )
+    throw new Error("Cryo engine does not match its bundled digest")
   const module = new WebAssembly.Module(bytes)
   const loaded = { bytes, sha256, module }
   if (!wasmPath) cachedWasm = loaded
@@ -267,27 +316,65 @@ function xorDelta(current: Uint8Array, baseline: Uint8Array): Uint8Array {
 }
 
 const baselineCache = new Map<string, Uint8Array>()
-const rawBaselineCache = new Map<string, Uint8Array>()
+
+function baselineImage(
+  kind: "raw" | "prelude",
+  maxMemoryBytes: number,
+  maxStackBytes: number,
+  allowEval: boolean,
+  wasmPath: string | undefined,
+  purpose: "boot" | "delta-v2",
+): Uint8Array {
+  const loaded = loadCryoWasm(wasmPath)
+  const key = [
+    purpose,
+    kind,
+    loaded.sha256,
+    maxMemoryBytes,
+    maxStackBytes,
+    allowEval,
+  ].join(":")
+  const existing = baselineCache.get(key)
+  if (existing) return existing
+
+  const options = { maxMemoryBytes, maxStackBytes, allowEval, wasmPath }
+  const vm = CryoWasmVm.createColdUnprimed(
+    purpose === "boot"
+      ? options
+      : {
+          ...options,
+          clockMs: () => 0,
+          randomFill: (buf) => {
+            buf.fill(0)
+          },
+        },
+  )
+  if (kind === "prelude") {
+    const prelude = buildStaticPrelude(allowEval)
+    const st = vm.eval(prelude, "<cryo-prelude>")
+    if (st !== CRYO_STATUS.COMPLETED) {
+      throw new Error(`Cryo prelude initialization failed: ${vm.resultText()}`)
+    }
+  }
+  vm.gc()
+  const snap = new Uint8Array(vm.rawMemoryView())
+  baselineCache.set(key, snap)
+  return snap
+}
 
 export function getRawBaselineLinearMemory(
   maxMemoryBytes: number,
   maxStackBytes: number,
   wasmPath?: string,
 ): Uint8Array {
-  const loaded = loadCryoWasm(wasmPath)
-  const key = `${loaded.sha256}:${maxMemoryBytes}:${maxStackBytes}`
-  const existing = rawBaselineCache.get(key)
-  if (existing) return existing
-
-  const vm = CryoWasmVm.createColdUnprimed({
+  return baselineImage(
+    "raw",
     maxMemoryBytes,
     maxStackBytes,
+    false,
     wasmPath,
-  })
-  vm.gc()
-  const snap = new Uint8Array(vm.rawMemoryView())
-  rawBaselineCache.set(key, snap)
-  return snap
+    "boot",
+  )
 }
 
 export function getBaselineLinearMemory(
@@ -296,26 +383,18 @@ export function getBaselineLinearMemory(
   allowEval = false,
   wasmPath?: string,
 ): Uint8Array {
-  const loaded = loadCryoWasm(wasmPath)
-  const key = `${loaded.sha256}:${maxMemoryBytes}:${maxStackBytes}:${allowEval ? 1 : 0}`
-  const existing = baselineCache.get(key)
-  if (existing) return existing
-
-  const vm = CryoWasmVm.createColdUnprimed({
+  return baselineImage(
+    "prelude",
     maxMemoryBytes,
     maxStackBytes,
     allowEval,
     wasmPath,
-  })
-  const prelude = buildStaticPrelude(allowEval)
-  const st = vm.eval(prelude, "<cryo-prelude>")
-  if (st !== CRYO_STATUS.COMPLETED) {
-    throw new Error(`Cryo prelude initialization failed: ${vm.resultText()}`)
-  }
-  vm.gc()
-  const snap = new Uint8Array(vm.rawMemoryView())
-  baselineCache.set(key, snap)
-  return snap
+    "boot",
+  )
+}
+
+function memoryDigest(image: Uint8Array) {
+  return createHash("sha256").update(image).digest("hex")
 }
 
 export interface CryoWasmVmOptions {
@@ -348,6 +427,7 @@ export class CryoWasmVm {
   private readonly interruptFlag?: Int32Array
   private readonly shouldInterruptCallback?: () => boolean
   private interrupted = false
+  private modules?: CryoModuleIdentity
 
   private constructor(params: {
     wasmSha256: string
@@ -700,10 +780,20 @@ export class CryoWasmVm {
     options: Omit<
       CryoWasmVmOptions,
       "maxMemoryBytes" | "maxStackBytes" | "allowEval"
-    > = {},
+    > & {
+      readonly moduleHostSha256?: string
+      readonly moduleGraphSha256?: string
+    } = {},
   ): RestoredWasmVm {
     const { header, payload } = decodeSnapshotEnvelope(snapshotBytes)
-    const loaded = loadCryoWasm(options.wasmPath)
+    const wasmPath = snapshotEngine(header.wasmSha256, options.wasmPath)
+    if (
+      header.modules?.hostSha256 !== options.moduleHostSha256 ||
+      (options.moduleGraphSha256 !== undefined &&
+        options.moduleGraphSha256 !== header.modules?.graphSha256)
+    )
+      throw new Error("Incompatible Cryo module graph or host exports")
+    const loaded = loadCryoWasm(wasmPath)
     if (header.wasmSha256 !== loaded.sha256) {
       throw new Error(
         `Snapshot wasmSha256 mismatch: snapshot expects ${header.wasmSha256.slice(0, 12)}, runtime has ${loaded.sha256.slice(0, 12)}`,
@@ -711,23 +801,26 @@ export class CryoWasmVm {
     }
 
     const baselineKind = header.baselineKind ?? "prelude"
-    let restoredMemory = decompressBytes(payload, header.codec)
-    if (header.delta) {
-      const baseline =
-        baselineKind === "raw"
-          ? getRawBaselineLinearMemory(
-              header.maxMemoryBytes,
-              header.maxStackBytes,
-              options.wasmPath,
-            )
-          : getBaselineLinearMemory(
-              header.maxMemoryBytes,
-              header.maxStackBytes,
-              header.allowEval,
-              options.wasmPath,
-            )
+    const portable = header.codec === "zstd-delta-v2"
+    if (header.delta && !portable)
+      throw new Error(
+        "This older Cryo delta has no verifiable memory baseline. Keep the snapshot and journal, review prior effects, and restore a matching full checkpoint before continuing.",
+      )
+    const compressed = header.codec === "gzip" ? "gzip" : "zstd"
+    let restoredMemory = decompressBytes(payload, compressed)
+    if (portable) {
+      const baseline = baselineImage(
+        baselineKind,
+        header.maxMemoryBytes,
+        header.maxStackBytes,
+        header.allowEval,
+        wasmPath,
+        "delta-v2",
+      )
       restoredMemory = xorDelta(restoredMemory, baseline)
     }
+    if (portable && memoryDigest(restoredMemory) !== header.memorySha256)
+      throw new Error("Cryo could not verify the restored memory image")
 
     if (restoredMemory.byteLength !== header.memoryPages * WASM_PAGE_BYTES) {
       throw new Error(
@@ -788,6 +881,7 @@ export class CryoWasmVm {
       activeCpuMs: header.activeCpuMs,
     })
     vmRef = vm
+    vm.modules = header.modules
     return { vm, header }
   }
 
@@ -829,11 +923,49 @@ export class CryoWasmVm {
   }
 
   eval(code: string, filename = "program.ts"): CryoStatusCode {
+    return this.evaluate(code, filename, "script")
+  }
+
+  evalModules(plan: CryoModulePlan): CryoStatusCode {
+    if (this.modules || this.allowEval)
+      throw new Error(
+        "A module graph needs a fresh VM with dynamic code disabled",
+      )
+    validateModulePlan(plan)
+    if (
+      this.baselineKind === "raw" &&
+      this.eval("(()=>{" + disableDynamicCode() + "})()", "cryo:policy") !==
+        CRYO_STATUS.COMPLETED
+    )
+      throw new Error("Cryo could not disable dynamic code")
+    this.modules = { ...plan.identity }
+    for (const { name, source } of plan.modules) {
+      const status = this.evaluate(source, name, "definition")
+      if (status !== CRYO_STATUS.COMPLETED) return status
+    }
+    return this.evaluate(plan.launcher, "cryo:entry", "entry")
+  }
+
+  private evaluate(
+    code: string,
+    filename: string,
+    kind: "script" | "definition" | "entry",
+  ): CryoStatusCode {
     const c = this.writeUtf8(code)
     const f = this.writeUtf8(filename)
     const t0 = performance.now()
     try {
-      return toStatusCode(this.exports.cryo_eval(c.ptr, c.len, f.ptr, f.len))
+      return toStatusCode(
+        kind === "script"
+          ? this.exports.cryo_eval(c.ptr, c.len, f.ptr, f.len)
+          : this.exports.cryo_module(
+              c.ptr,
+              c.len,
+              f.ptr,
+              f.len,
+              kind === "entry" ? 1 : 0,
+            ),
+      )
     } finally {
       this.activeCpuMs += performance.now() - t0
       if (c.ptr) this.exports.cryo_free(c.ptr)
@@ -961,33 +1093,34 @@ export class CryoWasmVm {
     this.gc()
     const raw = new Uint8Array(this.memory.buffer)
     const useDelta = options?.useDelta ?? true
+    const wasmPath = snapshotEngine(this.wasmSha256, options?.wasmPath)
+    if (useDelta && loadCryoWasm(wasmPath).sha256 !== this.wasmSha256)
+      throw new Error("Cannot form a delta against a different Cryo engine")
     const toCompress = useDelta
       ? xorDelta(
           raw,
-          this.baselineKind === "raw"
-            ? getRawBaselineLinearMemory(
-                this.maxMemoryBytes,
-                this.maxStackBytes,
-                options?.wasmPath,
-              )
-            : getBaselineLinearMemory(
-                this.maxMemoryBytes,
-                this.maxStackBytes,
-                this.allowEval,
-                options?.wasmPath,
-              ),
+          baselineImage(
+            this.baselineKind,
+            this.maxMemoryBytes,
+            this.maxStackBytes,
+            this.allowEval,
+            wasmPath,
+            "delta-v2",
+          ),
         )
       : raw
     const { codec, data } = compressBytes(toCompress)
 
     const header: SnapshotHeader = {
       version: 1,
+      modules: this.modules,
       wasmSha256: this.wasmSha256,
       memoryPages: raw.byteLength / WASM_PAGE_BYTES,
       maxMemoryBytes: this.maxMemoryBytes,
       maxStackBytes: this.maxStackBytes,
       allowEval: this.allowEval,
-      codec,
+      codec: useDelta ? "zstd-delta-v2" : codec,
+      memorySha256: useDelta ? memoryDigest(raw) : undefined,
       delta: useDelta,
       baselineKind: this.baselineKind,
       rawMemoryBytes: raw.byteLength,
@@ -1043,6 +1176,13 @@ export function decodeSnapshotEnvelope(
   const header = decodeSnapshotHeader(
     textDecoder.decode(bytes.subarray(headerStart, payloadStart)),
   )
+  if (
+    header.rawMemoryBytes !== header.memoryPages * WASM_PAGE_BYTES ||
+    (header.codec === "zstd-delta-v2"
+      ? !header.delta || !header.memorySha256
+      : header.memorySha256 !== undefined)
+  )
+    throw new Error("Invalid Cryo snapshot memory description")
   return {
     header,
     payload: bytes.subarray(payloadStart),

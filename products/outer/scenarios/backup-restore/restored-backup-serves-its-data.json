@@ -79,31 +79,54 @@
       "id": "rs-file-write-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "rs-file-request" },
+        "requestId": {
+          "$binding": "rs-file-request"
+        },
         "actions": {
           "$binding": "harness",
           "pointer": "/outer/checkout/actions"
         }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "rs-file-write-checked-out",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "rs-file-task" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "rs-file-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "rs-file-write",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "rs-file-write-checked-out" },
+        "requestId": {
+          "$binding": "rs-file-write-checked-out"
+        },
         "actions": {
           "$binding": "harness",
           "pointer": "/native/writeB/actions"
@@ -377,9 +400,16 @@
         "timeoutMs": 20000,
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "restore-chat-reply"
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "restore-chat-reply"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

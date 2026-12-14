@@ -58,7 +58,10 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "rv-task" },
-        "match": { "messageIncludes": ["[rv]"], "toolName": "codemode" },
+        "match": {
+          "messageIncludes": ["[rv]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -71,22 +74,20 @@
         "requestId": { "$binding": "rv-request" },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": {
-                "$concat": [
-                  "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0]; ",
-                  "await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rvbox', place: '",
-                  {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      { "$binding": "paired-first-computer" }
-                    ]
-                  },
-                  "' })); store('rv', id(out[0])); await call('set', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rv'), text: 'export RV=rv-$((6*7)) && echo rv-set', keys: ['Enter'] }));",
-                  " console.log(out.join(' | '))"
-                ]
-              }
+              "source": "export default async function main({ label, place, text }) { const opened = await tools.terminals.terminal_open({ label, place }); const terminal = opened.content[0].text.match(/\\bt-[a-z0-9]{6}\\b/)?.[0]; if (!terminal) throw new Error('Missing terminal ID'); store('terminal', terminal); const sent = await tools.terminals.terminal_send({ terminal, text, keys: ['Enter'] }); return 'opened ' + JSON.stringify(opened) + ' | set ' + JSON.stringify(sent) }",
+              "input": {
+                "label": "rvbox",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                },
+                "text": "export RV=rv-$((6*7)) && echo rv-set"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

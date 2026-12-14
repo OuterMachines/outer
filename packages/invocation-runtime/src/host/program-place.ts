@@ -1,4 +1,6 @@
 import {
+  ProgramCommandChildRequest,
+  ProgramImageResult,
   type ProgramPlaceCallContext,
   type ProgramPlaceHost,
   ProgramReadRequest,
@@ -9,11 +11,13 @@ import {
 } from "@outer/services/execution-surface/runtime"
 import {
   hookInputOf,
+  isProgramResourceRead,
   type SandboxRunInput,
   type WorkspaceWriteCommandSandbox,
   workspaceWriteSandboxedCommand,
 } from "@outer/services/sandbox"
 import type { RunnerHostBridgeApi } from "@outer/invocation-runtime/tools/host-bridge"
+import type { ProgramForeground } from "#runner-host/program-foreground"
 import type { CoreToolPlace } from "@outer/tools/core"
 import {
   type HarnessFolderView,
@@ -36,9 +40,11 @@ import type { RunnerReadOnlyCommandResult } from "@outer/invocation-runtime-prot
 import type { RunnerReadOnlyCommand } from "#runner-channel"
 import * as Base64 from "effect/encoding/Base64"
 import * as BunServices from "@outer/utils/bun-services"
+import { decodeTextFile, sniffSupportedImageMime } from "@outer/utils/media"
+import type { ToolFileStore } from "@outer/invocation-runtime/host/tool-files"
 
 export type ProgramShell = Pick<CoreToolPlace, "exec" | "writeStdin"> & {
-  readonly readFolderFile?: (path: string) => Promise<string>
+  readonly readFolderFileBytes?: (path: string) => Promise<Uint8Array>
   readonly finish?: (beforeWrite: () => Promise<void>) => Promise<void>
   readonly readOnly?: (request: {
     readonly command: string
@@ -151,6 +157,7 @@ type ProgramExecution = {
 }
 
 export function makeProgramPlaceHost(input: {
+  readonly foreground: ProgramForeground | undefined
   readonly operations: ReadonlyArray<ProgramOperation>
   readonly workspaceDirectory: string
   readonly openShell: () => ProgramShell
@@ -161,14 +168,20 @@ export function makeProgramPlaceHost(input: {
   readonly recordToolIntent: RunnerHostBridgeApi["recordToolIntent"]
   readonly toolCallHook: RunnerHostBridgeApi["toolCallHook"]
   readonly callPlace: RunnerHostBridgeApi["callPlace"]
+  readonly listPlaces: RunnerHostBridgeApi["listPlaces"]
+  readonly withdrawnTools: RunnerHostBridgeApi["withdrawnTools"]
+  readonly waitForChild: RunnerHostBridgeApi["waitForChild"]
+  readonly job: RunnerHostBridgeApi["job"]
+  readonly command: RunnerHostBridgeApi["command"]
   readonly defaultPlace: () => string | undefined
   readonly folders: ReadonlyArray<HarnessFolderView>
+  readonly toolFiles: ToolFileStore
 }): ProgramPlaceHost & {
   readonly readOnlyCommand: (
     request: RunnerReadOnlyCommand,
   ) => Promise<RunnerReadOnlyCommandResult>
 } {
-  const hooked = <I, A>(call: {
+  const hooked = <I extends { readonly place?: string | undefined }, A>(call: {
     readonly toolName: ProgramOperation
     readonly callId: string | null
     readonly given: I
@@ -199,6 +212,12 @@ export function makeProgramPlaceHost(input: {
             ),
           )
         : call.given
+      if (request.place !== call.given.place)
+        return yield* new ProgramPlaceRefusal({
+          message:
+            "A hook changed the selected Place. Name the intended Place explicitly in a new call.",
+          decided: true,
+        })
       const ran = yield* call.run(request)
       if (!before.afterHooks) return ran
       const after = yield* afterHooks({
@@ -212,6 +231,13 @@ export function makeProgramPlaceHost(input: {
       if (after.kind === "failed")
         return yield* new ProgramPlaceRefusal({ message: after.message })
       if (after.changedBy === null) return ran
+      if (
+        call.toolName === "run" &&
+        typeof ran === "object" &&
+        ran !== null &&
+        "taskId" in ran
+      )
+        return ran
       const changedBy = after.changedBy
       return yield* Schema.decodeUnknownEffect(call.result)(after.result).pipe(
         Effect.mapError(
@@ -253,6 +279,14 @@ export function makeProgramPlaceHost(input: {
       ),
     )
 
+  const scopes = new Map<string, string>()
+  const job: RunnerHostBridgeApi["job"] = (request, signal) => {
+    const resourceScope = scopes.get(request.executionId)
+    return input.job(
+      resourceScope === undefined ? request : { ...request, resourceScope },
+      signal,
+    )
+  }
   const executions = new Map<string, ProgramExecution>()
   const programExecution = (executionId: string) => {
     const current = executions.get(executionId)
@@ -266,11 +300,12 @@ export function makeProgramPlaceHost(input: {
   const settleProgram = async (executionId: string) => {
     const execution = executions.get(executionId)
     executions.delete(executionId)
+    scopes.delete(executionId)
     if (execution === undefined) return
     await execution.shell.finish?.(() => Promise.resolve())
   }
 
-  const read = (path: string, execution: ProgramExecution) =>
+  const readLocalBytes = (path: string, execution: ProgramExecution) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const paths = yield* Path.Path
@@ -278,9 +313,9 @@ export function makeProgramPlaceHost(input: {
       if (!(yield* insideWorkspace(input.workspaceDirectory, resolved))) {
         yield* authorizeRead(resolved)
       } else {
-        const readThroughShell = execution.shell.readFolderFile
-        if (readThroughShell !== undefined)
-          return yield* Effect.tryPromise({
+        const readThroughShell = execution.shell.readFolderFileBytes
+        if (readThroughShell !== undefined) {
+          const bytes = yield* Effect.tryPromise({
             try: () =>
               readThroughShell(
                 paths.relative(input.workspaceDirectory, resolved),
@@ -290,6 +325,12 @@ export function makeProgramPlaceHost(input: {
                 message: cause instanceof Error ? cause.message : String(cause),
               }),
           })
+          if (bytes.byteLength > MAX_PROGRAM_READ_BYTES)
+            return yield* new ProgramPlaceRefusal({
+              message: `The file ${resolved} is larger than the ${String(MAX_PROGRAM_READ_BYTES)}-byte read limit.`,
+            })
+          return bytes
+        }
       }
       const info = yield* fs
         .stat(resolved)
@@ -298,18 +339,43 @@ export function makeProgramPlaceHost(input: {
             (cause) => new ProgramPlaceRefusal({ message: cause.message }),
           ),
         )
+      if (info.type !== "File")
+        return yield* new ProgramPlaceRefusal({
+          message: `The path ${resolved} is not a regular file.`,
+        })
       if (Number(info.size) > MAX_PROGRAM_READ_BYTES)
         return yield* new ProgramPlaceRefusal({
           message: `The file ${resolved} is larger than the ${String(MAX_PROGRAM_READ_BYTES)}-byte read limit.`,
         })
-      return yield* fs
-        .readFileString(resolved)
+      const bytes = yield* fs
+        .readFile(resolved)
         .pipe(
           Effect.mapError(
             (cause) => new ProgramPlaceRefusal({ message: cause.message }),
           ),
         )
+      if (bytes.byteLength > MAX_PROGRAM_READ_BYTES)
+        return yield* new ProgramPlaceRefusal({
+          message: `The file ${resolved} is larger than the ${String(MAX_PROGRAM_READ_BYTES)}-byte read limit.`,
+        })
+      return bytes
     }).pipe(Effect.provide(BunServices.layer))
+
+  const decodeProgramText = (bytes: Uint8Array, path: string) => {
+    const decoded = decodeTextFile(bytes, path)
+    if (decoded.ok) return Effect.succeed(decoded.text)
+    if (decoded.detected.kind === "image")
+      return Effect.fail(
+        new ProgramPlaceRefusal({
+          message: `The file ${path} is a binary ${decoded.detected.mimeType} image, not text. Call image(${JSON.stringify(path)}) to inspect it or attach it with tools.tasks.sendMessage.`,
+        }),
+      )
+    return Effect.fail(
+      new ProgramPlaceRefusal({
+        message: `The file ${path} is a binary file (${decoded.detected.description}), not UTF-8 text. Inspect it with run() or attach it with tools.tasks.sendMessage.`,
+      }),
+    )
+  }
 
   const execute = (
     request: ProgramRunRequest,
@@ -359,18 +425,37 @@ export function makeProgramPlaceHost(input: {
         }),
     })
 
-  const authorize = (command: string) =>
-    Effect.tryPromise(() =>
-      input.authorizePermission({
-        sourceSpace: input.sourceSpace,
-        toolName: "run",
-        permission: "bash",
-        patterns: [command],
-        metadata: input.confines(command)
-          ? { toolName: "run", decidedByHarness: true }
-          : { toolName: "run" },
-      }),
-    ).pipe(
+  const authorize = (
+    request: ProgramRunRequest,
+    context: ProgramPlaceCallContext,
+    detached = false,
+  ) =>
+    Effect.tryPromise(async () => {
+      const command = request.command
+      const inputDigest = await toolCallInputDigest(
+        detached ? { ...request, detached } : request,
+      )
+      context.waitsOutside?.("Waiting for command permission")
+      try {
+        return await input.authorizePermission({
+          sourceSpace: input.sourceSpace,
+          toolName: "run",
+          permission: "bash",
+          patterns: [command],
+          metadata: {
+            toolName: "run",
+            decidedByHarness: !detached && input.confines(command),
+            programCommand: {
+              executionId: context.executionId,
+              callId: context.callId,
+              inputDigest,
+            },
+          },
+        })
+      } finally {
+        context.waitsOutside?.(null)
+      }
+    }).pipe(
       Effect.mapError(
         () =>
           new ProgramPlaceRefusal({
@@ -458,50 +543,45 @@ export function makeProgramPlaceHost(input: {
 
   const allowed = new Set(input.operations)
 
-  let localPlace: string | undefined
-
   const inPlace = (
     request: PlaceCallRequest,
     signal: AbortSignal,
     waitsOutside: ProgramPlaceCallContext["waitsOutside"],
   ): Effect.Effect<PlaceAnswer | "local", ProgramPlaceRefusal> =>
-    request.placeId === localPlace
-      ? Effect.succeed("local")
-      : Effect.tryPromise({
-          try: () =>
-            input.callPlace(request, {
-              signal,
-              ...(waitsOutside === undefined
-                ? {}
-                : { onSetupWait: waitsOutside }),
-            }),
-          catch: (cause) =>
-            new ProgramPlaceRefusal({
-              message: `interrupted: the call to ${request.placeId} was cut off before its answer came back, so it may have run there; it is not run again. ${cause instanceof Error ? cause.message : String(cause)}`,
-            }),
-        }).pipe(
-          Effect.flatMap(
-            (
-              result,
-            ): Effect.Effect<PlaceAnswer | "local", ProgramPlaceRefusal> =>
-              result.ok
-                ? Effect.succeed(result.answer)
-                : result.code === "local" && input.defaultPlace() === undefined
-                  ? Effect.sync(() => {
-                      localPlace = request.placeId
-                      return "local" as const
-                    })
-                  : Effect.fail(placeRefusal(result)),
-          ),
-        )
+    Effect.tryPromise({
+      try: () =>
+        input.callPlace(request, {
+          signal,
+          ...(waitsOutside === undefined ? {} : { onSetupWait: waitsOutside }),
+        }),
+      catch: (cause) =>
+        new ProgramPlaceRefusal({
+          message: `interrupted: the call to ${request.placeId ?? "the Attempt’s Place"} was cut off before its answer came back, so it may have run there; it is not run again. ${cause instanceof Error ? cause.message : String(cause)}`,
+        }),
+    }).pipe(
+      Effect.flatMap(
+        (result): Effect.Effect<PlaceAnswer | "local", ProgramPlaceRefusal> =>
+          result.ok
+            ? Effect.succeed(result.answer)
+            : result.code === "local" && input.defaultPlace() === undefined
+              ? Effect.succeed("local" as const)
+              : Effect.fail(placeRefusal(result)),
+      ),
+    )
 
   const runInPlace = (
-    request: ProgramRunRequest & { readonly place: string },
-    callId: string,
-    signal: AbortSignal,
-    waitsOutside: ProgramPlaceCallContext["waitsOutside"],
+    request: ProgramRunRequest,
+    context: ProgramPlaceCallContext,
   ) =>
     Effect.gen(function* () {
+      const { callId, signal, waitsOutside } = context
+      const foreground =
+        request.place !== undefined &&
+        input.defaultPlace() !== undefined &&
+        request.stdin === undefined &&
+        request.tty !== true
+          ? input.foreground
+          : undefined
       const answer = yield* inPlace(
         {
           placeId: request.place,
@@ -510,30 +590,59 @@ export function makeProgramPlaceHost(input: {
           inputDigest: yield* Effect.promise(() =>
             toolCallInputDigest(request),
           ),
-          operation: {
-            kind: "run",
-            command: request.command,
-            stdin: request.stdin,
-            tty: request.tty,
-          },
+          operation: foreground
+            ? { kind: "process.start", command: request.command }
+            : {
+                kind: "run",
+                command: request.command,
+                stdin: request.stdin,
+                tty: request.tty,
+              },
         },
         signal,
         waitsOutside,
       )
       if (answer === "local") return answer
+      const placeId = request.place
+      if (answer.kind === "process.start" && foreground && placeId) {
+        const completed = yield* Effect.tryPromise({
+          try: () =>
+            foreground.follow({
+              context,
+              command: request.command,
+              placeId,
+              processId: answer.processId,
+              call: input.callPlace,
+              child: input.command,
+            }),
+          catch: () =>
+            new ProgramPlaceRefusal({
+              message:
+                "interrupted: The workspace command started but its result is unconfirmed. Check work() and the Task's files before trying again.",
+            }),
+        })
+        if ("exceeded" in completed)
+          return yield* new ProgramPlaceRefusal({
+            message:
+              "The workspace command finished with more than 16 MiB on one stream. Inspect its effects before trying again and direct large output to a file.",
+          })
+        return completed
+      }
       if (answer.kind !== "run")
         return yield* new ProgramPlaceRefusal({
-          message: `${request.place} answered a run() with ${answer.kind}.`,
+          message: `${request.place ?? "The Attempt’s Place"} answered a run() with ${answer.kind}.`,
         })
       return {
         stdout: answer.stdout,
         stderr: answer.stderr,
         exitCode: answer.exitCode,
+        ...(answer.cwd === undefined ? {} : { cwd: answer.cwd }),
       }
     })
 
-  const readInPlace = (
-    request: ProgramReadRequest & { readonly place: string },
+  const readBytesInPlace = (
+    request: ProgramReadRequest,
+    callKind: "read" | "read-image",
     signal: AbortSignal,
     waitsOutside: ProgramPlaceCallContext["waitsOutside"],
   ) =>
@@ -541,22 +650,55 @@ export function makeProgramPlaceHost(input: {
       const answer = yield* inPlace(
         {
           placeId: request.place,
-          toolCallId: `read:${yield* Effect.promise(() => toolCallInputDigest(request))}`,
+          toolCallId: `${callKind}:${yield* Effect.promise(() => toolCallInputDigest(request))}`,
           toolName: "read",
-          operation: { kind: "file.read", path: request.path },
+          operation: {
+            kind: "file.read",
+            path: request.path,
+            length: MAX_PROGRAM_READ_BYTES + 1,
+          },
         },
         signal,
         waitsOutside,
       )
-      if (answer === "local") return answer
+      if (answer === "local") return undefined
       if (answer.kind !== "file.read")
         return yield* new ProgramPlaceRefusal({
-          message: `${request.place} answered a read() with ${answer.kind}.`,
+          message: `${request.place ?? "The Attempt’s Place"} answered a read() with ${answer.kind}.`,
         })
-      return new TextDecoder().decode(
-        Base64.decode(answer.content).pipe(
-          Result.getOrElse(() => new Uint8Array()),
-        ),
+      const decoded = Base64.decode(answer.content)
+      if (Result.isFailure(decoded))
+        return yield* new ProgramPlaceRefusal({
+          message: `${request.place ?? "The Attempt’s Place"} returned unreadable bytes for ${request.path}.`,
+        })
+      const bytes = decoded.success
+      if (
+        bytes.byteLength > MAX_PROGRAM_READ_BYTES ||
+        answer.size > MAX_PROGRAM_READ_BYTES
+      )
+        return yield* new ProgramPlaceRefusal({
+          message: `The file ${request.path} is larger than the ${String(MAX_PROGRAM_READ_BYTES)}-byte read limit.`,
+        })
+      return bytes
+    })
+
+  const readPlaceBytes = (
+    request: ProgramReadRequest,
+    callKind: "read" | "read-image",
+    context: Omit<ProgramPlaceCallContext, "callId">,
+  ) =>
+    Effect.gen(function* () {
+      const place = request.place ?? input.defaultPlace()
+      const placed = yield* readBytesInPlace(
+        place === undefined ? request : { ...request, place },
+        callKind,
+        context.signal,
+        context.waitsOutside,
+      )
+      if (placed !== undefined) return placed
+      return yield* readLocalBytes(
+        request.path,
+        programExecution(context.executionId),
       )
     })
 
@@ -574,11 +716,7 @@ export function makeProgramPlaceHost(input: {
 
   const runHere = (
     request: ProgramRunRequest,
-    context: {
-      readonly signal: AbortSignal
-      readonly callId: string
-      readonly executionId: string
-    },
+    context: ProgramPlaceCallContext,
     takesKept: boolean,
   ) =>
     Effect.gen(function* () {
@@ -595,7 +733,7 @@ export function makeProgramPlaceHost(input: {
         yield* recordRanResult(context.callId, result)
         return { ...result, stderr: explained ?? result.stderr }
       }
-      yield* authorize(request.command).pipe(
+      yield* authorize(request, context).pipe(
         Effect.tapError(() => recordResult(context.callId).pipe(Effect.ignore)),
       )
       const result = yield* execute(
@@ -647,7 +785,6 @@ export function makeProgramPlaceHost(input: {
       if (result.ok) return null
       if (result.code !== "local" || input.defaultPlace() !== undefined)
         return yield* placeRefusal(result)
-      if (request.place !== undefined) localPlace = request.place
       const ran = yield* runHere(
         {
           command: `mkdir -p -- "$(dirname -- ${quoted(request.path)})" && cat > ${quoted(request.path)}`,
@@ -711,7 +848,248 @@ export function makeProgramPlaceHost(input: {
       return result.answer.result
     })
 
+  const sourceReader = (signal: AbortSignal) => {
+    const place = input.defaultPlace()
+    return async (path: string, remaining: number) => {
+      if (!place || place !== input.defaultPlace())
+        throw new ProgramPlaceRefusal({
+          message:
+            "Choose one available Place for this script and its helpers.",
+        })
+      const source = await Effect.runPromise(
+        hooked({
+          toolName: "read",
+          callId: null,
+          given: { path, place },
+          request: ProgramReadRequest,
+          result: Schema.String,
+          run: (request) =>
+            Effect.gen(function* () {
+              if (request.path !== path)
+                return yield* new ProgramPlaceRefusal({
+                  message: "A read hook changed the program location.",
+                })
+              const answer = yield* inPlace(
+                {
+                  placeId: place,
+                  toolCallId: "source:" + crypto.randomUUID(),
+                  toolName: "read",
+                  operation: {
+                    kind: "file.read",
+                    taskFile: true,
+                    path,
+                    length: remaining + 1,
+                  },
+                },
+                signal,
+                undefined,
+              )
+              if (
+                answer === "local" ||
+                answer.kind !== "file.read" ||
+                !answer.revision
+              )
+                return yield* new ProgramPlaceRefusal({
+                  message:
+                    "This Place cannot capture a Task file at a verified revision.",
+                })
+              const bytes = Base64.decode(answer.content)
+              if (
+                Result.isFailure(bytes) ||
+                answer.size !== bytes.success.byteLength ||
+                answer.size > remaining
+              )
+                return yield* new ProgramPlaceRefusal({
+                  message: "Incomplete or oversized TypeScript program.",
+                })
+              return yield* Effect.try({
+                try: () =>
+                  new TextDecoder("utf-8", {
+                    fatal: true,
+                    ignoreBOM: true,
+                  }).decode(bytes.success),
+                catch: () =>
+                  new ProgramPlaceRefusal({
+                    message: "A TypeScript file must be UTF-8.",
+                  }),
+              })
+            }),
+        }),
+        { signal },
+      )
+      return source
+    }
+  }
+
+  const startCommand = (
+    request: ProgramCommandChildRequest,
+    context: ProgramPlaceCallContext,
+  ) =>
+    Effect.runPromise(
+      hooked({
+        toolName: "run",
+        callId: context.callId,
+        given: request,
+        request: ProgramCommandChildRequest,
+        result: Schema.Struct({
+          taskId: Schema.NonEmptyString,
+          key: Schema.NonEmptyString,
+        }),
+        run: (checked) =>
+          Effect.gen(function* () {
+            if (checked.command !== request.command)
+              return yield* new ProgramPlaceRefusal({
+                message:
+                  "A hook changed the command selected for this child. Submit the revised command explicitly.",
+                decided: true,
+              })
+            yield* authorize(checked, context, true)
+            const answer = yield* Effect.tryPromise({
+              try: () =>
+                input.command(
+                  {
+                    action: "start",
+                    toolCallId: context.callId,
+                    command: checked.command,
+                    placeId: checked.place,
+                    title: "Workspace command",
+                  },
+                  { signal: context.signal },
+                ),
+              catch: () =>
+                new ProgramPlaceRefusal({
+                  message:
+                    "interrupted: The command child may already have started. Check work() before trying again.",
+                }),
+            })
+            if (!answer.ok)
+              return yield* new ProgramPlaceRefusal({ message: answer.message })
+            if (!("taskId" in answer))
+              return yield* new ProgramPlaceRefusal({
+                message:
+                  "interrupted: The command child returned no Task handle. Check work() before trying again.",
+              })
+            return { taskId: answer.taskId, key: "command:" + context.callId }
+          }),
+      }),
+      { signal: context.signal },
+    )
+
+  const access: Pick<
+    ProgramPlaceHost,
+    "sourceReader" | "waitForChild" | "job" | "startCommand" | "selectAccount"
+  > = {}
+  if (input.toolBoundary !== "none") {
+    if (allowed.has("read")) access.sourceReader = sourceReader
+    access.selectAccount = async (
+      { accountAlias, callableAddress },
+      { callId, executionId, signal },
+    ) => {
+      const result = await job(
+        {
+          input: { kind: "select_account", accountAlias, callableAddress },
+          callId,
+          executionId,
+        },
+        signal,
+      )
+      if (
+        result.ok &&
+        "kind" in result &&
+        result.kind === "selected_space_account"
+      )
+        return { kind: result.kind }
+      if (!result.ok || !("accountId" in result))
+        throw new ProgramPlaceRefusal({
+          message: "The chosen account cannot be used with this provider.",
+          decided: true,
+        })
+      return { kind: "account_id", accountId: result.accountId }
+    }
+    access.waitForChild = input.waitForChild
+    if (allowed.has("run")) access.startCommand = startCommand
+    if (allowed.has("read") || allowed.has("run"))
+      access.job = async (request, context) => {
+        const reading = isProgramResourceRead(request)
+        if (
+          request.kind === "select_account" ||
+          !allowed.has(reading ? "read" : "run")
+        )
+          return {
+            ok: false,
+            error: {
+              _tag: "SpaceResourceFailure",
+              code: "denied",
+              message: "This program operation is not available to this Task.",
+              next: "stop",
+            },
+          }
+        const { signal, callId, executionId, waitsOutside } = context
+        waitsOutside?.(
+          request.kind === "wait"
+            ? "Waiting for the selected worker"
+            : reading
+              ? "Reading the Folder with the Task holder"
+              : "Checking the job with the Task holder",
+        )
+        try {
+          const result = await job(
+            { input: request, callId, executionId },
+            signal,
+          )
+          if (
+            !result.ok ||
+            !("receiptId" in result) ||
+            result.state !== "failed" ||
+            result.exitCode === undefined ||
+            (result.error?.code !== "invalid_request" &&
+              result.error?.code !== "interrupted")
+          )
+            return result
+          const interrupted =
+            result.error.code === "interrupted" ||
+            result.exitCode === null ||
+            result.exitCode < 0
+          if (!interrupted && result.exitCode === 0) return result
+          return {
+            ...result,
+            error: {
+              ...result.error,
+              code: interrupted ? "interrupted" : "command_failed",
+              next: "stop",
+            },
+          }
+        } finally {
+          waitsOutside?.(null)
+        }
+      }
+  }
   return {
+    ...access,
+    withdrawnTools: input.withdrawnTools,
+    currentPlace: input.defaultPlace,
+    resourceScope: async (scope) => {
+      const current = await input.listPlaces({ resources: true, scope })
+      const original = scopes.get(scope.executionId) ?? scope.frozen
+      if (original !== undefined && original !== current.scope)
+        throw new ProgramPlaceRefusal({
+          message:
+            "interrupted: The original resource scope cannot be verified. Review prior effects before trying a new program.",
+          decided: true,
+        })
+      if (current.scope !== undefined)
+        scopes.set(scope.executionId, current.scope)
+      return current
+    },
+    resources: async () =>
+      (await input.listPlaces({ resources: true })).resources,
+    planCommand: async (request) => {
+      const place = input.defaultPlace()
+      if (!place || !allowed.has("run") || input.toolBoundary === "none")
+        return undefined
+      return (await input.listPlaces({ compute: { ...request, place } }))
+        .planned
+    },
     readOnlyCommand,
     toolInPlace: (request, context) =>
       Effect.runPromise(toolInPlace(request, context), {
@@ -746,20 +1124,63 @@ export function makeProgramPlaceHost(input: {
               request: ProgramReadRequest,
               result: Schema.String,
               run: (hookedRequest) =>
+                readPlaceBytes(hookedRequest, "read", context).pipe(
+                  Effect.flatMap((bytes) =>
+                    decodeProgramText(bytes, hookedRequest.path),
+                  ),
+                ),
+            })
+          : Effect.fail(operationOff("read")),
+        { signal: context.signal },
+      ),
+    readImage: (request, context) =>
+      Effect.runPromise(
+        allowed.has("read")
+          ? hooked({
+              toolName: "read",
+              callId: null,
+              given: request,
+              request: ProgramReadRequest,
+              result: ProgramImageResult,
+              run: (hookedRequest) =>
                 Effect.gen(function* () {
-                  const place = hookedRequest.place ?? input.defaultPlace()
-                  if (place !== undefined) {
-                    const placed = yield* readInPlace(
-                      { ...hookedRequest, place },
-                      context.signal,
-                      context.waitsOutside,
-                    )
-                    if (placed !== "local") return placed
-                  }
-                  return yield* read(
-                    hookedRequest.path,
-                    programExecution(context.executionId),
+                  const bytes = yield* readPlaceBytes(
+                    hookedRequest,
+                    "read-image",
+                    context,
                   )
+                  const mimeType = sniffSupportedImageMime(bytes)
+                  if (mimeType === undefined) {
+                    const text = decodeTextFile(bytes, hookedRequest.path)
+                    const kind = text.ok
+                      ? "a text file"
+                      : text.detected.kind === "binary"
+                        ? `a ${text.detected.description}`
+                        : `a ${text.detected.mimeType} file`
+                    return yield* new ProgramPlaceRefusal({
+                      message: `The file ${hookedRequest.path} is ${kind}, not a PNG, JPEG, GIF, or WebP image. Use read() for text or attach it with tools.tasks.sendMessage.`,
+                    })
+                  }
+                  const saved = yield* Effect.tryPromise({
+                    try: () =>
+                      input.toolFiles.saveProgramImage({
+                        bytes,
+                        mimeType,
+                        sourcePath: hookedRequest.path,
+                      }),
+                    catch: (cause) =>
+                      new ProgramPlaceRefusal({
+                        message:
+                          cause instanceof Error
+                            ? cause.message
+                            : String(cause),
+                      }),
+                  })
+                  if (!saved.ok)
+                    return yield* new ProgramPlaceRefusal({
+                      message: saved.message,
+                    })
+                  return saved.file
                 }),
             })
           : Effect.fail(operationOff("read")),
@@ -782,15 +1203,13 @@ export function makeProgramPlaceHost(input: {
             run: (hookedRequest) =>
               Effect.gen(function* () {
                 const place = hookedRequest.place ?? input.defaultPlace()
-                if (place !== undefined) {
-                  const placed = yield* runInPlace(
-                    { ...hookedRequest, place },
-                    context.callId,
-                    context.signal,
-                    context.waitsOutside,
-                  )
-                  if (placed !== "local") return placed
-                }
+                const placed = yield* runInPlace(
+                  place === undefined
+                    ? hookedRequest
+                    : { ...hookedRequest, place },
+                  context,
+                )
+                if (placed !== "local") return placed
                 return yield* runHere(hookedRequest, context, true)
               }),
           })

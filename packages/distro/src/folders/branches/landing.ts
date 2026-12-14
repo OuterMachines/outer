@@ -172,7 +172,7 @@ export function makeBranchLanding(deps: {
       ]
       return yield* new FolderMergeRefused({
         code: "unsupported",
-        message: `${tasks.join(" and ")} merged work into this branch that is not in its working copy yet, so nothing was merged. Pull first with task_files pull, then merge.`,
+        message: `${tasks.join(" and ")} merged work into this branch that is not in its working copy yet, so nothing was merged. Pull first with tools.files.task action pull, then merge.`,
       })
     })
 

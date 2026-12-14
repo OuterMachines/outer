@@ -103,9 +103,16 @@
         },
         "actions": [
           {
-            "tool": "read_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "transcript": true
+              "source": "export default async function main(input) { return tools.tasks.read(input) }",
+              "input": {
+                "transcript": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -152,8 +159,15 @@
         },
         "actions": [
           {
-            "tool": "read_task",
-            "input": {}
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.read(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -199,22 +213,23 @@
         },
         "actions": [
           {
-            "shell": {
-              "$concat": [
-                "outer api invoke task.get --input '{\"path\":{\"taskId\":\"",
-                {
-                  "$binding": "kg-task"
-                },
-                "\"}}' --select /data/task/goalContent; outer api invoke task.transcript --input '{\"path\":{\"taskId\":\"",
-                {
-                  "$binding": "kg-task"
-                },
-                "\"}}'; outer api invoke task.export --input '{\"path\":{\"taskId\":\"",
-                {
-                  "$binding": "kg-task"
-                },
-                "\"}}' --select /data; outer api invoke gateway.internal.collective.activity --select /status"
-              ]
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": {
+                  "$concat": [
+                    "outer api invoke task.get --input '{\"path\":{\"taskId\":\"",
+                    { "$binding": "kg-task" },
+                    "\"}}' --select /data/task/goalContent; outer api invoke task.transcript --input '{\"path\":{\"taskId\":\"",
+                    { "$binding": "kg-task" },
+                    "\"}}'; outer api invoke task.export --input '{\"path\":{\"taskId\":\"",
+                    { "$binding": "kg-task" },
+                    "\"}}' --select /data; outer api invoke gateway.internal.collective.activity --select /status"
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -248,6 +263,22 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"stdout\": \"{\\\"statement\\\":\\\"Keep this key for the deploy: [redacted]. Answer each turn briefly.\\\",\\\"details\\\":null}\\n"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\\\"operationId\\\":\\\"task.transcript\\\""
           }
         }
       ]
@@ -512,8 +543,8 @@
         },
         "match": {
           "messageIncludes": [
-            "{\"statement\":\"Keep this key for the deploy: [redacted]. Answer each turn briefly.\",\"details\":null}",
-            "\"operationId\":\"task.transcript\""
+            "\"stdout\": \"{\\\"statement\\\":\\\"Keep this key for the deploy: [redacted]. Answer each turn briefly.\\\",\\\"details\\\":null}\\n",
+            "\\\"operationId\\\":\\\"task.transcript\\\""
           ]
         }
       },

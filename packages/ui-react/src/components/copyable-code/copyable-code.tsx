@@ -5,7 +5,7 @@ import { type UiTone } from "#internal/presentation/types"
 import { Tooltip } from "@astryxdesign/core/Tooltip"
 import * as stylex from "@stylexjs/stylex"
 import { Effect } from "effect"
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 
 const COPIED_CONFIRMATION = "1500 millis"
 
@@ -19,8 +19,10 @@ export function CopyCodeButton({
   readonly xstyle?: stylex.StyleXStyles
 }) {
   const [copied, setCopied] = useState(false)
-  const expireCopied = useCallback(
+  const anchor = useRef<HTMLButtonElement | null>(null)
+  const attachButton = useCallback(
     (button: HTMLButtonElement | null) => {
+      anchor.current = button
       if (button === null || !copied) return undefined
       const fiber = Effect.runFork(
         Effect.sleep(COPIED_CONFIRMATION).pipe(
@@ -32,10 +34,10 @@ export function CopyCodeButton({
     [copied],
   )
   return (
-    <Tooltip content={copied ? "Copied" : label}>
+    <>
       <button
         {...stylex.props(s0.copy, xstyle)}
-        ref={expireCopied}
+        ref={attachButton}
         type="button"
         aria-label={label}
         onClick={() => {
@@ -49,7 +51,8 @@ export function CopyCodeButton({
       >
         <Icon name={copied ? "check" : "copy"} size={12} tone="inherit" />
       </button>
-    </Tooltip>
+      <Tooltip anchorRef={anchor} content={copied ? "Copied" : label} />
+    </>
   )
 }
 

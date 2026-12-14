@@ -198,7 +198,7 @@ export type McpProxyPlaceCall = McpProxyToolCall & {
 export const MCP_PLACE_PROPERTY = {
   type: "string",
   description:
-    "Id of the place to run this tool in, as the places tool lists them; leave it out to run it in the Task's default place",
+    "ID of a Place from tools.places.list({}). Omit it to use the Task's default Place.",
 } as const
 
 const MCP_PLACE_DESCRIPTION =
@@ -625,7 +625,7 @@ function placeArguments(
   const { place, ...rest } = params
   if (place === undefined || place === null) return { place: undefined, rest }
   if (typeof place !== "string" || place.trim().length === 0)
-    return "place must be the id of one of the Task's places, as the places tool lists them."
+    return "Choose a Place ID returned by tools.places.list({})."
   return { place: place.trim(), rest }
 }
 
@@ -683,19 +683,16 @@ function createMcpProxyTool(
         chatJid: attemptContext?.chatJid || context.chatJid,
         signal: attemptContext?.abort,
       }
-      const executeDispatch = async (): Promise<ToolResult> => {
-        if (toolDef.runsInPlace === true && callInPlace !== undefined) {
-          const answered = await callInPlace({
-            ...fields,
-            place: named?.place,
-            modelToolName: toolName,
-          })
-          if (answered !== undefined) return answered
-        }
-        return context.callTool(fields)
+      if (toolDef.runsInPlace === true && callInPlace !== undefined) {
+        const answered = await callInPlace({
+          ...fields,
+          place: named?.place,
+          modelToolName: toolName,
+        })
+        if (answered !== undefined) return answered
       }
       const runOnce = context.runOnce
-      if (!toolDef.runsOnce || !runOnce) return executeDispatch()
+      if (!toolDef.runsOnce || !runOnce) return context.callTool(fields)
       if (!toolCallId) {
         return refused(
           "This tool requires a tool call identifier to enforce once-only execution.",
@@ -704,9 +701,13 @@ function createMcpProxyTool(
       return runOnce({
         toolCallId,
         toolName,
-        input: given,
+        input: {
+          serverId: toolDef.serverId,
+          name: toolDef.name,
+          arguments: given,
+        },
         refused,
-        run: executeDispatch,
+        run: () => context.callTool(fields),
       })
     },
   }
@@ -850,6 +851,7 @@ export function createMcpProxyTools(input: McpProxyToolsInput): Array<{
   serverId: string
   tool: ProcessorToolDefinition<any, ToolResult>
   mcpToolName?: string
+  method?: string
 }> {
   const toolDefs = input.toolDefinitions ?? []
   const resourceDefs = input.resourceDefinitions ?? []
@@ -860,9 +862,11 @@ export function createMcpProxyTools(input: McpProxyToolsInput): Array<{
     serverId: string
     tool: ProcessorToolDefinition<any, ToolResult>
     mcpToolName?: string
+    method?: string
   }> = toolDefs.map((toolDef) => ({
     serverId: toolDef.serverId,
     mcpToolName: buildMcpToolName(toolDef.serverId, toolDef.name),
+    method: toolDef.name,
     tool: createMcpProxyTool(toolDef, {
       runId: input.runId,
       threadId: input.threadId,

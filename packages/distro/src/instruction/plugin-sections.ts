@@ -1,7 +1,18 @@
 import {
+  type PlacePromptScope,
   type PromptContribution,
   PromptContributionSchema,
 } from "@outer/gate/contracts"
+import type { ExecutionConfinementClass } from "@outer/gate/contracts/execution-host"
+import type {
+  PlaceDeclaration,
+  TaskPlaceEntry,
+} from "@outer/gate/contracts/place"
+import {
+  type OfferedPlace,
+  type OfferedPlaces,
+  offeredFor,
+} from "@outer/gate/contracts/space-places"
 import { Effect, Option, Result, Schema } from "effect"
 import { capturePluginData } from "#outer/plugins/plugin-data"
 import { sourceFromLoadedPlugin } from "#outer/plugins/plugin-sources"
@@ -134,5 +145,121 @@ export function pluginPromptSections(input: {
       (plugin) =>
         staticSectionsOf(plugin) ?? answers.get(plugin.fingerprint) ?? [],
     )
+  })
+}
+
+export type AttemptPromptPlaceContext = Pick<
+  PlaceDeclaration,
+  "target" | "cannot" | "unbound"
+> & {
+  readonly confinement: ExecutionConfinementClass
+  readonly joined: boolean
+}
+
+export function offeredPromptPlace(
+  place: OfferedPlace | null,
+): AttemptPromptPlaceContext | undefined {
+  if (place === null) return undefined
+  return {
+    target: place.target,
+    confinement: place.confinement,
+    cannot: place.cannot,
+    unbound: place.unbound,
+    joined: place.joined !== undefined,
+  }
+}
+
+export type PlacePromptCandidate = {
+  readonly contribution: PromptContribution
+  readonly scope: PlacePromptScope
+  readonly elsewhere?: string
+  readonly hasMatchingPlaceInSpace: boolean
+}
+
+function matchesPlaceScope(
+  place: AttemptPromptPlaceContext | undefined,
+  scope: PlacePromptScope,
+): boolean {
+  if (place === undefined || place.unbound || place.joined) return false
+  if (scope.targets !== undefined && !scope.targets.includes(place.target))
+    return false
+  if (
+    scope.confinement !== undefined &&
+    !scope.confinement.includes(place.confinement)
+  )
+    return false
+  return !scope.needs?.some((feature) =>
+    place.cannot.some((limit) => limit.feature === feature),
+  )
+}
+
+export function pluginPlacePromptSections(input: {
+  readonly spaceId: string
+  readonly personId: string
+  readonly placed: ReadonlyArray<TaskPlaceEntry>
+  readonly offered: OfferedPlaces
+}): Effect.Effect<ReadonlyArray<PlacePromptCandidate>> {
+  return Effect.gen(function* () {
+    const plugins = (yield* loadedPluginCopiesForTask({
+      spaceId: input.spaceId,
+      personId: input.personId,
+    }))
+      .filter(
+        (plugin) =>
+          (plugin.artifact.contributions.contributes.placePromptSections
+            ?.length ?? 0) > 0 &&
+          plugin.places.some(
+            (place) => !place.account && place.spaceId === input.spaceId,
+          ),
+      )
+      .filter(
+        (plugin, index, kept) =>
+          kept.findIndex(
+            (other) => other.fingerprint === plugin.fingerprint,
+          ) === index,
+      )
+    const offeredPlaced = input.placed.flatMap((entry) => {
+      const resolved = offeredFor(input.offered, entry)
+      return resolved === null ? [] : [resolved]
+    })
+    return plugins.flatMap((plugin) =>
+      (plugin.artifact.contributions.contributes.placePromptSections ?? [])
+        .filter((section) =>
+          section.contributionId.startsWith(`${plugin.pluginId}.`),
+        )
+        .map((section) => ({
+          contribution: {
+            contributionId: section.contributionId,
+            version: section.version,
+            content: section.content,
+          },
+          scope: section.scope,
+          ...(section.elsewhere === undefined
+            ? {}
+            : { elsewhere: section.elsewhere }),
+          hasMatchingPlaceInSpace: offeredPlaced.some((place) =>
+            matchesPlaceScope(offeredPromptPlace(place), section.scope),
+          ),
+        })),
+    )
+  })
+}
+
+export function resolvePlacePromptContributions(
+  candidates: ReadonlyArray<PlacePromptCandidate>,
+  attemptPlace: AttemptPromptPlaceContext | undefined,
+): ReadonlyArray<PromptContribution> {
+  return candidates.flatMap((candidate) => {
+    if (matchesPlaceScope(attemptPlace, candidate.scope))
+      return [candidate.contribution]
+    if (candidate.elsewhere !== undefined && candidate.hasMatchingPlaceInSpace)
+      return [
+        {
+          contributionId: `${candidate.contribution.contributionId}.elsewhere`,
+          version: candidate.contribution.version,
+          content: candidate.elsewhere,
+        },
+      ]
+    return []
   })
 }

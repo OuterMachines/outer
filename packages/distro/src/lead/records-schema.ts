@@ -156,6 +156,11 @@ export const outerRecords = sqliteTable(
       table.recordSchemaVersion,
       table.recordRef,
     ),
+    index("outer_records_receipt_idx").on(
+      table.recordId,
+      table.revision,
+      table.state,
+    ),
     index(CONVERSATION_PROJECTION_INDEX)
       .on(
         table.scopeKind,

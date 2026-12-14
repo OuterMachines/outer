@@ -3,7 +3,34 @@ import { themeVars as t } from "#theme-vars.stylex"
 
 const NARROW = "@media (max-width: 720px)"
 
+const STACKED = "@media (max-width: 900px)"
+
 export const styles = stylex.create({
+  split: {
+    position: "absolute",
+    inset: 0,
+    display: "flex",
+    flexDirection: { default: "row", [STACKED]: "column" },
+  },
+  splitMain: { position: "relative", flex: "1 1 0", minWidth: 0, minHeight: 0 },
+  side: {
+    flex: "1 1 0",
+    minWidth: 0,
+    minHeight: 0,
+    boxSizing: "border-box",
+    overflowY: "auto",
+    paddingInline: 20,
+    paddingBottom: 20,
+    paddingTop: {
+      default: "calc(var(--outer-navigation-rail-top-inset, 8px) + 12px)",
+      [STACKED]: 16,
+    },
+    borderStyle: "solid",
+    borderColor: t.borderBase,
+    borderWidth: 0,
+    borderInlineStartWidth: { default: 1, [STACKED]: 0 },
+    borderBlockStartWidth: { default: 0, [STACKED]: 1 },
+  },
   page: {
     position: "absolute",
     inset: 0,

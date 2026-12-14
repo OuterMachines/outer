@@ -24,7 +24,7 @@ const ConnectOuterInputSchema = Schema.Union([
 
 export const registerDesktopOuterConnection = (input: {
   readonly isAppFrame: (event: {
-    readonly sender: { readonly mainFrame: unknown }
+    readonly sender: { readonly id: number; readonly mainFrame: unknown }
     readonly senderFrame: { readonly url: string } | null
   }) => boolean
   readonly connect: (

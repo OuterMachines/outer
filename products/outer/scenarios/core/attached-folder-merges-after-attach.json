@@ -158,11 +158,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "attached-merge/game.py",
-              "text": "board = 8\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "attached-merge/game.py",
+                "text": "board = 8\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -186,7 +190,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Made attached-merge/game.py on your own branch of attached-merge/: 10 bytes"
+            "status: completed",
+            "\"path\": \"attached-merge/game.py\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"attached-merge\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 10"
           ]
         },
         "timeoutMs": 20000
@@ -210,9 +219,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -235,7 +246,11 @@
           "$binding": "af-task-1"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"attached-merge\""
+          ]
         },
         "timeoutMs": 20000
       },
@@ -445,11 +460,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "read",
-              "path": "attached-merge/game.py",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "attached-merge/game.py",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -472,7 +491,13 @@
           "$binding": "af-task-2"
         },
         "match": {
-          "messageIncludes": ["board = 8"]
+          "messageIncludes": [
+            "status: completed",
+            "\"path\": \"attached-merge/game.py\"",
+            "\"source\": \"origin\"",
+            "\"shows\": \"folder\"",
+            "\"text\": \"board = 8"
+          ]
         },
         "timeoutMs": 20000
       },
@@ -495,11 +520,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "attached-merge/second.py",
-              "text": "turn = 2\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "attached-merge/second.py",
+                "text": "turn = 2\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -523,7 +552,12 @@
         },
         "match": {
           "messageIncludes": [
-            "Made attached-merge/second.py on your own branch of attached-merge/: 9 bytes"
+            "status: completed",
+            "\"path\": \"attached-merge/second.py\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"attached-merge\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 9"
           ]
         },
         "timeoutMs": 20000
@@ -547,9 +581,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -572,7 +608,11 @@
           "$binding": "af-task-2"
         },
         "match": {
-          "messageIncludes": ["Merged your changes into"]
+          "messageIncludes": [
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"attached-merge\""
+          ]
         },
         "timeoutMs": 20000
       },

@@ -3,7 +3,7 @@ import {
   SqliteTablesRead,
 } from "@outer/gate-adapters/sqlite"
 import { getTableName } from "drizzle-orm"
-import { Clock, Effect, Option, type Redacted } from "effect"
+import { Clock, Effect, Option, type Redacted, type Schema } from "effect"
 import { SqliteTransactionContext } from "#outer/database/sqlite-transaction"
 import { lastWrittenAt, noteTablesRead } from "#outer/database/table-read-cache"
 import { writeClockOf } from "#outer/database/write-clock"
@@ -45,6 +45,7 @@ type KeptByDatabase<A> = WeakMap<object, Map<string, KeptForHostOwner<A>>>
 function keptForHostOwner<A, E, R>(input: {
   readonly kept: KeptByDatabase<A>
   readonly pluginId: string
+  readonly kindId?: string
   readonly withoutOwner: A
   readonly holds: (value: A) => boolean
   readonly read: (personId: string) => Effect.Effect<A, E, R>
@@ -61,7 +62,10 @@ function keptForHostOwner<A, E, R>(input: {
     )
     const now = yield* Clock.currentTimeMillis
     const clock = writeClockOf(database)
-    const key = `${personId}\n${input.pluginId}`
+    const key =
+      input.kindId === undefined
+        ? `${personId}\n${input.pluginId}`
+        : `${personId}\n${input.pluginId}\n${input.kindId}`
     const held =
       input.kept.get(database.db) ?? new Map<string, KeptForHostOwner<A>>()
     const known = held.get(key)
@@ -124,22 +128,78 @@ const keptSecrets: KeptByDatabase<Option.Option<Redacted.Redacted>> =
 
 const keptAccounts: KeptByDatabase<boolean> = new WeakMap()
 
-export function hostOwnerAccountSecret(pluginId: string) {
-  return keptForHostOwner({
-    kept: keptSecrets,
-    pluginId,
-    withoutOwner: Option.none<Redacted.Redacted>(),
-    holds: Option.isSome,
-    read: (personId) => personPluginAccountSecret({ personId, pluginId }),
+export type HostAccountPluginOptions = {
+  readonly [key: string]: Schema.Json
+}
+
+type HostAccountSettingsReader = (personId: string) => Effect.Effect<{
+  readonly plugins?: Readonly<
+    Record<string, { readonly options?: HostAccountPluginOptions | undefined }>
+  >
+} | null>
+
+const settingsReadersByDatabase = new WeakMap<
+  object,
+  HostAccountSettingsReader
+>()
+
+export const holdHostOwnerAccountSettingsReader = (
+  database: SqliteGatewayDatabase["Service"],
+  readSettings: HostAccountSettingsReader,
+) =>
+  Effect.sync(() => {
+    settingsReadersByDatabase.set(database.db, readSettings)
+  })
+
+export function hostOwnerPluginOptions(
+  pluginId: string,
+): Effect.Effect<
+  Option.Option<HostAccountPluginOptions>,
+  never,
+  SqliteGatewayDatabase | OuterUsersRepository
+> {
+  return Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    const readSettings = settingsReadersByDatabase.get(database.db)
+    if (readSettings === undefined)
+      return Option.none<HostAccountPluginOptions>()
+    const personId = (yield* (yield* OuterUsersRepository).getServerSettings(
+      null,
+    )).hostOwnerPersonId
+    if (personId === null) return Option.none<HostAccountPluginOptions>()
+    const settings = yield* readSettings(personId)
+    return Option.fromNullishOr(settings?.plugins?.[pluginId]?.options)
   })
 }
 
-export function hostOwnerHasAccount(pluginId: string) {
+export function hostOwnerAccountSecret(pluginId: string, kindId?: string) {
+  return keptForHostOwner({
+    kept: keptSecrets,
+    pluginId,
+    ...(kindId === undefined ? {} : { kindId }),
+    withoutOwner: Option.none<Redacted.Redacted>(),
+    holds: Option.isSome,
+    read: (personId) =>
+      personPluginAccountSecret({
+        personId,
+        pluginId,
+        ...(kindId === undefined ? {} : { kindId }),
+      }),
+  })
+}
+
+export function hostOwnerHasAccount(pluginId: string, kindId?: string) {
   return keptForHostOwner({
     kept: keptAccounts,
     pluginId,
+    ...(kindId === undefined ? {} : { kindId }),
     withoutOwner: false,
     holds: (held) => held,
-    read: (personId) => personHasPluginAccount({ personId, pluginId }),
+    read: (personId) =>
+      personHasPluginAccount({
+        personId,
+        pluginId,
+        ...(kindId === undefined ? {} : { kindId }),
+      }),
   })
 }

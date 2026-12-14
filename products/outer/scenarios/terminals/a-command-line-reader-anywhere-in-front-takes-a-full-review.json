@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[t4p]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'tp' })); store('tp', id(out[0])); await call('python', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tp'), text: \"(sleep 1; exec sleep 9999) & exec python3 -i -q\", keys: ['Enter'] })); await call('ready', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('tp'), for: 'text', text: '>>>', seconds: 20 })); await call('quiet', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('tp'), for: 'quiet', seconds: 10 })); await call('typed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('tp'), text: \"import os; os.system(\\\"touch temporary/t4p\\\")\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'tp' })); store('tp', id(out[0])); await call('python', () => tools.terminals.terminal_send({ terminal: load('tp'), text: \"(sleep 1; exec sleep 9999) & exec python3 -i -q\", keys: ['Enter'] })); await call('ready', () => tools.terminals.terminal_wait({ terminal: load('tp'), for: 'text', text: '>>>', seconds: 20 })); await call('quiet', () => tools.terminals.terminal_wait({ terminal: load('tp'), for: 'quiet', seconds: 10 })); await call('typed', () => tools.terminals.terminal_send({ terminal: load('tp'), text: \"import os; os.system(\\\"touch temporary/t4p\\\")\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -256,7 +257,7 @@
           "$binding": "t4p-task"
         },
         "match": {
-          "messageIncludes": ["python {", "ready {", "typed {", "denied"]
+          "messageIncludes": ["python {", "ready {", "typed threw ", "denied"]
         },
         "timeoutMs": 10000
       },

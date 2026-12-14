@@ -3090,6 +3090,7 @@ function preparedContributions(input: {
       toolCallHooks: nonEmptyArray([...input.toolCallHooks]),
       promptSections: input.promptSections || undefined,
       staticPromptSections: input.plugin.staticPromptSections?.map(record),
+      placePromptSections: input.plugin.placePromptSections?.map(record),
       spaceDeclarations: input.spaceDeclarations,
       presentations: nonEmptyArray(presentations),
       spaceDocuments: input.plugin.spaceDocuments,

@@ -85,7 +85,7 @@
         "kind": "model",
         "match": {
           "messageIncludes": ["paired-input-cobalt"],
-          "toolName": "write"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },

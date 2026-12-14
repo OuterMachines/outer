@@ -1,3 +1,4 @@
+import { hostJobGpuDiscovery } from "#outer/execution-host/job-gpu"
 import { preparedProviderArtifactContentAddress } from "#outer/execution-host/prepared-provider-identity"
 import type { ComputerIdentityRef } from "@outer/gate/contracts/computer-identity"
 import {
@@ -244,6 +245,7 @@ function registerManagerComputerRunner(computer: ComputerIdentityRef) {
     yield* registry.register({
       registrationId: MANAGER_COMPUTER_RUNNER_REGISTRATION_ID,
       hostProcess: true,
+      jobGpus: hostJobGpuDiscovery,
       provider: yield* managerComputerRunnerProvider({
         runtimeExecutable: runtimeExecutable.value,
         execServers: execServers.value,
@@ -309,6 +311,7 @@ export function registerPluginPlaces(input: {
             ...displayName,
             scopeKey: input.scopeKey,
             hostProcess: true,
+            jobGpus: hostJobGpuDiscovery,
             provider: yield* declaredHostPlaceProvider({
               declaration: hostPlaces,
               runtimeExecutable: runtimeExecutable.value,

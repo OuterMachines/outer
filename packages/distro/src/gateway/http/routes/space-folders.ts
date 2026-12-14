@@ -1,3 +1,26 @@
+import { submitOwnerOperation } from "#outer/folders/volume-owner"
+import { listVolumes } from "#outer/folders/volume"
+import { VolumeUploadQuery } from "#outer/folders/volume-explorer-write"
+import { invalid } from "#outer/folders/volume-errors"
+import { VolumeInputSchema } from "@outer/gate/contracts/volume"
+import { CommittedFolderFilesInputSchema } from "@outer/gate/contracts/committed-folder-files"
+import { committedFolderFiles } from "#outer/folders/committed-files"
+import { RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT } from "@outer/gate/contracts/runtime-rpc"
+import { announceShownChange } from "#outer/journal/records-admitted"
+import {
+  personalResources,
+  personalFolderContent,
+} from "#outer/spaces/shared-rooms/shared-resource-view"
+import {
+  BoundFolderReadSchema,
+  SpaceResourcePlanSchema,
+  SpaceResourceProposalSchema,
+  SpaceTemplateExportSchema,
+  type SpaceResourceFailure,
+} from "@outer/gate/contracts/space-resources"
+import { SpaceIdSchema } from "@outer/gate/contracts/folder-space"
+import { exportSpaceTemplate } from "#outer/spaces/resource-templates"
+import { planResources, deployResources } from "#outer/spaces/resource-plans"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { forgetDetachedFolderPrewarm } from "#outer/spaces/detached-folder-prewarm"
 import { ConfigureFolderCredentialBindingInputSchema } from "@outer/gate/contracts/folder-credential-binding"
@@ -22,12 +45,14 @@ import {
   SpaceFolderAttachmentInputSchema,
   SpaceFolderError,
   SpaceFolderIdSchema,
+  type SpaceFolderId,
   SpaceFolderListInputSchema,
   SpaceFolderMentionLookupInputSchema,
   SpaceFolderMentionRenameInputSchema,
   SpaceFolderReceiptListInputSchema,
   SpaceFolderRegistrationInputSchema,
   SpaceFolderRestrictionInputSchema,
+  type SpaceFolderRestriction,
   SpaceFolderRevocationInputSchema,
   SpaceFolderService,
   type SpaceFolderServiceApi,
@@ -43,6 +68,7 @@ import {
   badRequest,
   forbidden,
   headersFor,
+  refusal,
   ok,
   readJsonBody,
   unauthorized,
@@ -67,6 +93,32 @@ type SpaceFolderControl = {
   readonly folders: SpaceFolderServiceApi
   readonly actor: ReturnType<typeof personRef>
   readonly spaceIdNamed: ReturnType<typeof spaceIdNamer>
+}
+
+function notifyFolderChanges(actor: SpaceFolderControl["actor"]) {
+  return announceShownChange({
+    scope: "person",
+    id: actor.contextIdentityId,
+    subject: RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+  })
+}
+
+function notifyFolderRestriction(actor: SpaceFolderControl["actor"]) {
+  return (restriction: SpaceFolderRestriction) =>
+    Effect.gen(function* () {
+      yield* notifyFolderChanges(actor)
+      if (
+        restriction.subject.kind === "principal" &&
+        restriction.subject.principal.kind === "context_identity" &&
+        restriction.subject.principal.contextIdentityId !==
+          actor.contextIdentityId
+      )
+        yield* announceShownChange({
+          scope: "person",
+          id: restriction.subject.principal.contextIdentityId,
+          subject: RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+        })
+    })
 }
 
 function queriedSpaceId(input: GatewayRouteInput, control: SpaceFolderControl) {
@@ -228,7 +280,198 @@ function readFolderId(input: GatewayRouteInput) {
   )
 }
 
+function resourceOperation<A, E, R>(
+  input: GatewayRouteInput,
+  run: (
+    control: SpaceFolderControl,
+  ) => Effect.Effect<A, E | SpaceResourceFailure, R>,
+) {
+  return spaceFolderControl(input, (control) => {
+    const { auth } = control
+    if (
+      auth.apiGrant ||
+      auth.apiInvocation ||
+      auth.fleetSession ||
+      auth.roomSession ||
+      auth.authPrincipal === "app_token" ||
+      auth.authPrincipal === "room_token"
+    )
+      return Effect.succeed(
+        forbidden(
+          input.request,
+          input.options,
+          "Only the person managing the Space can review its resource bindings.",
+        ),
+      )
+    return run(control).pipe(
+      Effect.map((value) => ok(input.request, input.options, value)),
+      Effect.catchIf(
+        (error): error is SpaceResourceFailure =>
+          typeof error === "object" &&
+          error !== null &&
+          "_tag" in error &&
+          error._tag === "SpaceResourceFailure",
+        (error) =>
+          Effect.succeed(
+            refusal(input.request, input.options, {
+              code: error.code,
+              message: error.message,
+              status:
+                error.code === "not_found"
+                  ? 404
+                  : error.code === "denied"
+                    ? 403
+                    : error.code === "invalid_request"
+                      ? 400
+                      : error.code === "unavailable"
+                        ? 503
+                        : 409,
+            }),
+          ),
+      ),
+    )
+  })
+}
+
+function explorerSpace(
+  input: GatewayRouteInput,
+  control: SpaceFolderControl,
+  folderId: SpaceFolderId,
+  writing: boolean,
+) {
+  return Effect.gen(function* () {
+    if (!folderId.startsWith("volume:")) return undefined
+    const query = input.url.searchParams
+    if (
+      ["reviewVersion", "pendingFrom", "pendingVersion"].some((name) =>
+        query.has(name),
+      )
+    )
+      return yield* Effect.fail(
+        new SpaceFolderError({
+          code: "manifest_invalid",
+          folderId,
+          message: "Volumes do not have saved Folder versions.",
+        }),
+      )
+    const { auth } = control
+    const selected = query.get("spaceId")
+    const spaceId =
+      selected === null
+        ? undefined
+        : yield* decodeRequest(SpaceIdSchema)(
+            yield* control.spaceIdNamed(selected),
+          )
+    const allowed =
+      auth.authPrincipal === "user_access_token" ||
+      (auth.authPrincipal === "app_token" &&
+        auth.appScopes?.includes("folders.read") &&
+        (!writing || auth.appScopes.includes("folders.manage")) &&
+        (auth.appEverySpace ||
+          (spaceId !== undefined && auth.appSpaceIds?.includes(spaceId))))
+    if (
+      !allowed ||
+      auth.apiGrant ||
+      auth.apiInvocation ||
+      auth.fleetSession ||
+      auth.roomSession
+    )
+      return yield* Effect.fail(
+        new SpaceFolderError({
+          code: "folder_authorization_denied",
+          folderId,
+          message: "You do not have access to these Volume files.",
+        }),
+      )
+    return spaceId
+  })
+}
+
+function explorerMutation(input: GatewayRouteInput) {
+  return Effect.gen(function* () {
+    const mediaType = input.request.headers["content-type"]
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase()
+    if (mediaType !== "application/octet-stream") {
+      return yield* decodeRequest(FolderFilesMutateInputSchema, {
+        onExcessProperty: "error",
+      })(yield* readJsonBody(input.request))
+    }
+    const query = input.url.searchParams
+    const expected = query.get("expected")
+    const { generation, ...file } = yield* decodeRequest(VolumeUploadQuery)({
+      path: query.get("path"),
+      generation: Number(query.get("generation")),
+      expected: expected === "absent" ? null : (expected ?? undefined),
+      commitId: query.get("commitId") ?? undefined,
+    })
+    return {
+      kind: "stream" as const,
+      generation,
+      upload: {
+        ...file,
+        bytes: input.request.stream.pipe(Stream.mapError(() => invalid)),
+      },
+    }
+  })
+}
+
 export const spaceFoldersOperations = {
+  "spaceFolders.readResource": (input) =>
+    resourceOperation(input, ({ actor }) =>
+      Effect.gen(function* () {
+        const read = yield* decodeRequest(BoundFolderReadSchema, {
+          onExcessProperty: "error",
+        })(yield* readJsonBody(input.request))
+        return yield* personalFolderContent(actor, read)
+      }),
+    ),
+  "spaceFolders.resources": (input) =>
+    resourceOperation(input, (control) =>
+      Effect.gen(function* () {
+        const id = yield* decodeRequest(SpaceIdSchema)(
+          yield* queriedSpaceId(input, control),
+        )
+        return yield* personalResources(control.actor, id)
+      }),
+    ),
+  "spaceFolders.exportTemplate": (input) =>
+    resourceOperation(input, ({ actor }) =>
+      Effect.gen(function* () {
+        const selection = yield* decodeRequest(SpaceTemplateExportSchema, {
+          onExcessProperty: "error",
+        })(yield* readJsonBody(input.request))
+        return yield* exportSpaceTemplate(actor, selection)
+      }),
+    ),
+  "spaceFolders.planResources": (input) =>
+    resourceOperation(input, ({ actor }) =>
+      Effect.gen(function* () {
+        const proposal = yield* decodeRequest(SpaceResourceProposalSchema, {
+          onExcessProperty: "error",
+        })(yield* readJsonBody(input.request))
+        return (yield* planResources(actor, proposal)).plan
+      }),
+    ),
+  "spaceFolders.deployResources": (input) =>
+    resourceOperation(input, ({ actor }) =>
+      Effect.gen(function* () {
+        const plan = yield* decodeRequest(SpaceResourcePlanSchema, {
+          onExcessProperty: "error",
+        })(yield* readJsonBody(input.request))
+        const result = yield* deployResources(actor, plan)
+        if (plan.revision !== result.revision) {
+          yield* notifyFolderChanges(actor)
+          yield* announceShownChange({
+            scope: "space",
+            id: result.spaceId,
+            subject: RECORDS_CHANGED_ACCOUNT_FOLDERS_SUBJECT,
+          })
+        }
+        return result
+      }),
+    ),
   "spaceFolders.fetch.advertise": (input) => serveCustodyFetch(input, true),
   "spaceFolders.fetch.uploadPack": (input) => serveCustodyFetch(input, false),
   "spaceFolders.listKinds": (input) =>
@@ -450,12 +693,14 @@ export const spaceFoldersOperations = {
         return ok(
           input.request,
           input.options,
-          yield* control.folders.revoke(
-            control.actor,
-            yield* decodeRequest(SpaceFolderRevocationInputSchema, {
-              onExcessProperty: "error",
-            })(body),
-          ),
+          yield* control.folders
+            .revoke(
+              control.actor,
+              yield* decodeRequest(SpaceFolderRevocationInputSchema, {
+                onExcessProperty: "error",
+              })(body),
+            )
+            .pipe(Effect.tap(() => notifyFolderChanges(control.actor))),
         )
       }),
     ),
@@ -482,12 +727,14 @@ export const spaceFoldersOperations = {
         return ok(
           input.request,
           input.options,
-          yield* control.folders.restrict(
-            control.actor,
-            yield* decodeRequest(SpaceFolderRestrictionInputSchema, {
-              onExcessProperty: "error",
-            })(body),
-          ),
+          yield* control.folders
+            .restrict(
+              control.actor,
+              yield* decodeRequest(SpaceFolderRestrictionInputSchema, {
+                onExcessProperty: "error",
+              })(body),
+            )
+            .pipe(Effect.tap(notifyFolderRestriction(control.actor))),
           201,
         )
       }),
@@ -499,12 +746,14 @@ export const spaceFoldersOperations = {
         return ok(
           input.request,
           input.options,
-          yield* control.folders.liftRestriction(
-            control.actor,
-            yield* decodeRequest(SpaceFolderRestrictionInputSchema, {
-              onExcessProperty: "error",
-            })(body),
-          ),
+          yield* control.folders
+            .liftRestriction(
+              control.actor,
+              yield* decodeRequest(SpaceFolderRestrictionInputSchema, {
+                onExcessProperty: "error",
+              })(body),
+            )
+            .pipe(Effect.tap(notifyFolderRestriction(control.actor))),
         )
       }),
     ),
@@ -680,6 +929,77 @@ export const spaceFoldersOperations = {
         )
       }),
     ),
+  "spaceFolders.listVolumes": (input) =>
+    resourceOperation(input, ({ actor, auth }) =>
+      auth.authPrincipal === "user_access_token"
+        ? listVolumes(actor)
+        : Effect.fail<SpaceResourceFailure>({
+            _tag: "SpaceResourceFailure",
+            code: "denied",
+            next: "stop",
+            message: "Sign in as the Folder owner.",
+          }),
+    ),
+  "spaceFolders.volumes": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const { auth } = control
+        if (
+          auth.authPrincipal !== "user_access_token" ||
+          auth.apiGrant ||
+          auth.apiInvocation ||
+          auth.fleetSession ||
+          auth.roomSession
+        )
+          return forbidden(
+            input.request,
+            input.options,
+            "Sign in as the Folder owner.",
+          )
+        const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
+          routeParameter(input, "folderId"),
+        )
+        const body = yield* decodeRequest(VolumeInputSchema, {
+          onExcessProperty: "error",
+        })(yield* readJsonBody(input.request))
+        const result = yield* submitOwnerOperation(
+          control.actor,
+          folderId,
+          body,
+        )
+        return ok(input.request, input.options, result)
+      }),
+    ),
+  "spaceFolders.files.committed": (input) =>
+    spaceFolderControl(input, (control) =>
+      Effect.gen(function* () {
+        const { auth } = control
+        if (
+          auth.authPrincipal !== "user_access_token" ||
+          auth.apiGrant ||
+          auth.apiInvocation ||
+          auth.fleetSession ||
+          auth.roomSession
+        )
+          return forbidden(
+            input.request,
+            input.options,
+            "Sign in as the Folder owner.",
+          )
+        const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
+          routeParameter(input, "folderId"),
+        )
+        const body = yield* decodeRequest(CommittedFolderFilesInputSchema, {
+          onExcessProperty: "error",
+        })(yield* readJsonBody(input.request))
+        const result = yield* committedFolderFiles(
+          control.actor,
+          folderId,
+          body,
+        )
+        return ok(input.request, input.options, result)
+      }),
+    ),
   "spaceFolders.files.list": (input) =>
     spaceFolderControl(input, (control) =>
       Effect.gen(function* () {
@@ -691,23 +1011,28 @@ export const spaceFoldersOperations = {
         const rawLimit = input.url.searchParams.get("limit")
         const parsedLimit =
           rawLimit === null ? undefined : Number.parseInt(rawLimit, 10)
+        const result = yield* listFolderFiles({
+          actor: control.actor,
+          folderId,
+          spaceId: yield* explorerSpace(input, control, folderId, false),
+          reviewVersion: yield* reviewVersion(input),
+          pendingFrom: input.url.searchParams.get("pendingFrom") ?? undefined,
+          pendingVersion:
+            input.url.searchParams.get("pendingVersion") ?? undefined,
+          path: rawPath,
+          query: rawQuery,
+          limit:
+            parsedLimit !== undefined && Number.isFinite(parsedLimit)
+              ? parsedLimit
+              : undefined,
+        })
+        const canManage =
+          control.auth.authPrincipal !== "app_token" ||
+          control.auth.appScopes?.includes("folders.manage")
         return ok(
           input.request,
           input.options,
-          yield* listFolderFiles({
-            actor: control.actor,
-            folderId,
-            reviewVersion: yield* reviewVersion(input),
-            pendingFrom: input.url.searchParams.get("pendingFrom") ?? undefined,
-            pendingVersion:
-              input.url.searchParams.get("pendingVersion") ?? undefined,
-            path: rawPath,
-            query: rawQuery,
-            limit:
-              parsedLimit !== undefined && Number.isFinite(parsedLimit)
-                ? parsedLimit
-                : undefined,
-          }),
+          canManage ? result : { ...result, writable: false },
         )
       }),
     ),
@@ -729,22 +1054,38 @@ export const spaceFoldersOperations = {
         const content = yield* readFolderFileContent({
           actor: control.actor,
           folderId,
+          spaceId: yield* explorerSpace(input, control, folderId, false),
           reviewVersion: yield* reviewVersion(input),
           pendingFrom: input.url.searchParams.get("pendingFrom") ?? undefined,
           pendingVersion:
             input.url.searchParams.get("pendingVersion") ?? undefined,
           path: filePath,
+          range: input.request.headers["range"],
+          revision: input.url.searchParams.get("revision") ?? undefined,
         })
-        const safeName = content.name.replace(/["\\\r\n]/gu, "_")
+        const safeName = content.name.replace(/[^\x20-\x7e]|["\\]/gu, "_")
+        const headers = {
+          ...headersFor(input.request, input.options),
+          "cache-control": "private, no-store",
+          "content-disposition": `${download ? "attachment" : "inline"}; filename="${safeName}"`,
+          "content-security-policy": "sandbox",
+          "x-content-type-options": "nosniff",
+        }
+        if ("stream" in content) {
+          const options = {
+            contentType: content.mediaType,
+            status: content.status,
+            headers: { ...headers, ...content.headers },
+          }
+          return content.status === 416
+            ? HttpServerResponse.empty(options)
+            : HttpServerResponse.stream(content.stream, options)
+        }
         return HttpServerResponse.uint8Array(content.bytes, {
           contentType: content.mediaType,
           headers: {
-            ...headersFor(input.request, input.options),
-            "cache-control": "private, no-store",
-            "content-disposition": `${download ? "attachment" : "inline"}; filename="${safeName}"`,
+            ...headers,
             "content-length": String(content.bytes.byteLength),
-            "content-security-policy": "sandbox",
-            "x-content-type-options": "nosniff",
           },
         })
       }),
@@ -765,10 +1106,28 @@ export const spaceFoldersOperations = {
         const folderId = yield* decodeRequest(SpaceFolderIdSchema)(
           routeParameter(input, "folderId"),
         )
-        const body = yield* readJsonBody(input.request)
-        const mutation = yield* decodeRequest(FolderFilesMutateInputSchema, {
-          onExcessProperty: "error",
-        })(body)
+        const spaceId = yield* explorerSpace(input, control, folderId, true)
+        const mutation = yield* explorerMutation(input)
+        if (control.auth.authPrincipal === "app_token") {
+          if (
+            (mutation.kind === "upload" || mutation.kind === "stream") &&
+            !control.auth.appScopes?.includes("uploads.write")
+          )
+            return forbidden(
+              input.request,
+              input.options,
+              "This device cannot upload files.",
+            )
+          if (
+            mutation.kind === "copy_from_message_file" &&
+            !control.auth.appScopes?.includes("task.read")
+          )
+            return forbidden(
+              input.request,
+              input.options,
+              "This device cannot read task attachments.",
+            )
+        }
         return ok(
           input.request,
           input.options,
@@ -776,6 +1135,12 @@ export const spaceFoldersOperations = {
             actor: control.actor,
             personId: control.auth.personId,
             folderId,
+            spaceId,
+            allowedSpaces:
+              control.auth.authPrincipal === "app_token" &&
+              !control.auth.appEverySpace
+                ? (control.auth.appSpaceIds ?? [])
+                : undefined,
             mutation,
           }),
         )

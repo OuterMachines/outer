@@ -22,7 +22,11 @@ export function MarketplacePage({
   empty,
   embedded = false,
   onDropFiles,
+  side,
 }: {
+  readonly side?:
+    | { readonly label: string; readonly content: ReactNode }
+    | undefined
   readonly embedded?: boolean
   readonly onDropFiles?: ((transfer: DataTransfer) => void) | undefined
   readonly title: string
@@ -32,12 +36,14 @@ export function MarketplacePage({
     readonly onPress: () => void
     readonly selected?: boolean
   }
-  readonly search: {
-    readonly label: string
-    readonly value: string
-    readonly onValueChange: (value: string) => void
-    readonly shortcut?: string
-  }
+  readonly search?:
+    | {
+        readonly label: string
+        readonly value: string
+        readonly onValueChange: (value: string) => void
+        readonly shortcut?: string
+      }
+    | undefined
   readonly categories?: {
     readonly items: ReadonlyArray<MarketplaceCategory>
     readonly selected: string
@@ -51,24 +57,25 @@ export function MarketplacePage({
   const selectedOverflow = overflowCategories.find(
     (category) => category.id === categories?.selected,
   )
-  const searchField = (
-    <label {...stylex.props(s0.search, !embedded && s0.headerSearch)}>
-      <Icon name="search" size={14} tone="muted" />
-      <input
-        {...stylex.props(s0.searchInput)}
-        type="search"
-        aria-label={search.label}
-        placeholder={search.label}
-        value={search.value}
-        onChange={(event) => search.onValueChange(event.currentTarget.value)}
-      />
-      {search.shortcut === undefined ? null : (
-        <span {...stylex.props(s0.shortcut)} aria-hidden="true">
-          {search.shortcut}
-        </span>
-      )}
-    </label>
-  )
+  const searchField =
+    search === undefined ? null : (
+      <label {...stylex.props(s0.search, !embedded && s0.headerSearch)}>
+        <Icon name="search" size={14} tone="muted" />
+        <input
+          {...stylex.props(s0.searchInput)}
+          type="search"
+          aria-label={search.label}
+          placeholder={search.label}
+          value={search.value}
+          onChange={(event) => search.onValueChange(event.currentTarget.value)}
+        />
+        {search.shortcut === undefined ? null : (
+          <span {...stylex.props(s0.shortcut)} aria-hidden="true">
+            {search.shortcut}
+          </span>
+        )}
+      </label>
+    )
   const trailingControl =
     trailing === undefined ? null : (
       <button
@@ -91,7 +98,7 @@ export function MarketplacePage({
         />
       </button>
     )
-  return (
+  const page = (
     <section
       {...stylex.props(
         s0.page,
@@ -221,5 +228,15 @@ export function MarketplacePage({
         )}
       </div>
     </section>
+  )
+  return side === undefined ? (
+    page
+  ) : (
+    <div {...stylex.props(s0.split)}>
+      <div {...stylex.props(s0.splitMain)}>{page}</div>
+      <aside {...stylex.props(s0.side)} aria-label={side.label}>
+        {side.content}
+      </aside>
+    </div>
   )
 }

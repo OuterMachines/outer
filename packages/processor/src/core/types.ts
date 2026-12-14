@@ -511,6 +511,7 @@ export interface ProcessorToolPlace {
 }
 
 export interface ProcessorToolInvocationContext {
+  parentToolCallId?: string
   abort: AbortSignal
   toolCallId: string
   withToolCallId?: (toolCallId: string) => ProcessorToolInvocationContext

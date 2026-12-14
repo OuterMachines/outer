@@ -1,4 +1,8 @@
-import { AccountFoldersSchema } from "@outer/gate/contracts/account-folders"
+import { isPersonalDevice } from "#outer/gateway/http/paired-device-operations"
+import {
+  AccountFoldersSchema,
+  renameAccountFolder,
+} from "@outer/gate/contracts/account-folders"
 import { forgetDetachedFolderPrewarm } from "#outer/spaces/detached-folder-prewarm"
 import { ACCOUNT_FOLDERS_PATH } from "@outer/gate/contracts/account-settings"
 import {
@@ -233,6 +237,41 @@ function appFolderRoute(
         })
       }
       return ok(request, options, { folderId: command.input.folderId })
+    }
+    if (command.action === "rename") {
+      if (!isPersonalDevice(auth))
+        return forbidden(
+          request,
+          options,
+          "Renaming a folder requires a paired personal device approved for every Space.",
+        )
+      const view = yield* accountSettingsView({ personId: auth.personId })
+      const inventory = yield* inventoryOf(view)
+      const { folderId, displayName } = command.input
+      const renamed = renameAccountFolder(inventory, folderId, displayName)
+      if (renamed.error !== undefined)
+        return badRequest(request, options, renamed.error)
+      if (renamed.inventory !== inventory) {
+        const changed = yield* accountSettingsChange({
+          personId: auth.personId,
+          author: { kind: "person" },
+          baseVersionId: view.versionId ?? undefined,
+          files: [
+            {
+              path: ACCOUNT_FOLDERS_PATH,
+              content: JSON.stringify(renamed.inventory),
+            },
+          ],
+        })
+        if (!changed.applied || changed.refused.length)
+          return badRequest(
+            request,
+            options,
+            changed.refused.map((item) => item.message).join(" ") ||
+              "The new name was not saved.",
+          )
+      }
+      return ok(request, options, { folderId })
     }
     if (command.action !== "remove")
       return badRequest(request, options, "Unsupported Folder command.")

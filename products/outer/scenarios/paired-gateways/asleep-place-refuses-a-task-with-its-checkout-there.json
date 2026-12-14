@@ -7,8 +7,8 @@
   ],
   "artifacts": {
     "suite": "paired-gateways",
-    "shows": "First leads while a Task checks out a folder in second's sandbox. When second sleeps, the next call promptly explains why nothing ran. The Task can explicitly choose first, check out the folder there and run bash.",
-    "guards": "On 2026-12-05 a Task handed to second while first slept kept first's sandbox as its place in use, and its call with no place named failed about 13.5 seconds later with could not be reached at any of its addresses"
+    "shows": "A Task with a checkout on the sleeping computer gets a prompt refusal for a bare command. It explicitly checks out the Folder and runs the command on the first computer. The default for that Attempt stays fixed.",
+    "guards": "On 2026-12-05 a Task handed to second while first slept kept first's sandbox as its default, and its call with no place named failed about 13.5 seconds later with could not be reached at any of its addresses"
   },
   "requires": [
     "paired-space-id",
@@ -124,10 +124,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": ["folder"] },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -150,7 +151,14 @@
           "$binding": "aph"
         },
         "match": {
-          "messageIncludes": ["[aph]", "Checked out folder/ in "]
+          "messageIncludes": [
+            "[aph]",
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "\"made\": true",
+            "/gateways/second/"
+          ]
         },
         "timeoutMs": 30000
       },
@@ -419,9 +427,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo aph-turn-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo aph-turn-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -463,85 +475,67 @@
       ]
     },
     {
-      "id": "aph-use",
+      "id": "aph-list",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "aph-refused"
-        },
+        "requestId": { "$binding": "aph-refused" },
         "actions": [
           {
-            "tool": "places",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "use": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-first-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { const {places} = await tools.places.list({}); return { alternative: places.some(p => p.computerId===input.computer && !p.inUse), stayed: places.some(p=>p.inUse && p.computerId!==input.computer) } }",
+              "input": { "computer": { "$binding": "paired-first-computer" } },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
-      "id": "aph-used",
+      "id": "aph-listed",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "aph"
-        },
+        "taskId": { "$binding": "aph" },
         "match": {
-          "messageIncludes": ["is now the place in use"]
+          "messageIncludes": [
+            "status: completed",
+            "\"alternative\": true",
+            "\"stayed\": true"
+          ]
         },
         "timeoutMs": 15000
       },
       "retain": "/0/requestId",
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "length": 1
-          }
-        }
-      ]
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
     },
     {
       "id": "aph-checkout-there",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "aph-used"
-        },
+        "requestId": { "$binding": "aph-listed" },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"],
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "aph-checked-out-there",
@@ -552,7 +546,13 @@
           "$binding": "aph"
         },
         "match": {
-          "messageIncludes": ["Checked out folder/ in local-computer-sandboxed"]
+          "messageIncludes": [
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "/space-folders/workspaces/",
+            "\"made\": true"
+          ]
         },
         "timeoutMs": 30000
       },
@@ -570,26 +570,27 @@
       "id": "aph-there-bash",
       "operation": "model.respond",
       "input": {
-        "requestId": {
-          "$binding": "aph-checked-out-there"
-        },
+        "requestId": { "$binding": "aph-checked-out-there" },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo aph-there-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo aph-there-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
     {
       "id": "aph-there-ran",

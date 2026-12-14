@@ -372,6 +372,18 @@
           "expect": {
             "noneEquals": "bash"
           }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "length": 2 }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
         }
       ]
     },
@@ -735,7 +747,8 @@
             "pointer": "/turn/toolName"
           }
         },
-        "timeoutMs": 20000
+        "timeoutMs": 20000,
+        "taskId": { "$binding": "em-task" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -748,8 +761,16 @@
         {
           "pointer": "/0/conversation/tools/*/name",
           "expect": {
-            "contains": "bash"
+            "length": 2
           }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
         }
       ]
     },
@@ -777,11 +798,46 @@
       ]
     },
     {
+      "id": "em-reattached-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "em-request-again" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "printf \"\\nem-reattached-%s\\n\" \"$((40+2))\""
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "em-reattached-result",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "em-task" },
+        "match": {
+          "messageIncludes": ["status: completed", "em-reattached-42"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
       "id": "em-answer-again",
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "em-request-again"
+          "$binding": "em-reattached-result"
         },
         "actions": [
           {

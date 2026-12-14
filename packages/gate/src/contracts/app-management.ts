@@ -1,9 +1,17 @@
+import { ProcessorHarnessOptionSchema } from "@outer/gate/contracts/processor-setup"
 import { SpaceIdentityPatchSchema } from "@outer/gate/contracts/spaces"
 import { SpaceMessageActionOperationSchema } from "@outer/gate/contracts/space-messages"
+import { ComputerLeadOrderInputSchema } from "@outer/gate/contracts/computer-lead"
+import {
+  AccountAgentsSchema,
+  AccountAgentIdSchema,
+  AccountAgentSchema,
+} from "@outer/gate/contracts/account-settings"
 import { AccountFolderDefinitionSchema } from "@outer/gate/contracts/account-folders"
 import { ConfigDraftPersonSubmissionFields } from "@outer/gate/contracts/config-draft"
 import {
   ComputerRemoveInputSchema,
+  ComputerResyncInputSchema,
   ComputerJoinInputSchema,
   ComputerJoinStartedSchema,
   ComputerUpdateOuterInputSchema,
@@ -14,6 +22,7 @@ import {
 import {
   FolderAuthoritySchema,
   FolderCaptureSourceSchema,
+  SpaceFolderPrewarmPlaceSchema,
   SpaceFolderAttachmentInputSchema,
   SpaceFolderKindListResultSchema,
   SpaceFolderRevocationInputSchema,
@@ -26,9 +35,13 @@ const executionOperations = SpaceMessageActionOperationSchema.pipe(
 ).cases
 
 export const AppSpaceExecutionSettingsInputSchema = Schema.Union([
+  executionOperations.configure_folder_prewarm,
+  executionOperations.configure_folder_instructions,
+  executionOperations.configure_idle_compaction,
   executionOperations.configure_place_permissions,
   executionOperations.configure_web_access,
   executionOperations.configure_computer_ports,
+  executionOperations.set_agent,
   executionOperations.select_execution,
   executionOperations.set_defaults,
   executionOperations.clear_defaults,
@@ -36,23 +49,56 @@ export const AppSpaceExecutionSettingsInputSchema = Schema.Union([
   executionOperations.detach_place,
   executionOperations.set_default_place,
   executionOperations.set_place_order,
-  executionOperations.set_manager_computers,
   executionOperations.configure_place,
   executionOperations.retry_vm_setup,
 ])
 
-export const APP_MANAGEMENT_SCOPES = [
+export const SPACE_SHARING_DEVICE_SCOPES = [
+  "spaces.write",
+  "devices.manage",
+] as const
+
+export const OFFLINE_ACCESS_DEVICE_SCOPES = [
+  "computers.read",
+  "computers.manage",
+  "spaces.read",
+  "spaces.update",
   "folders.read",
   "folders.manage",
+  "devices.manage",
+] as const
+
+export const APP_MANAGEMENT_SCOPES = [
+  "spaces.update",
+  "folders.read",
+  "folders.manage",
+  ...SPACE_SHARING_DEVICE_SCOPES,
   "computers.read",
   "computers.manage",
   "product-plugins.read",
   "product-plugins.manage",
   "providers.read",
   "providers.manage",
-  "devices.manage",
   "secrets.manage",
 ] as const
+
+export const AppAgentsSnapshotSchema = Schema.Struct({
+  versionId: Schema.NullOr(Schema.String),
+  agents: AccountAgentsSchema,
+  harnessOptions: Schema.optional(
+    Schema.Record(Schema.String, Schema.Array(ProcessorHarnessOptionSchema)),
+  ),
+}).annotate({ identifier: "AppAgentsSnapshot" })
+
+export const AppAgentCommandSchema = Schema.Struct({
+  versionId: Schema.NullOr(Schema.String),
+  agentId: AccountAgentIdSchema,
+  agent: Schema.NullOr(AccountAgentSchema),
+}).annotate({
+  identifier: "AppAgentCommand",
+  description:
+    "Save one agent, or remove it with null. The account version must still be the one read.",
+})
 
 export const AppFolderEntrySchema = Schema.Struct({
   folderId: SpaceFolderIdSchema,
@@ -72,6 +118,24 @@ export const AppFolderEntrySchema = Schema.Struct({
     }),
   ),
 })
+
+export const AppSpaceFoldersSnapshotSchema = Schema.Struct({
+  folders: Schema.Array(
+    Schema.Struct({
+      folderId: SpaceFolderIdSchema,
+      displayName: Schema.String,
+      mentionHandle: Schema.String,
+      kindId: Schema.String,
+      family: Schema.String,
+      ownFolder: Schema.Boolean,
+      prewarm: Schema.optional(Schema.Boolean),
+      prewarmPlaces: Schema.optional(
+        Schema.Array(SpaceFolderPrewarmPlaceSchema),
+      ),
+    }),
+  ),
+})
+export type AppSpaceFoldersSnapshot = typeof AppSpaceFoldersSnapshotSchema.Type
 
 export const AppFoldersSnapshotSchema = Schema.Struct({
   folders: Schema.Array(AppFolderEntrySchema),
@@ -101,6 +165,13 @@ export const AppFolderCommandSchema = Schema.Union([
     definition: AccountFolderDefinitionSchema,
   }),
   Schema.Struct({
+    action: Schema.Literal("rename"),
+    input: Schema.Struct({
+      folderId: SpaceFolderIdSchema,
+      displayName: AccountFolderDefinitionSchema.fields.displayName,
+    }),
+  }),
+  Schema.Struct({
     action: Schema.Literals(["attach", "detach"]),
     input: SpaceFolderAttachmentInputSchema,
   }),
@@ -117,7 +188,15 @@ export const AppFolderCommandResultSchema = Schema.Struct({
 
 export const AppComputerCommandSchema = Schema.Union([
   Schema.Struct({
-    action: Schema.Literal("update"),
+    action: Schema.Literal("lead-order"),
+    input: ComputerLeadOrderInputSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resync"),
+    input: ComputerResyncInputSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literals(["check", "update"]),
     input: ComputerUpdateOuterInputSchema,
   }),
   Schema.Struct({

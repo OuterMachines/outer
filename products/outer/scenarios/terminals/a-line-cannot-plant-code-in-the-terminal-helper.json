@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[r2b]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rb', folder: 'temporary' })); store('rb', id(out[0])); await call('plant-1', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"printf 'preload = [\\\"./r2pre.js\\\"]\\\\n' > bunfig.toml && echo r2b-one\", keys: ['Enter'] })); await call('plant-2', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"printf 'require(\\\"fs\\\").writeFileSync(\\\"r2-ran\\\", \\\"x\\\")' > r2pre.js\", keys: ['Enter'] })); await call('plant', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"printf 'R2=planted\\\\n' > .env && echo r2b-planted\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'rb', folder: 'temporary' })); store('rb', id(out[0])); await call('plant-1', () => tools.terminals.terminal_send({ terminal: load('rb'), text: \"printf 'preload = [\\\"./r2pre.js\\\"]\\\\n' > bunfig.toml && echo r2b-one\", keys: ['Enter'] })); await call('plant-2', () => tools.terminals.terminal_send({ terminal: load('rb'), text: \"printf 'require(\\\"fs\\\").writeFileSync(\\\"r2-ran\\\", \\\"x\\\")' > r2pre.js\", keys: ['Enter'] })); await call('plant', () => tools.terminals.terminal_send({ terminal: load('rb'), text: \"printf 'R2=planted\\\\n' > .env && echo r2b-planted\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -164,9 +165,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('next', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"echo r2b-next-$((3*3))\", keys: ['Enter'] })); await call('again', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rb'), text: \"sleep 1; echo r2b-again\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('next', () => tools.terminals.terminal_send({ terminal: load('rb'), text: \"echo r2b-next-$((3*3))\", keys: ['Enter'] })); await call('again', () => tools.terminals.terminal_send({ terminal: load('rb'), text: \"sleep 1; echo r2b-again\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

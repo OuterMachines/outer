@@ -376,8 +376,25 @@ int32_t cryo_drain_jobs(void) {
   return g_status;
 }
 
-__attribute__((export_name("cryo_eval")))
-int32_t cryo_eval(const char *code_ptr, uint32_t code_len, const char *filename_ptr, uint32_t filename_len) {
+static JSValue module_fulfilled(JSContext *ctx, JSValueConst receiver, int argc,
+                                JSValueConst *argv, int magic, JSValueConst *data) {
+  JSValue value = JS_GetPropertyStr(ctx, data[0], "default");
+  if (JS_IsException(value)) {
+    JSValue exc = JS_GetException(ctx);
+    set_error_json(ctx, exc);
+    JS_FreeValue(ctx, exc);
+  } else {
+    js_on_fulfilled(ctx, receiver, 1, &value);
+    JS_FreeValue(ctx, value);
+  }
+  return JS_UNDEFINED;
+}
+
+enum eval_kind { SCRIPT, DEFINE_MODULE, START_MODULE };
+
+static int32_t eval_source(const char *code_ptr, uint32_t code_len,
+                           const char *filename_ptr, uint32_t filename_len,
+                           enum eval_kind kind) {
   if (g_rt == NULL || g_ctx == NULL) return -1;
   JS_UpdateStackTop(g_rt);
   clear_result();
@@ -406,7 +423,10 @@ int32_t cryo_eval(const char *code_ptr, uint32_t code_len, const char *filename_
   }
   buf[code_len] = '\0';
 
-  JSValue val = JS_Eval(g_ctx, buf, (size_t)code_len, filename, JS_EVAL_TYPE_GLOBAL);
+  int flags = kind == SCRIPT
+                ? JS_EVAL_TYPE_GLOBAL
+                : JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY;
+  JSValue val = JS_Eval(g_ctx, buf, (size_t)code_len, filename, flags);
   free(buf);
 
   if (JS_IsException(val)) {
@@ -416,11 +436,32 @@ int32_t cryo_eval(const char *code_ptr, uint32_t code_len, const char *filename_
     return g_status;
   }
 
+  JSValue module_ns = JS_UNDEFINED;
+  if (kind == DEFINE_MODULE) {
+    JS_FreeValue(g_ctx, val);
+    return g_status = CRYO_STATUS_COMPLETED;
+  }
+  if (kind == START_MODULE) {
+    JSModuleDef *entry = JS_VALUE_GET_PTR(val);
+    val = JS_EvalFunction(g_ctx, val);
+    if (!JS_IsException(val)) module_ns = JS_GetModuleNamespace(g_ctx, entry);
+    if (JS_IsException(val) || JS_IsException(module_ns)) {
+      JSValue exc = JS_GetException(g_ctx);
+      set_error_json(g_ctx, exc);
+      JS_FreeValue(g_ctx, exc);
+      JS_FreeValue(g_ctx, val);
+      return g_status;
+    }
+  }
+
   /* Check if result is a Promise (or thenable) */
   JSValue then_fn = JS_GetPropertyStr(g_ctx, val, "then");
   if (JS_IsFunction(g_ctx, then_fn)) {
     JSValue handlers[2];
-    handlers[0] = JS_NewCFunction(g_ctx, js_on_fulfilled, "onFulfilled", 1);
+    handlers[0] = kind == START_MODULE
+      ? JS_NewCFunctionData(g_ctx, module_fulfilled, 1, 0, 1, &module_ns)
+      : JS_NewCFunction(g_ctx, js_on_fulfilled, "onFulfilled", 1);
+    JS_FreeValue(g_ctx, module_ns);
     handlers[1] = JS_NewCFunction(g_ctx, js_on_rejected, "onRejected", 1);
     JSValue chained = JS_Call(g_ctx, then_fn, val, 2, handlers);
     JS_FreeValue(g_ctx, handlers[0]);
@@ -438,10 +479,26 @@ int32_t cryo_eval(const char *code_ptr, uint32_t code_len, const char *filename_
   }
 
   JS_FreeValue(g_ctx, then_fn);
+  JS_FreeValue(g_ctx, module_ns);
   JSValue argv_one[1] = { val };
   js_on_fulfilled(g_ctx, JS_UNDEFINED, 1, argv_one);
   JS_FreeValue(g_ctx, val);
   return g_status;
+}
+
+__attribute__((export_name("cryo_eval")))
+int32_t cryo_eval(const char *code_ptr, uint32_t code_len,
+                  const char *filename_ptr, uint32_t filename_len) {
+  return eval_source(code_ptr, code_len, filename_ptr, filename_len, SCRIPT);
+}
+
+__attribute__((export_name("cryo_module")))
+int32_t cryo_module(const char *code, uint32_t length, const char *name,
+                    uint32_t name_len, int32_t start) {
+  if (name == NULL || name_len == 0 || name_len >= 256 ||
+      memchr(name, 0, name_len) != NULL) return -2;
+  return eval_source(code, length, name, name_len,
+                     start ? START_MODULE : DEFINE_MODULE);
 }
 
 __attribute__((export_name("cryo_resolve_call")))

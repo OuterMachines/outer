@@ -1,9 +1,54 @@
+import { programDirectory } from "#program-search"
+import { programToolsSource } from "#program-tools"
+import {
+  exactResult,
+  oversizedResult,
+  programValue,
+  resultRefusal,
+  taskRefusal,
+} from "#program-values"
+import {
+  programDescriptors,
+  programOperationIndex,
+} from "@outer/services/execution-surface/program-catalog"
+import { SpaceToolSearchInputSchema } from "@outer/gate/contracts/space-resources"
+import {
+  TaskTriggerEventSchema,
+  taskTriggerEventKey,
+} from "@outer/gate/contracts/task-trigger"
+import type { Types } from "effect"
+import {
+  PROGRAM_ACTIVITY_OPERATION_LIMIT,
+  ProgramActivitySchema,
+  type ProgramActivity,
+} from "@outer/gate/contracts/program-activity"
+import {
+  ProgramJobInputSchema,
+  RunnerJobResultSchema,
+  isUnplacedJob,
+} from "@outer/services/sandbox/runner"
+import {
+  capturedLocation,
+  ProgramEffects,
+  ProgramFailureReport,
+  renderProgramFailure,
+} from "#program-effects"
+import { SpaceProgramRunInputSchema } from "@outer/gate/contracts/space-resources"
+import {
+  captureProgram,
+  buildGuestProgramSource,
+  CapturedModules,
+  isCompatibleProgramHost,
+  isLegacyProgram,
+} from "#program-source"
+import { workflowPreview, type ProgramToolVisibility } from "#workflow-preview"
 import { createHash } from "node:crypto"
 import {
   copyToolProgramPlainData,
   normalizeToolProgramFailure,
   observeToolProgramOperation,
   type ProgramReplayInFlightCall,
+  type ProgramReplayOutcome,
   type ProgramReplaySnapshot,
   readToolDispatchPrivateFault,
   type ToolProgramBridgeExtension,
@@ -25,6 +70,7 @@ import {
   type ToolProgramRuntimeLease,
   ToolProgramRuntimeRunnerConfig,
   type ToolProgramRuntimeRunnerConfig as ToolProgramRuntimeRunnerConfigData,
+  sanitizeToolProgramPublicMessage,
   transitionToolProgramOperation,
   TOOL_PROGRAM_LIFECYCLE_OBSERVER_SCHEMA_VERSION,
   TOOL_PROGRAM_REFUSAL_PREFIX,
@@ -40,7 +86,6 @@ import {
   type ToolExecutionCatalogEntry,
   type ToolExecutionCatalogError,
   type ToolExecutionCatalogServiceApi,
-  type ToolExecutionDescriptor,
   ToolExecutionDiagnostic,
   ToolExecutionPermissionManifest,
   type ToolExecutionPermissionManifest as ToolExecutionPermissionManifestData,
@@ -62,6 +107,7 @@ import {
   ToolProgramPermissionManifest,
   type ToolProgramPermissionManifest as ToolProgramPermissionManifestData,
   ToolProgramPollRequest,
+  ProgramImageResult,
   ToolProgramResumeResponse,
   ToolProgramRunRequest,
   ToolProgramTerminateRequest,
@@ -71,14 +117,9 @@ import {
   TOOL_RESULT_IMAGE_MAX_BYTES,
   TOOL_RESULT_IMAGES_MAX,
   TOOL_RESULT_IMAGES_MAX_TOTAL_BYTES,
-  TURN_IMAGES_MAX,
-  TURN_IMAGES_MAX_TOTAL_BYTES,
 } from "@outer/services/execution-surface/runtime"
 import { llmRefusalCodeOf } from "@outer/services/model"
-import {
-  OUTER_TOOL_DESCRIPTION_MAX_CHARACTERS,
-  fittedOuterToolDescription,
-} from "@outer/services/tool"
+import { fittedOuterToolDescription } from "@outer/services/tool"
 import { makeInMemoryToolProgramBridgeRegistry } from "@outer/tool-program-runtime/bridge-registry"
 import {
   makeTaskValueStore,
@@ -88,6 +129,7 @@ import { makeInMemoryToolProgramPrivateFaultService } from "@outer/tool-program-
 import {
   notRecordingProgramReplay,
   openProgramReplay,
+  ProgramBindings,
   type ProgramReplay,
   type ProgramReplayStep,
   replayedOutcome,
@@ -109,7 +151,7 @@ import {
 import {
   CRYO_STATUS,
   CryoWasmVm,
-  loadCryoWasm,
+  supportsCryoSnapshot,
   type PendingHostCall,
 } from "@outermachines/cryo"
 import ts from "typescript"
@@ -194,6 +236,8 @@ type ActiveToolExecution = Schema.Schema.Type<
   typeof ToolProgramActiveToolExecution
 >
 
+export { renderProgramFailure }
+
 export const CodeModeToolResultDetails = Schema.Struct({
   status: Schema.Literals([
     "pending",
@@ -216,6 +260,7 @@ export const CodeModeToolResultDetails = Schema.Struct({
   waiting_on_tools: Schema.optional(
     Schema.Array(ToolProgramActiveToolExecution),
   ),
+  waiting_outside: Schema.optional(Schema.Array(Schema.String)),
   result: Schema.optional(Schema.Unknown),
   error: Schema.optional(Schema.String),
   pause: Schema.optional(ToolProgramPauseState),
@@ -223,6 +268,7 @@ export const CodeModeToolResultDetails = Schema.Struct({
   diagnostics: Schema.optional(Schema.Array(ToolProgramPublicDiagnostic)),
   execution_diagnostics: Schema.optional(Schema.Array(ToolExecutionDiagnostic)),
   error_diagnostic: Schema.optional(ToolProgramPublicDiagnostic),
+  effects: Schema.optionalKey(ProgramFailureReport),
   permission_manifest: Schema.optional(ToolProgramPermissionManifest),
   trace: Schema.optional(ToolProgramTrace),
 })
@@ -235,16 +281,7 @@ export const CodeModeToolResultOutput = Schema.Struct({
   details: CodeModeToolResultDetails,
   isError: Schema.optional(Schema.Boolean),
 })
-export const CodeModeProgramRunInput = Schema.Struct({
-  source: Schema.String.annotate({
-    description: "TypeScript Tool Program source to execute.",
-  }),
-  yield_time_ms: Schema.optionalKey(
-    Schema.Finite.annotate({
-      description: "Milliseconds to wait before returning a running execution.",
-    }),
-  ),
-})
+export const CodeModeProgramRunInput = SpaceProgramRunInputSchema
 export type CodeModeProgramRunInput = Schema.Schema.Type<
   typeof CodeModeProgramRunInput
 >
@@ -293,6 +330,8 @@ type CodeModeToolDispatchHost = {
 }
 
 type ToolDispatchInvocationContext = {
+  readonly legacy: boolean
+  readonly scopeBound: boolean
   parentToolCallId: string
   signal?: AbortSignal
   onStarted?: (input: { toolCallId: string }) => void
@@ -345,8 +384,10 @@ type ToolProgramInternalPauseResponse = {
 
 type ToolProgramExecutionState = {
   promise: Promise<ToolProgramPlainValue>
+  cleanup?: Promise<void>
   surfaceId: string
   source: string
+  capture?: unknown
   logs: string[]
   diagnostics: Array<ToolProgramTraceData["diagnostics"][number]>
   publicDiagnostics: ToolProgramPublicDiagnostic[]
@@ -375,9 +416,11 @@ type ToolProgramExecutionState = {
   vm?: CryoWasmVm
   pendingDeferreds: Set<PendingToolProgramCall>
   pendingSettlements: Array<PendingCryoSettlement>
-  waitingOutside: Set<string>
+  waitingOutside: Map<string, string>
   activeTimers: Map<number, ActiveTimer>
   activityWaiters: Set<() => void>
+  steering: boolean
+  steeringWaiters: Set<() => void>
   firstActivity: Promise<void>
   signalFirstActivity: () => void
   nextTimerId: number
@@ -386,6 +429,9 @@ type ToolProgramExecutionState = {
   admissionOpen: boolean
   acceptingChildUpdates: boolean
   operationRecords: Map<string, SupervisedToolProgramOperation>
+  effects: ProgramEffects
+  failurePosition?: ProgramFailureReport["location"]
+  syncBridgeFault?: Error
   admittedToolCalls: number
   maxToolCalls: number
   maxLiveExecutions: number
@@ -415,7 +461,29 @@ type ToolProgramExecutionState = {
   replay: ProgramReplay
 }
 
+const bridgeOperationNames = new Map([
+  ["__outerResources", "tools.resources.list"],
+  ["__outerLookup", "places.lookup"],
+  ["__outerCommand", "run"],
+  ["__outerPreview", "workflows.preview"],
+  ["__outerNextTask", "tasks.asCompleted"],
+  ["__outerImage", "image"],
+  ["__outerToolInPlace", "tools.inPlace"],
+  ["read", "read"],
+  ["write", "write"],
+  ["run", "run"],
+  ["llm", "llm"],
+])
+
 type SupervisedToolProgramOperation = {
+  sdk?: {
+    readonly name: string
+    readonly placeId?: string
+    readonly computerId?: string
+    readonly receiptId?: string
+    readonly revision?: number
+  }
+
   record: ToolProgramOperationRecord
   abortController: AbortController
 }
@@ -428,6 +496,7 @@ type RetainedTerminalExecution = {
   readonly expiresAtMs: number
 }
 
+const DEFAULT_INITIAL_YIELD_MS = 15_000
 const DEFAULT_EXECUTION_TIMEOUT_MS = 5 * 60_000
 const DEFAULT_PAUSE_LEASE_MS = 30 * 60_000
 const DEFAULT_MEMORY_LIMIT_BYTES = 128 * 1024 * 1024
@@ -438,14 +507,11 @@ const DEFAULT_MAX_LIVE_EXECUTIONS = 32
 const DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024
 const DEFAULT_MAX_OUTPUT_TOKENS = 10_000
 const APPROXIMATE_BYTES_PER_TOKEN = 4
-const DEFAULT_INLINE_CATALOG_TOKEN_BUDGET = 2_000
 const DEFAULT_TERMINAL_RETENTION_MS = 24 * 60 * 60_000
 export const TOOL_PROGRAM_RUNTIME_ABI = "tool-program-quickjs-v1"
 const TOOL_PROGRAM_SOURCE_FILENAME = "outer-tool-program.ts"
 const EXECUTION_FILENAME = "outer-tool-program-runtime.js"
 const _DEFAULT_HELPER_SEARCH_LIMIT = 20
-const MAX_HELPER_SEARCH_LIMIT = 200
-const MAX_BRIDGE_STRING_LENGTH = 20_000
 const MAX_LOG_ARGUMENT_LENGTH = 20_000
 const MAX_LOG_LINE_LENGTH = 60_000
 const EMBEDDED_DATA_URL_PATTERN = /data:[^,\s"']*;base64,/i
@@ -495,7 +561,7 @@ function suspendToolProgramActiveClock(execution: ToolProgramExecutionState) {
 }
 
 function resumeToolProgramActiveClock(execution: ToolProgramExecutionState) {
-  if (execution.activeStartedAtMs !== undefined) return
+  if (execution.steering || execution.activeStartedAtMs !== undefined) return
   execution.activeStartedAtMs = Date.now()
 }
 
@@ -517,8 +583,10 @@ function holdActiveClockWhileWaitingOutside(
 
 function waitsOutside(execution: ToolProgramExecutionState, callId: string) {
   return (statement: string | null) => {
-    if (statement === null) execution.waitingOutside.delete(callId)
-    else execution.waitingOutside.add(callId)
+    const trimmed = statement?.trim() ?? ""
+    if (statement === null || trimmed.length === 0)
+      execution.waitingOutside.delete(callId)
+    else execution.waitingOutside.set(callId, trimmed)
     holdActiveClockWhileWaitingOutside(execution)
     signalActivity(execution)
   }
@@ -537,6 +605,16 @@ function remainingToolProgramActiveTimeMs(
     0,
     execution.activeTimeoutMs - toolProgramActiveTimeMs(execution),
   )
+}
+
+function remainingBudget(execution: ToolProgramExecutionState) {
+  return {
+    toolCalls: Math.max(
+      0,
+      execution.maxToolCalls - execution.admittedToolCalls,
+    ),
+    activeTimeMs: remainingToolProgramActiveTimeMs(execution),
+  }
 }
 
 function terminalRetentionExpiresAt(terminalAt: string): string {
@@ -567,6 +645,50 @@ type ToolProgramLifecycleEmission<
     > & { readonly occurredAt?: string }
   : never
 
+const decodeProgramCapture = Schema.decodeUnknownOption(
+  Schema.Struct({
+    entry: Schema.NonEmptyString,
+  }),
+)
+
+function programOperations(execution: ToolProgramExecutionState) {
+  const operations: Array<ProgramActivity["operations"][number]> = []
+  let omitted = 0
+  for (const { record, sdk } of execution.operationRecords.values()) {
+    if (!sdk) continue
+    if (operations.length === PROGRAM_ACTIVITY_OPERATION_LIMIT) {
+      omitted++
+      continue
+    }
+    operations.push({
+      id: record.operationId,
+      status: record.lifecycle,
+      ...sdk,
+    })
+  }
+  return { operations, omitted }
+}
+
+function programActivity(
+  executionId: string,
+  execution: ToolProgramExecutionState,
+  status: ProgramActivity["status"],
+) {
+  const captured = Option.getOrUndefined(
+    decodeProgramCapture(execution.capture),
+  )
+  const activity: Types.Mutable<ProgramActivity> = {
+    schemaVersion: "outer.program-activity.v1",
+    executionId,
+    status,
+    ...programOperations(execution),
+  }
+  if (captured && captured.entry !== "inline.ts") activity.file = captured.entry
+  return Option.getOrUndefined(
+    Schema.decodeUnknownOption(ProgramActivitySchema)(activity),
+  )
+}
+
 async function emitToolProgramLifecycle(
   executionId: string,
   execution: ToolProgramExecutionState,
@@ -582,6 +704,20 @@ async function emitToolProgramLifecycle(
   const occurredAt = event.occurredAt ?? currentIsoTimestamp()
   const sequence = execution.nextLifecycleSequence++
   const { occurredAt: _occurredAt, ...fields } = event
+  if (
+    event.kind === "opened" ||
+    event.kind === "paused" ||
+    event.kind === "terminal"
+  ) {
+    const status =
+      event.kind === "terminal"
+        ? event.status
+        : event.kind === "opened"
+          ? "running"
+          : "paused"
+    const activity = programActivity(executionId, execution, status)
+    if (activity) Object.assign(fields, { activity })
+  }
   // SAFETY: ToolProgramLifecycleEmission removes envelope fields from the same event union; this statement restores that complete envelope.
   await Effect.runPromise(
     execution.lifecycleObserver.observe({
@@ -608,6 +744,7 @@ async function emitToolProgramLifecycle(
 function executionFailureSource(input: {
   readonly status: "failed" | "terminated" | "expired"
   readonly unsafeError?: string
+  readonly guestHeadline?: string
 }): ToolProgramFailureSource {
   if (input.status === "terminated") {
     return "cancelled"
@@ -615,51 +752,59 @@ function executionFailureSource(input: {
   if (input.status === "expired") {
     return "host_pause_expired"
   }
-  const unsafeError = input.unsafeError ?? ""
-  if (unsafeError.startsWith("Code mode execution timed out after ")) {
+  const rawError = input.guestHeadline ?? input.unsafeError ?? ""
+  const firstLine = rawError.split("\n", 1)[0] ?? ""
+  if (firstLine.startsWith("Code mode execution timed out after ")) {
     return "timeout"
   }
-  if (/tool-call limit of \d+/.test(unsafeError)) {
+  if (/tool-call limit of \d+/.test(firstLine)) {
     return "tool_call_limit"
   }
-  if (unsafeError.startsWith("unhandled_tool_rejection:")) {
+  if (firstLine.startsWith("unhandled_tool_rejection:")) {
     return "unhandled_tool_rejection"
   }
-  if (TOOL_PROGRAM_REFUSAL_PREFIX.test(unsafeError)) {
+  const llmCode = llmRefusalCodeOf(firstLine)
+  if (llmCode === "llm_executor_not_allowed") {
+    return "permission_denied"
+  }
+  if (llmCode !== undefined || TOOL_PROGRAM_REFUSAL_PREFIX.test(firstLine)) {
     return "tool_refusal"
   }
   if (
-    unsafeError.includes("fetch is not available") ||
-    unsafeError.includes(
+    firstLine.includes("fetch is not available") ||
+    firstLine.includes(
       "Tool Program executions cannot use import/export declarations",
     )
   ) {
     return "unsupported_syntax"
   }
-  if (unsafeError.startsWith("Invalid Tool Program TypeScript:")) {
+  if (firstLine.startsWith("Invalid Tool Program TypeScript:")) {
     return "typescript_parse"
   }
-  const dataFailureCode = unsafeError.match(
+  const dataFailureCode = firstLine.match(
     /\b(nested_undefined|array_hole|non_finite_number|bigint_not_data|symbol_not_data|function_not_data|promise_not_data|cyclic_data|accessor_not_data|non_plain_prototype|blocked_member|depth_exceeded|unsupported_value)\b/,
   )?.[1]
   if (
     dataFailureCode ||
-    unsafeError.includes("invalid Tool Program data") ||
-    unsafeError.includes("Tool Program plain data")
+    firstLine.includes("invalid Tool Program data") ||
+    firstLine.includes("Tool Program plain data")
   ) {
     return "boundary"
   }
-  if (unsafeError.includes(TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE)) {
+  if (firstLine.includes(TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE)) {
     return "tool_defect"
   }
-  if (/permission|denied|unauthorized/i.test(unsafeError)) {
+  if (input.guestHeadline !== undefined) {
+    return "script_error"
+  }
+  if (/permission|denied|unauthorized/i.test(firstLine)) {
     return "permission_denied"
   }
-  if (/pause.*expired|expired.*pause/i.test(unsafeError)) {
+  if (/pause.*expired|expired.*pause/i.test(firstLine)) {
     return "host_pause_expired"
   }
   if (
-    /unknown (?:hidden )?tool|tool .*not (?:available|found)/i.test(unsafeError)
+    /unknown (?:hidden )?tool|tool .*not (?:available|found)/i.test(firstLine)
   ) {
     return "unknown_tool"
   }
@@ -669,27 +814,52 @@ function executionFailureSource(input: {
 function executionPublicDiagnostic(input: {
   readonly status: "failed" | "terminated" | "expired"
   readonly unsafeError?: string
+  readonly guestHeadline?: string
   readonly correlationId?: string
   readonly publicTraceRef?: string
 }): ToolProgramPublicDiagnostic {
   const source = executionFailureSource(input)
+  const rawError = input.guestHeadline ?? input.unsafeError ?? ""
+  const firstLine = sanitizeToolProgramPublicMessage(
+    rawError.split("\n", 1)[0] ?? "",
+  )
+  const llmCode = llmRefusalCodeOf(firstLine)
   const normalized = normalizeToolProgramFailure({
     source,
-    ...(input.correlationId ? { correlationId: input.correlationId } : {}),
+    ...(llmCode && llmCode !== "llm_executor_not_allowed"
+      ? { declaredCode: llmCode }
+      : undefined),
+    ...(source === "tool_refusal"
+      ? { declaredMessage: rawError }
+      : source === "script_error"
+        ? { declaredMessage: input.guestHeadline }
+        : undefined),
+    ...(input.correlationId
+      ? { correlationId: input.correlationId }
+      : undefined),
   })
-  const unsafeError = input.unsafeError ?? ""
-  if (unsafeError.startsWith("interrupted: ")) {
+  if (llmCode === "llm_executor_not_allowed") {
     return {
       ...normalized,
-      code: "TOOL_CALL_INTERRUPTED",
-      message: unsafeError.split("\n")[0]!,
+      kind: "permission_denied",
+      code: "llm_executor_not_allowed",
+      message:
+        "llm_executor_not_allowed: Choose a model and account this Task can use in its Space.",
       retryable: false,
     }
   }
-  if (source === "tool_refusal") {
-    return { ...normalized, message: unsafeError.split("\n")[0]! }
+  if (rawError.startsWith("interrupted: ")) {
+    return {
+      ...normalized,
+      code: "TOOL_CALL_INTERRUPTED",
+      message: sanitizeToolProgramPublicMessage(rawError),
+      retryable: false,
+    }
   }
-  const toolCallLimit = unsafeError.match(/tool-call limit of (\d+)/)?.[1]
+  if (source === "tool_refusal" || source === "script_error") {
+    return normalized
+  }
+  const toolCallLimit = rawError.match(/tool-call limit of (\d+)/)?.[1]
   if (source === "tool_call_limit" && toolCallLimit) {
     return {
       ...normalized,
@@ -697,7 +867,7 @@ function executionPublicDiagnostic(input: {
     }
   }
   if (source === "boundary") {
-    const dataFailureCode = unsafeError.match(
+    const dataFailureCode = rawError.match(
       /\b(nested_undefined|array_hole|non_finite_number|bigint_not_data|symbol_not_data|function_not_data|promise_not_data|cyclic_data|accessor_not_data|non_plain_prototype|blocked_member|depth_exceeded|unsupported_value)\b/,
     )?.[1]
     return dataFailureCode
@@ -708,7 +878,7 @@ function executionPublicDiagnostic(input: {
       : normalized
   }
   if (source === "unsupported_syntax") {
-    if (unsafeError.includes("fetch is not available")) {
+    if (rawError.includes("fetch is not available")) {
       return {
         ...normalized,
         code: "AMBIENT_FETCH_UNAVAILABLE",
@@ -716,7 +886,7 @@ function executionPublicDiagnostic(input: {
           "fetch is not available inside Tool Programs; use a governed tool.",
       }
     }
-    if (unsafeError.includes("import/export declarations")) {
+    if (rawError.includes("import/export declarations")) {
       return {
         ...normalized,
         code: "MODULE_SYNTAX_UNAVAILABLE",
@@ -727,7 +897,7 @@ function executionPublicDiagnostic(input: {
   }
   if (
     source === "tool_defect" &&
-    unsafeError.includes(TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE)
+    rawError.includes(TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE)
   ) {
     return {
       ...normalized,
@@ -1261,6 +1431,9 @@ async function pauseToolProgramExecution(input: {
           await Effect.runPromise(
             Queue.offer(input.execution.pauseQueue, pauseState),
           )
+          if (request.authority === "model") {
+            for (const notify of input.execution.steeringWaiters) notify()
+          }
           signalActivity(input.execution)
 
           let pauseLeaseTimer: ReturnType<typeof setTimeout> | undefined
@@ -1438,6 +1611,9 @@ function executionTrace(
     updatedAt: execution.updatedAt,
     metadata: {
       outputBudget: execution.outputBudget,
+      remainingBudget: remainingBudget(execution),
+      yieldedForSteering:
+        execution.steering && isToolProgramLiveStatus(execution.status),
       toolCalls: {
         admitted: execution.admittedToolCalls,
         configured: execution.maxToolCalls,
@@ -1447,8 +1623,19 @@ function executionTrace(
         configured: execution.maxLiveExecutions,
       },
       operationScope,
+      sdkOperations: programOperations(execution).operations,
     },
   }
+  if (execution.capture !== undefined)
+    Object.assign(trace.metadata, { capture: execution.capture })
+  if (error)
+    Object.assign(trace.metadata, {
+      effects: execution.effects.failure(
+        execution.capture,
+        execution.error,
+        execution.failurePosition,
+      ),
+    })
   if (execution.status === "completed") {
     Object.assign(trace, { result: execution.result })
   }
@@ -1564,7 +1751,130 @@ function runCatalogEffect<T>(
   )
 }
 
-function createSearchHelpers(catalogService: ToolExecutionCatalogServiceApi) {
+type ProgramCatalogView = ProgramToolVisibility & {
+  readonly resources?: import("@outer/services/sandbox/runner").RunnerPlaceListResult["resources"]
+  readonly scope?: string
+  readonly entry: (path: string) => CatalogEntry | undefined
+  readonly service: () => ToolExecutionCatalogServiceApi
+}
+type ProgramCatalog = (
+  signal?: AbortSignal,
+  legacy?: boolean,
+  scope?: { readonly executionId: string; readonly frozen?: string },
+) => Promise<ProgramCatalogView>
+
+function programCatalog(
+  input: CodeModeRuntimeKernelInput,
+  catalog: readonly CatalogEntry[],
+): ProgramCatalog {
+  const physical = new Map(catalog.map((entry) => [entry.path, entry]))
+  let cached: { key: string; view: ProgramCatalogView } | undefined
+  let retryResourcesAt = 0
+  const readResources = async () => {
+    if (!input.placeHost?.resources || performance.now() < retryResourcesAt)
+      return undefined
+    const resources = await input.placeHost.resources()
+    if (resources === undefined) retryResourcesAt = performance.now() + 500
+    return resources
+  }
+  return async (signal, legacy = false, request) => {
+    const [removed, current] = await Promise.all([
+      input.placeHost?.withdrawnTools?.(signal) ?? [],
+      request && input.placeHost?.resourceScope
+        ? input.placeHost.resourceScope(request)
+        : {
+            resources: legacy ? undefined : await readResources(),
+            scope: undefined,
+          },
+    ])
+    const { resources, scope } = current
+    if (request?.frozen !== undefined && request.frozen !== scope)
+      throw new Error(
+        "interrupted: The original resource scope cannot be verified. Review prior effects before trying a new program.",
+      )
+    const key = JSON.stringify([legacy, removed, resources])
+    const scoped = (view: ProgramCatalogView) =>
+      scope === undefined ? view : { ...view, scope, resources }
+    if (cached?.key === key) return scoped(cached.view)
+    const withdrawn = new Set(removed)
+    const operations = legacy
+      ? undefined
+      : programOperationIndex(catalog, withdrawn, {
+          operations: input.programOperations ?? [],
+          resources,
+          jobs: typeof input.placeHost?.job === "function",
+          waitForChild: typeof input.placeHost?.waitForChild === "function",
+          preview: typeof input.placeHost?.sourceReader === "function",
+        })
+    const entry = (path: string) => {
+      const target = operations
+        ? operations.get(path)?.entry
+        : physical.get(path)
+      const address = target?.descriptor.callableAddress
+      return address && withdrawn.has(address) ? undefined : target
+    }
+    const has = (path: string) =>
+      operations ? operations.has(path) : entry(path) !== undefined
+    let service: ToolExecutionCatalogServiceApi | undefined
+    let children: Map<string, Set<string>> | undefined
+    const namespaces = () => {
+      if (children) return children
+      const namespaceChildren = new Map<string, Set<string>>()
+      for (const path of operations?.keys() ?? physical.keys()) {
+        if (!has(path)) continue
+        const segments = path.split(".")
+        const relative = segments[0] === "tools" ? segments.slice(1) : segments
+        for (let index = 0; index < relative.length; index += 1) {
+          const key = relative.slice(0, index).join(".")
+          const children = namespaceChildren.get(key) ?? new Set<string>()
+          const child = relative[index]
+          if (child) children.add(child)
+          namespaceChildren.set(key, children)
+        }
+      }
+
+      children = namespaceChildren
+      return children
+    }
+    let discover: ReturnType<typeof programDirectory> | undefined
+    const view: ProgramCatalogView = {
+      ...(operations
+        ? {
+            discover: (
+              name: "__outerSearchTools" | "__outerDescribeTool",
+              args: string,
+            ) => (discover ??= programDirectory(operations, key))(name, args),
+          }
+        : {}),
+      entry,
+      has,
+      names: (namespace) => [...(namespaces().get(namespace) ?? [])].sort(),
+      listed: (item) => {
+        const dot = item.lastIndexOf(".")
+        return (
+          namespaces()
+            .get(item.substring(0, dot))
+            ?.has(item.slice(dot + 1)) ?? false
+        )
+      },
+      service: () =>
+        (service ??= makeToolExecutionCatalogService(
+          operations
+            ? { descriptors: programDescriptors(operations) }
+            : {
+                rawToolInventory: input.rawToolInventory,
+                withdrawn,
+              },
+        )),
+    }
+    cached = { key, view }
+    return scoped(view)
+  }
+}
+
+function createSearchHelpers(
+  catalogService: () => ToolExecutionCatalogServiceApi,
+) {
   return {
     search(input?: {
       query?: string
@@ -1573,10 +1883,10 @@ function createSearchHelpers(catalogService: ToolExecutionCatalogServiceApi) {
       offset?: number
       cursor?: string
     }) {
-      return runCatalogEffect(catalogService.search(input))
+      return runCatalogEffect(catalogService().search(input))
     },
     describeTool(path: string) {
-      return runCatalogEffect(catalogService.describeTool({ path }))
+      return runCatalogEffect(catalogService().describeTool({ path }))
     },
     listSources(input?: {
       query?: string
@@ -1585,7 +1895,7 @@ function createSearchHelpers(catalogService: ToolExecutionCatalogServiceApi) {
       offset?: number
       cursor?: string
     }) {
-      return runCatalogEffect(catalogService.listSources(input))
+      return runCatalogEffect(catalogService().listSources(input))
     },
     listNamespaces(input?: {
       query?: string
@@ -1594,143 +1904,23 @@ function createSearchHelpers(catalogService: ToolExecutionCatalogServiceApi) {
       offset?: number
       cursor?: string
     }) {
-      return runCatalogEffect(catalogService.listNamespaces(input))
+      return runCatalogEffect(catalogService().listNamespaces(input))
     },
   }
 }
 
-function buildNamespaceReference(
-  catalogService: ToolExecutionCatalogServiceApi,
-  maxCharacters: number,
-): string {
-  const { items } = runCatalogEffect(
-    catalogService.listSources({ limit: MAX_HELPER_SEARCH_LIMIT }),
-  )
-  if (items.length === 0) return "No tools are inside programs here."
-  const counts = new Map<string, number>()
-  for (const descriptor of runCatalogEffect(catalogService.list()))
-    counts.set(
-      descriptor.namespace,
-      (counts.get(descriptor.namespace) ?? 0) + 1,
-    )
-  const rendered = items.map((entry) => {
-    const count = counts.get(entry.namespace) ?? 0
-    const tools = `${count} ${count === 1 ? "tool" : "tools"}`
-    const label =
-      entry.toolPackageDisplayName ?? entry.pluginId ?? entry.serviceId
-    return `${entry.namespace} (${label === undefined ? tools : `${label}, ${tools}`})`
-  })
-  const whole = `Inside programs here: ${rendered.join(", ")}.`
-  if (whole.length <= maxCharacters) return whole
-  for (let shown = rendered.length - 1; shown > 0; shown -= 1) {
-    const line = `Inside programs here: ${rendered.slice(0, shown).join(", ")} and ${rendered.length - shown} more; tools.outer.sources.list() lists them.`
-    if (line.length <= maxCharacters) return line
-  }
-  return `${rendered.length} tool sources are inside programs here; tools.outer.sources.list() lists them.`
-}
-
-function estimateCatalogTokens(value: string): number {
-  return Math.max(1, Math.ceil(value.length / 4))
-}
-
-export function renderInlineCatalogEntry(
-  descriptor: ToolExecutionDescriptor,
-): string {
-  const description = descriptor.description.trim()
-  const signature = `${descriptor.path}(input: ${descriptor.inputTypeScript}): Promise<OuterToolResult<${descriptor.outputTypeScript}>>`
-  return [
-    `### ${descriptor.path}`,
-    ...(description ? [description] : []),
-    "```ts",
-    signature,
-    "```",
-  ].join("\n")
-}
-
-function buildInlineCatalogReference(
-  catalogService: ToolExecutionCatalogServiceApi,
-  tokenBudget: number,
-): string {
-  const catalog = runCatalogEffect(catalogService.list())
-  const descriptors = catalog.filter((descriptor) => descriptor.listed)
-  if (catalog.length === 0) return ""
-  if (descriptors.length === 0)
-    return "No signatures are listed here; find tools with tools.search."
-
-  const groups = new Map<
-    string,
-    Array<{ rendered: string; tokens: number; path: string }>
-  >()
-  for (const descriptor of descriptors) {
-    const rendered = renderInlineCatalogEntry(descriptor)
-    const namespace = descriptor.namespace || "tools"
-    const entries = groups.get(namespace) ?? []
-    entries.push({
-      rendered,
-      tokens: estimateCatalogTokens(rendered),
-      path: descriptor.path,
-    })
-    groups.set(namespace, entries)
-  }
-  const queues = Array.from(groups.entries())
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([namespace, entries]) => ({
-      namespace,
-      entries: entries.sort(
-        (left, right) =>
-          left.tokens - right.tokens || left.path.localeCompare(right.path),
-      ),
-      cursor: 0,
-    }))
-
-  let remainingTokens = Math.max(0, tokenBudget)
-  const selected: string[] = []
-  let madeProgress = true
-  while (madeProgress && remainingTokens > 0) {
-    madeProgress = false
-    for (const queue of queues) {
-      while (queue.cursor < queue.entries.length) {
-        const candidate = queue.entries[queue.cursor]
-        queue.cursor += 1
-        if (!candidate || candidate.tokens > remainingTokens) continue
-        selected.push(candidate.rendered)
-        remainingTokens -= candidate.tokens
-        madeProgress = true
-        break
-      }
-    }
-  }
-
-  const disclosure =
-    selected.length === descriptors.length
-      ? `All ${selected.length} shown.`
-      : `${selected.length} of ${descriptors.length} shown, fairly across namespaces; tools.search and tools.describe.tool find the rest.`
-  return [
-    "Signatures of tools inside programs:",
-    disclosure,
-    ...(selected.length > 0
-      ? selected
-      : [
-          "There is no room for a signature here; use tools.search and tools.describe.tool.",
-        ]),
-  ].join("\n\n")
-}
-
-const PROGRAM_RUN_NAMESPACE_CHARACTERS = 900
-
 const PROGRAM_RUN_GUIDE = [
-  "Use a program for those tools and for work over a lot of data: keep the data in variables and return only what you need.",
-  "",
-  "Call with `source`, TypeScript statements (not JSON, a quoted string, a Markdown fence or an import/export module), and optional `yield_time_ms`. When the result's `details.status` is `running`, or `paused` with model authority, continue with `program_resume` and its `execution_id` before starting other work; a host-authority pause is only polled.",
-  "",
-  "Inside a program:",
-  "- `await tools.search({ query, namespace, limit })` finds tools and `await tools.describe.tool({ path })` gives one tool's input and output types; call a tool by the path search gives, with one object: `await <path>(input)`. A call resolves to `{ ok: true, data }` or `{ ok: false, error: { code, message, retryable } }`. Search pages continue with `nextCursor`, and `tools.outer.namespaces.list()` lists namespaces.",
-  "- `read(path, { place })` reads a file, `write(path, text, { place })` writes one, and `run(command, { stdin, tty, place })` runs a shell command, returning `{ stdout, stderr, exitCode }`; `tty: true` gives it a terminal. Without `place` they act in this Task's place; `place` names another place attached to the Space, where they act in that place's folder for this Task under its rules, and the folder a command ends in is kept for the next. A file written with `write` reaches this Task's copy of its folder at once, and every place sees it on its next call; what a command changes reaches it with `task_files` `sync`. A tool of a server that runs in a place takes `{ place }` as its second argument too: `await tools.<path>(input, { place })` calls that server's copy in the named place. They are a program's only file and command access, and `fetch` is not available.",
-  "- `input` holds this Task's `goal`, `dependencyResults` (long ones are references read page by page with `read_task`), `previousResults`, `running`, `inWorkspace` and, for a plugin's Task, its `options`; it is `null` outside a Task.",
-  `- A file a tool returns, such as an image or audio, is saved in this Task's place and stays in the program as an entry of its result's content: \`{ type: "file", path, mimeType, bytes }\`. \`image(entry)\` shows an image to you with this program's result, and an entry made from the path of one shown before, \`{ type: "file", path, mimeType }\`, shows it again; up to ${TOOL_RESULT_IMAGES_MAX} images of at most ${TOOL_RESULT_IMAGE_MAX_BYTES / 1_048_576} MiB each, and at most ${TURN_IMAGES_MAX} images or ${TURN_IMAGES_MAX_TOTAL_BYTES / 1_048_576} MiB of them in one turn; nothing else does. Read other files with \`run()\` or attach them with send_message.`,
-  "- `store(key, value)` keeps JSON for this Task and `load(key)` reads it; `{{value:key}}` in your final text hands a stored value on by reference.",
-  "- `llm(prompt, { input, schema, harness, model, thinking, speed, maxTokens })` asks a model with no tools; with an inline JSON Schema it returns the parsed value. Options default to this Attempt's own, calls are charged to its budget, and `Promise.all` fans them out.",
-  "- `console.*` output returns in the result's logs, very large strings from tool results and logs are cut, and `setTimeout` works. Memory and output are limited.",
+  "Pass TypeScript source or a Task-relative .ts file under a checked-out Folder name or temporary/, plus optional JSON input. Modules use export default async function(input) { ... }. A saved entry can import ./helper.ts. Editing a file only affects new runs.",
+  "Call known operations directly with await tools.namespace.method(input). No imports needed. Calls return values and throw on failure. Inside a program, tools.search() lists namespaces, {namespace} lists operations, {query} finds signatures and {paths} looks up exact signatures in order. Page with nextCursor as cursor. Use tools.search.describe({path}) for details.",
+  "Bare run('git status') and read(path) use the Place selected for this Attempt. Use tools.places.list({}) to find other Places. For work elsewhere, use const linux = place('firecracker@omarchy') and await linux.run('bun test'). It chooses on first use and keeps that workspace for plain calls. The Attempt’s Place stays the same. Use tools.places.lookup({command:['ffmpeg']}) for executable discovery.",
+  "Use folder('footage') or volume('renders') for an authorized alias. file(path) binds a job input or output. read(path), list(), stage(path,{contentBase64}), then merge(stage) on Folders or publish(stage) on Volumes use current permissions. model('reviewer').ask({prompt}) selects an authorized model. Pass account('alias') as account only to a compatible provider.",
+  "For a fresh private sandbox, pass sandbox:true or map inputs and outputs to committed alias/path files. Example: const h = await place({gpu:true}).run(['ffmpeg','-i','in.mov','out.mp4'], {inputs:{'in.mov':'footage/in.mov'}, outputs:{'out.mp4':'renders/out.mp4'}, detached:true}). Each sandbox selects independently within your requirements and pins.",
+  "Steering while a foreground workspace command runs can move the running command to a child Task. If run returns taskId, keep that handle for wait or cancel. Do not start the command again.",
+  "detached:true returns a handle to a workspace command child or sandbox job. Use await wait(h), cancel(h), or work({cursor,limit}) for this Task's work. wait(job,{timeoutMs:0}) reads its receipt. Waiting never publishes. Authorize tools.files.merge({alias,path,stageId}) for Versioned changes or tools.files.publish({alias,path,stageId}) for a staged Volume output separately.",
+  'For a child Task that needs an AI agent, use tools.tasks.spawn({goal,placement:"auto"}) and for await (const child of tools.tasks.asCompleted(handles)). Pin a Place only when required. Use a command child Task for a long-lived process such as a dev server.',
+  "Keep large results in variables. store(key,value) and load(key) persist JSON in this Task. await image(path) displays a workspace, temporary/, or authorized image file (PNG/JPEG/GIF/WebP), and image(entry) displays a tool-returned image file entry. globalThis.budget.remaining() reports time and calls left. Limit a module with export const budget = {maxToolCalls:8, timeoutMs:10000}.",
+  "MCP calls returning structured data (with no files or images) resolve directly to that structured object, even when their output type is unknown; plain text or media results resolve to { content, details }.",
+  "Use program_resume with the same execution_id to check a running program or answer a model pause. A failed run is terminal. Check completed effects and reconcile any unconfirmed operations before submitting only the remaining work with program_run.",
 ].join("\n")
 
 type ProgramRunLimits = {
@@ -1740,44 +1930,19 @@ type ProgramRunLimits = {
 }
 
 function programRunLimitsGuide(limits: ProgramRunLimits) {
-  return `- One run makes at most ${limits.maxToolCalls} calls, \`run\`, \`read\`, \`write\` and \`llm\` included, ${limits.maxConcurrentToolCalls} at a time, in ${Math.round(limits.timeoutMs / 60_000)} minutes.`
+  return `- One run makes at most ${limits.maxToolCalls} calls, ${limits.maxConcurrentToolCalls} at a time, in ${Math.round(limits.timeoutMs / 60_000)} minutes.`
 }
 
 function programRunDescription(limits: ProgramRunLimits) {
   return fittedOuterToolDescription({
     tool: "program_run",
     description: [
-      "Run a TypeScript Tool Program. Every tool you are given can be called inside a program, Outer's own included, and tools that are not among your own are reached there or with ToolSearch if you have it.",
+      "Run a TypeScript program in this Task with its current permissions and approvals.",
       "",
       PROGRAM_RUN_GUIDE,
       programRunLimitsGuide(limits),
     ].join("\n"),
   })
-}
-
-function buildProgramCatalog(
-  catalogService: ToolExecutionCatalogServiceApi,
-  inlineCatalogTokenBudget: number,
-  runToolDescription: string,
-) {
-  const namespaces = buildNamespaceReference(
-    catalogService,
-    PROGRAM_RUN_NAMESPACE_CHARACTERS,
-  )
-  const room =
-    OUTER_TOOL_DESCRIPTION_MAX_CHARACTERS -
-    runToolDescription.length -
-    namespaces.length -
-    3
-  const budgets = [
-    Math.min(inlineCatalogTokenBudget, Math.floor(room / 4)),
-    Math.min(inlineCatalogTokenBudget, Math.floor(room / 6)),
-    Math.min(inlineCatalogTokenBudget, Math.floor(room / 10)),
-  ]
-  const signatures = budgets
-    .map((budget) => buildInlineCatalogReference(catalogService, budget))
-    .find((reference) => reference.length <= room)
-  return { namespaces, signatures: signatures ?? "" }
 }
 
 function buildProgramResumeToolDescription(): string {
@@ -1817,9 +1982,8 @@ function toBridgeErrorMessage(cause: unknown): string {
   const message = toErrorMessage(cause)
   if (llmRefusalCodeOf(message) !== undefined) return message
   if (
-    /^(?:read_refused|run_refused|write_refused|tool_refused|interrupted): /.test(
-      message,
-    )
+    TOOL_PROGRAM_REFUSAL_PREFIX.test(message) ||
+    message.startsWith("interrupted: ")
   )
     return message
   const toolCallLimitMessage = message.match(TOOL_CALL_LIMIT_REFUSAL)?.[0]
@@ -1832,9 +1996,6 @@ function toBridgeErrorMessage(cause: unknown): string {
 function serializeJson(
   value: ToolProgramPlainValue,
   label: string,
-  options?: {
-    maxStringLength?: number
-  },
 ): string | undefined {
   if (Predicate.isUndefined(value)) {
     return undefined
@@ -1851,12 +2012,7 @@ function serializeJson(
   }
 
   try {
-    return JSON.stringify(copied.value, (key, nestedValue) =>
-      Predicate.isString(nestedValue) &&
-      Predicate.isNumber(options?.maxStringLength)
-        ? sanitizeBridgeString(nestedValue, options.maxStringLength, key)
-        : nestedValue,
-    )
+    return JSON.stringify(copied.value)
   } catch (cause) {
     throw new Error(
       `${label} is not JSON serializable: ${toError(cause).message}`,
@@ -1879,6 +2035,7 @@ function normalizeExecutionError(
 ): string {
   const message = toErrorMessage(cause)
   if (message.includes(TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE)) {
+    execution.failurePosition = capturedLocation(execution.capture, message)
     return TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE
   }
   return toolProgramActiveTimeoutExceeded(execution) &&
@@ -1949,9 +2106,14 @@ function toolExecutionName(entry: CatalogEntry): string {
   return entry.descriptor.toolName || entry.tool.name || entry.descriptor.name
 }
 
+const accountMarker = Schema.is(
+  Schema.Struct({ kind: Schema.Literal("outer.account.v1") }),
+)
 function createCodeModeToolDispatchHost(
   host: ToolDispatchHost,
   surfaceId: string,
+  catalog: ProgramCatalog,
+  placeHost: CodeModeRuntimeKernelInput["placeHost"],
 ): CodeModeToolDispatchHost {
   return {
     async invoke(rawAttempt, context) {
@@ -1963,10 +2125,58 @@ function createCodeModeToolDispatchHost(
         programExecutionId: invocation.programExecutionId,
         runtimeDispatchId: invocation.runtimeDispatchId,
       }
+      const target = (await catalog(context.signal, context.legacy)).entry(
+        invocation.path,
+      )
+      const unavailable = (
+        message = "Operation unavailable.",
+        code = "unavailable",
+      ) => {
+        const error = {
+          code,
+          message,
+          retryable: false,
+        }
+        return {
+          toolCallId: invocation.runtimeDispatchId,
+          source,
+          status: "error" as const,
+          result: { ok: false as const, error },
+          error: error.message,
+          isError: true,
+        }
+      }
+      if (!target) return unavailable()
+      const args = invocation.args
+      let dispatchSource = source
+      if (
+        !context.legacy &&
+        (accountMarker(args.account) || accountMarker(args.accountId))
+      ) {
+        const deny = () =>
+          unavailable(
+            "tool_refused: This provider cannot use that account. Choose the account selected for this Space.",
+            "permission_denied",
+          )
+        if (args.account !== undefined && args.accountId !== undefined)
+          return deny()
+        const selection = args.account ?? args.accountId
+        if (
+          !context.scopeBound ||
+          !target.descriptor.callableAddress ||
+          !placeHost?.selectAccount ||
+          !Schema.is(Schema.Struct({ alias: Schema.NonEmptyString }))(selection)
+        )
+          return deny()
+        dispatchSource = {
+          ...source,
+          metadata: { accountAlias: selection.alias },
+        }
+      }
       const hostAttempt = {
-        path: invocation.path,
-        args: invocation.args,
-        source,
+        path: target.path,
+        args,
+        source: dispatchSource,
         parentToolCallId: context.parentToolCallId,
       }
       if (context.signal) {
@@ -2047,7 +2257,8 @@ function createCodeModeToolDispatchHost(
       if (execution.status === "failed" || execution.status === "expired") {
         await host.cancel?.({
           parentToolCallId: completion.parentToolCallId,
-          message: execution.error || "Code Mode execution failed.",
+          message:
+            execution.publicError?.message || "Code Mode execution failed.",
         })
         return
       }
@@ -2199,34 +2410,16 @@ function sanitizeBridgeString(
 
 function buildExecutionSource(
   bridgeExtensions: ReadonlyArray<ToolProgramBridgeExtension>,
-  catalog: ReadonlyArray<CatalogEntry>,
   programInput: Schema.Json | undefined,
+  spawnScope: string,
+  legacy: boolean,
 ): string {
-  const bridgeGuestPaths = bridgeExtensions.map(
-    (extension) => extension.descriptor.guestPath,
-  )
-  const namespaceChildren = new Map<string, Set<string>>()
-  for (const entry of catalog) {
-    const segments = entry.path.split(".")
-    const relative = segments[0] === "tools" ? segments.slice(1) : segments
-    for (let index = 0; index < relative.length; index += 1) {
-      const key = relative.slice(0, index).join(".")
-      const children = namespaceChildren.get(key) ?? new Set<string>()
-      const child = relative[index]
-      if (child) children.add(child)
-      namespaceChildren.set(key, children)
-    }
-  }
-  const enumerableNamespaces = Object.fromEntries(
-    [...namespaceChildren.entries()].map(([key, children]) => [
-      key,
-      [...children].sort(),
-    ]),
-  )
+  const bridgeGuestPaths = bridgeExtensions
+    .map((extension) => extension.descriptor.guestPath)
+    .filter((path) => path !== "__outerCommand" || !legacy)
   return [
     "(() => {",
     '"use strict";',
-    `const __maxBridgeStringLength = ${MAX_BRIDGE_STRING_LENGTH};`,
     `const __maxLogArgLength = ${MAX_LOG_ARGUMENT_LENGTH};`,
     `const __maxLogLineLength = ${MAX_LOG_LINE_LENGTH};`,
     "const __cryoCall = globalThis.__cryoCall;",
@@ -2244,7 +2437,7 @@ function buildExecutionSource(
     "const __describeTool = (input) => __cryoSyncCall('__outerDescribeTool', input === undefined ? '' : JSON.stringify(input));",
     "const __listSources = (input) => __cryoSyncCall('__outerListSources', input === undefined ? '' : JSON.stringify(input));",
     "const __listNamespaces = (input) => __cryoSyncCall('__outerListNamespaces', input === undefined ? '' : JSON.stringify(input));",
-    `const __namespaceChildren = Object.freeze(${JSON.stringify(enumerableNamespaces)});`,
+    "Object.defineProperty(globalThis, '__outerRemainingBudget', {value: () => __cryoSyncCall('__outerBudget', '')});",
     "const __reading = (kind) => Number(__cryoSyncCall('__outerReading', String(kind)));",
     "const __invokeTool = (path, serialized) => { const operationId = __cryoSyncCall('__outerPrepareTool', JSON.stringify(serialized === undefined ? { path } : { path, serialized })); const raw = __cryoCall('__outerInvokeTool', operationId); raw.__outerOperationId = operationId; return raw; };",
     "const __invokeRegisteredBridge = (input) => { const operationId = __cryoSyncCall('__outerPrepareBridge', input === undefined ? '' : JSON.stringify(input)); const raw = __cryoCall('__outerInvokeRegisteredBridge', operationId); raw.__outerOperationId = operationId; return raw; };",
@@ -2279,7 +2472,6 @@ function buildExecutionSource(
     "  return value.slice(0, maxLength) + '\\n...[truncated ' + (value.length - maxLength) + ' characters]';",
     "};",
     "const __decodeBridgeJson = (raw) => raw === undefined ? undefined : JSON.parse(raw, (_key, value) => {",
-    "  if (typeof value === 'string') return __sanitizeBridgeString(value, __maxBridgeStringLength, _key);",
     "  if (value && typeof value === 'object' && !Array.isArray(value)) return Object.assign(Object.create(null), value);",
     "  return value;",
     "});",
@@ -2323,6 +2515,7 @@ function buildExecutionSource(
     "        const memberPath = __dataPath(path, key);",
     "        if (__blockedDataMembers.has(key)) fail('blocked_member', memberPath, 'member is blocked');",
     "        if (descriptor.get || descriptor.set) fail('accessor_not_data', memberPath, 'accessors are not plain data');",
+    "        if (descriptor.value === undefined) continue;",
     "        visit(descriptor.value, memberPath, depth + 1, false);",
     "      }",
     "    } finally { ancestors.delete(value); }",
@@ -2361,6 +2554,13 @@ function buildExecutionSource(
     "  catch(onRejected) { return this.then(undefined, onRejected); }",
     "  finally(onFinally) { const state = __makeToolPromiseState(); __linkState(__stateOf(this), state); const finalizer = typeof onFinally === 'function' ? () => __adoptMembers(state, onFinally()) : onFinally; const promise = this.#promise.finally(finalizer); state.promise = promise; return new __ToolPromise([], promise, state); }",
     "}",
+    "const __callSite = () => {",
+    "  const origin = new Error().stack;",
+    "  return error => {",
+    "    if (error instanceof Error && origin) error.stack = origin;",
+    "    throw error;",
+    "  };",
+    "};",
     "const __wrapOperationPromise = (raw, transformed) => new __ToolPromise(raw && raw.__outerOperationId ? [raw.__outerOperationId] : [], transformed);",
     "const __cancelLosingMembers = (values, winnerIndex) => {",
     "  const winner = new Set(__membersOf(values[winnerIndex]));",
@@ -2380,61 +2580,69 @@ function buildExecutionSource(
     "  race: { configurable: true, writable: true, value(iterable) { const values = Array.from(iterable); const members = __unionMembers(values); if (members.length === 0) return __nativeRace(values); const state = __combinedState(values); const tagged = values.map((value, index) => __nativeResolve(__rawPromiseOf(value)).then(result => ({ index, ok: true, result }), error => ({ index, ok: false, error }))); const promise = __nativeRace(tagged).then(outcome => { __cancelLosingMembers(values, outcome.index); if (outcome.ok) return outcome.result; throw outcome.error; }); state.promise = promise; return new __ToolPromise([], promise, state); } },",
     "  any: { configurable: true, writable: true, value(iterable) { const values = Array.from(iterable); const members = __unionMembers(values); if (members.length === 0) return __nativeAny(values); const state = __combinedState(values); const tagged = values.map((value, index) => __nativeResolve(__rawPromiseOf(value)).then(result => ({ index, result }))); const promise = __nativeAny(tagged).then(outcome => { __cancelLosingMembers(values, outcome.index); return outcome.result; }); state.promise = promise; return new __ToolPromise([], promise, state); } },",
     "});",
-    "const __invokeSerialized = (fn, input) => { __assertPlainData(input, 'Tool Program bridge input', true); const raw = fn(input); return __wrapOperationPromise(raw, Promise.resolve(raw).then(__decodeMaybeJson)); };",
-    "const __makeToolsProxy = (path = []) => new Proxy(() => undefined, {",
-    "  get(_target, prop) {",
-    "    if (prop === 'then' || typeof prop === 'symbol') {",
-    "      return undefined;",
-    "    }",
-    "    if (path.length === 0 && prop === 'search') {",
-    "      return (input) => __invokeSerialized(__searchTools, input);",
-    "    }",
-    "    if (path.length === 0 && prop === 'describe') {",
-    "      return {",
-    "        tool: (input) => __invokeSerialized(__describeTool, input),",
-    "      };",
-    "    }",
-    "    if (path.length === 0 && prop === 'outer') {",
-    "      return {",
-    "        sources: {",
-    "          list: (input) => __invokeSerialized(__listSources, input),",
-    "        },",
-    "        namespaces: {",
-    "          list: (input) => __invokeSerialized(__listNamespaces, input),",
-    "        },",
-    "      };",
-    "    }",
-    "    return __makeToolsProxy([...path, String(prop)]);",
-    "  },",
-    "  ownKeys() {",
-    "    const admitted = __namespaceChildren[path.join('.')] || [];",
-    "    return path.length === 0 ? [...new Set(['search', 'describe', 'outer', ...admitted])] : admitted;",
-    "  },",
-    "  getOwnPropertyDescriptor(_target, prop) {",
-    "    if (typeof prop !== 'string') return undefined;",
-    "    const admitted = __namespaceChildren[path.join('.')] || [];",
-    "    if (!(path.length === 0 && ['search', 'describe', 'outer'].includes(prop)) && !admitted.includes(prop)) return undefined;",
-    "    return { enumerable: true, configurable: true };",
-    "  },",
-    "  apply(_target, _thisArg, args) {",
-    "    if (path.length === 0) {",
-    "      throw new Error('Pathless tool call. Use tools.search({ query }) to find a callable path, then call tools.<path>(args).');",
-    "    }",
-    "    const toolPath = ['tools', ...path].join('.');",
-    "    const payload = args.length > 0 ? args[0] : undefined;",
-    "    __assertPlainData(payload, 'Hidden tool argument', true);",
-    "    const options = args.length > 1 ? args[1] : undefined;",
-    "    if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) throw new TypeError(toolPath + '(input, options) takes an options object as its second argument.');",
-    "    if (options !== undefined && options.place !== undefined) {",
-    "      if (typeof globalThis.__outerToolInPlace !== 'function') throw new Error(toolPath + ' cannot be called in another place from this program.');",
-    "      return globalThis.__outerToolInPlace(payload === undefined ? { path: toolPath, place: options.place } : { path: toolPath, input: payload, place: options.place });",
-    "    }",
-    "    const serialized = payload === undefined ? undefined : JSON.stringify(payload);",
-    "    const raw = __invokeTool(toolPath, serialized);",
-    "    return __wrapOperationPromise(raw, Promise.resolve(raw).then(__decodeMaybeJson));",
-    "  },",
-    "});",
-    "globalThis.tools = __makeToolsProxy();",
+    "const __invokeSerialized = (fn, input) => { __assertPlainData(input, 'Tool Program bridge input', true); const raw = fn(input); return __wrapOperationPromise(raw, Promise.resolve(raw).then(__decodeMaybeJson, __callSite())); };",
+    "let __workflowGraphIndex = 0;",
+    ...(legacy
+      ? [
+          "const __makeToolsProxy = (path = []) => new Proxy(() => undefined, {",
+          "  get(_target, prop) {",
+          "    if (prop === 'then' || typeof prop === 'symbol') {",
+          "      return undefined;",
+          "    }",
+          "    if (path.length === 0 && prop === 'search') {",
+          "      return (input) => __invokeSerialized(__searchTools, input);",
+          "    }",
+          "    if (path.length === 0 && prop === 'describe') {",
+          "      return {",
+          "        tool: (input) => __invokeSerialized(__describeTool, input),",
+          "      };",
+          "    }",
+          "    if (path.length === 0 && prop === 'outer') {",
+          "      return {",
+          "        sources: {",
+          "          list: (input) => __invokeSerialized(__listSources, input),",
+          "        },",
+          "        namespaces: {",
+          "          list: (input) => __invokeSerialized(__listNamespaces, input),",
+          "        },",
+          "      };",
+          "    }",
+          "    return __makeToolsProxy([...path, String(prop)]);",
+          "  },",
+          "  ownKeys() {",
+          "    const admitted = JSON.parse(__cryoSyncCall('__outerToolNames', path.join('.')));",
+          "    return path.length === 0 ? [...new Set(['search', 'describe', 'outer', ...admitted])] : admitted;",
+          "  },",
+          "  getOwnPropertyDescriptor(_target, prop) {",
+          "    if (typeof prop !== 'string') return undefined;",
+          "    if (!(path.length === 0 && ['search', 'describe', 'outer'].includes(prop)) && (prop.includes('.') || __cryoSyncCall('__outerToolListed', [...path, prop].join('.')) !== '1')) return undefined;",
+          "    return { enumerable: true, configurable: true };",
+          "  },",
+          "  apply(_target, _thisArg, args) {",
+          "    if (path.length === 0) {",
+          "      throw new Error('Pathless tool call. Use tools.search({ query }) to find a callable path, then call tools.<path>(args).');",
+          "    }",
+          "    const toolPath = ['tools', ...path].join('.');",
+          "    let payload = args.length > 0 ? args[0] : undefined;",
+          "    __assertPlainData(payload, 'Hidden tool argument', true);",
+          "    if (toolPath === 'tools.tool.tool.create_task' && __outerSpawnScope.startsWith('event-') && Array.isArray(payload?.nodes)) {",
+          "      const key = payload.key === undefined ? 'graph-' + (++__workflowGraphIndex) : payload.key;",
+          "      if (typeof key === 'string' && key.trim()) payload = {...payload,key:__outerSpawnScope + '-' + key};",
+          "    }",
+          "    const options = args.length > 1 ? args[1] : undefined;",
+          "    if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) throw new TypeError(toolPath + '(input, options) takes an options object as its second argument.');",
+          "    if (options !== undefined && options.place !== undefined) {",
+          "      if (typeof globalThis.__outerToolInPlace !== 'function') throw new Error(toolPath + ' cannot be called in another place from this program.');",
+          "      return globalThis.__outerToolInPlace(payload === undefined ? { path: toolPath, place: options.place } : { path: toolPath, input: payload, place: options.place });",
+          "    }",
+          "    const serialized = payload === undefined ? undefined : JSON.stringify(payload);",
+          "    const raw = __invokeTool(toolPath, serialized);",
+          "    return __wrapOperationPromise(raw, Promise.resolve(raw).then(__decodeMaybeJson, __callSite()));",
+          "  },",
+          "});",
+          "globalThis.tools = __makeToolsProxy();",
+        ]
+      : [programToolsSource]),
     `const __registeredBridgePaths = ${JSON.stringify(bridgeGuestPaths)};`,
     "const __llmCall = (invokeBridge) => (prompt, options) => {",
     "  if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) throw new TypeError('llm(prompt, options) takes an options object as its second argument.');",
@@ -2461,6 +2669,10 @@ function buildExecutionSource(
     "  return invokeBridge({ ...(options || {}), path, content }).then(() => undefined);",
     "};",
     "for (const __bridgePath of __registeredBridgePaths) {",
+    legacy
+      ? "  if (__bridgePath.startsWith('__') && __bridgePath !== '__outerToolInPlace') continue;"
+      : "  if (__bridgePath.startsWith('__')) continue;",
+    ...(!legacy ? ["  if (__bridgePath === 'run') continue;"] : []),
     "  const __segments = __bridgePath.split('.');",
     "  let __target = globalThis;",
     "  for (const __segment of __segments.slice(0, -1)) {",
@@ -2488,12 +2700,19 @@ function buildExecutionSource(
     "  const raw = __loadValue(key);",
     "  return raw === undefined ? undefined : JSON.parse(raw);",
     "};",
-    "globalThis.image = (entry) => {",
-    `  if (entry === null || typeof entry !== 'object' || entry.type !== 'file' || typeof entry.path !== 'string') throw new TypeError('image(entry) takes a file a tool returned: an entry of its result content with type "file".');`,
-    `  if (!/^image\\/(png|jpeg|gif|webp)$/.test(String(entry.mimeType))) throw new TypeError('image(entry) shows only PNG, JPEG, GIF and WebP images; ' + entry.path + ' is ' + entry.mimeType + '. Read it with run() or attach it with send_message.');`,
-    `  const refused = __showImage(JSON.stringify({ type: 'input_image', imageUrl: ${JSON.stringify(TOOL_FILE_REFERENCE_PREFIX)} + entry.path, mime: entry.mimeType, bytes: typeof entry.bytes === 'number' ? entry.bytes : 0 }));`,
+    "const __imageCall = (invokeBridge) => (pathOrEntry, options) => {",
+    "  if (typeof pathOrEntry === 'string') {",
+    "    if (pathOrEntry.trim().length === 0) throw new TypeError('image(pathOrEntry, options) takes a non-empty file path or a tool-returned file entry.');",
+    "    if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) throw new TypeError('image(path, options) takes an options object as its second argument.');",
+    "    if (!__registeredBridgePaths.includes('__outerImage')) throw new Error('image(path) is unavailable in this program: it has no place.');",
+    "    return invokeBridge({ ...(options || {}), path: pathOrEntry }).then(() => undefined);",
+    "  }",
+    `  if (pathOrEntry === null || typeof pathOrEntry !== 'object' || pathOrEntry.type !== 'file' || typeof pathOrEntry.path !== 'string') throw new TypeError('image(pathOrEntry) takes a file path or a file a tool returned with type "file".');`,
+    `  if (!/^image\\/(png|jpeg|gif|webp)$/.test(String(pathOrEntry.mimeType))) throw new TypeError('image(pathOrEntry) shows only PNG, JPEG, GIF and WebP images; ' + pathOrEntry.path + ' is ' + pathOrEntry.mimeType + '. Read it with run() or attach it with tools.tasks.sendMessage.');`,
+    `  const refused = __showImage(JSON.stringify({ type: 'input_image', imageUrl: ${JSON.stringify(TOOL_FILE_REFERENCE_PREFIX)} + pathOrEntry.path, mime: pathOrEntry.mimeType, bytes: typeof pathOrEntry.bytes === 'number' ? pathOrEntry.bytes : 0 }));`,
     "  if (typeof refused === 'string') throw new TypeError(refused);",
     "};",
+    "globalThis.image = __imageCall((input) => __invokeSerialized(__invokeRegisteredBridge, { path: '__outerImage', input }));",
     "globalThis.setTimeout = (callback, delay = 0) => __setTimer(callback, delay);",
     "const __NativeDate = Date;",
     "globalThis.Date = new Proxy(__NativeDate, {",
@@ -2513,45 +2732,10 @@ function buildExecutionSource(
     "globalThis.fetch = (..._args) => {",
     "  throw new Error('fetch is not available in code mode');",
     "};",
-    `globalThis.input = ${JSON.stringify(programInput ?? null)};`,
+    "const __freezeInput = value => { if (value && typeof value === 'object') { for (const child of Object.values(value)) __freezeInput(child); Object.freeze(value); } return value; };",
+    `Object.defineProperty(globalThis, '__outerSpawnScope', {value:${JSON.stringify(spawnScope)}});`,
+    `Object.defineProperty(globalThis, 'input', {value:__freezeInput(JSON.parse(${JSON.stringify(JSON.stringify(programInput ?? null))}))});`,
     "})();",
-  ].join("\n")
-}
-
-function buildGuestProgramSource(code: string): string {
-  return [
-    "(async () => {",
-    code,
-    "})().then((value) => {",
-    "  const checked = (() => {",
-    "    const seen = new Set();",
-    "    const visit = (current, label) => {",
-    "      if (current === null || typeof current === 'boolean' || typeof current === 'string') return current;",
-    "      if (typeof current === 'number') {",
-    "        if (!Number.isFinite(current)) throw new TypeError(label + ' cannot contain non-finite numbers.');",
-    "        return current;",
-    "      }",
-    "      if (typeof current !== 'object') throw new TypeError(label + ' must be plain JSON data.');",
-    "      if (seen.has(current)) throw new TypeError(label + ' cannot contain circular references.');",
-    "      seen.add(current);",
-    "      if (Array.isArray(current)) {",
-    "        const out = current.map((item) => visit(item, label));",
-    "        seen.delete(current);",
-    "        return out;",
-    "      }",
-    "      const proto = Object.getPrototypeOf(current);",
-    "      if (proto !== Object.prototype && proto !== null) throw new TypeError(label + ' must be plain JSON data.');",
-    "      const out = {};",
-    "      for (const [k, v] of Object.entries(current)) {",
-    "        if (v !== undefined) out[k] = visit(v, label);",
-    "      }",
-    "      seen.delete(current);",
-    "      return out;",
-    "    };",
-    "    return visit(value === undefined ? null : value, 'Tool Program result');",
-    "  })();",
-    "  return JSON.stringify({ value: checked });",
-    "})",
   ].join("\n")
 }
 
@@ -2582,13 +2766,67 @@ function shownImageRefusal(
   if (execution.modelMedia.some((item) => item.imageUrl === shown.imageUrl))
     return undefined
   if (execution.modelMedia.length >= TOOL_RESULT_IMAGES_MAX)
-    return `image(entry) shows at most ${TOOL_RESULT_IMAGES_MAX} images with one program's result, so ${path} was not shown. Return its path, or show it from another program.`
+    return `image(pathOrEntry) shows at most ${TOOL_RESULT_IMAGES_MAX} images with one program's result, so ${path} was not shown. Return its path, or show it from another program.`
   if (
     execution.modelMediaBytes + shown.bytes >
     TOOL_RESULT_IMAGES_MAX_TOTAL_BYTES
   )
-    return `image(entry) shows at most ${byteCount(TOOL_RESULT_IMAGES_MAX_TOTAL_BYTES)} bytes of images with one program's result, and ${path} would bring it to ${byteCount(execution.modelMediaBytes + shown.bytes)}, so it was not shown. Return its path, or show it from another program.`
+    return `image(pathOrEntry) shows at most ${byteCount(TOOL_RESULT_IMAGES_MAX_TOTAL_BYTES)} bytes of images with one program's result, and ${path} would bring it to ${byteCount(execution.modelMediaBytes + shown.bytes)}, so it was not shown. Return its path, or show it from another program.`
   return undefined
+}
+
+function registerShownImage(
+  execution: ToolProgramExecutionState,
+  shown: ToolProgramInputImageContent & { readonly bytes: number },
+): string | undefined {
+  const refusal = shownImageRefusal(execution, shown)
+  if (refusal !== undefined) return refusal
+  if (execution.modelMedia.some((item) => item.imageUrl === shown.imageUrl)) {
+    return undefined
+  }
+  execution.modelMediaBytes += shown.bytes
+  appendExecutionModelMedia(execution, [
+    { type: "input_image", imageUrl: shown.imageUrl, mime: shown.mime },
+  ])
+  return undefined
+}
+
+function registerShownProgramImage(
+  execution: ToolProgramExecutionState,
+  value: unknown,
+): string | undefined {
+  if (
+    !Schema.is(ProgramImageResult)(value) ||
+    !ALLOWED_SHOWN_IMAGE_MIME.test(value.mimeType) ||
+    value.bytes > TOOL_RESULT_IMAGE_MAX_BYTES
+  ) {
+    return "image(pathOrEntry) requires a valid PNG, JPEG, GIF, or WebP file reference within the image byte limit."
+  }
+  return registerShownImage(execution, {
+    type: "input_image",
+    imageUrl: `${TOOL_FILE_REFERENCE_PREFIX}${value.path}`,
+    mime: value.mimeType,
+    bytes: value.bytes,
+  })
+}
+
+function failShownProgramImage(
+  effects: ProgramEffects,
+  operationId: string,
+  refusal: string,
+): string {
+  const message = TOOL_PROGRAM_REFUSAL_PREFIX.test(refusal)
+    ? refusal
+    : `image_refused: ${refusal}`
+  effects.failed(
+    operationId,
+    normalizeToolProgramFailure({
+      source: "tool_refusal",
+      declaredCode: "image_refused",
+      declaredMessage: message,
+    }),
+  )
+  return message
 }
 
 function containsEmbeddedDataUrl(value: ToolProgramPlainValue): boolean {
@@ -2661,25 +2899,92 @@ const decodeWaitTimerPayload = Schema.decodeUnknownSync(
   ),
 )
 
+class GuestScriptError extends Error {
+  readonly headline: string
+  constructor(headline: string, message: string) {
+    super(message)
+    this.name = "GuestScriptError"
+    this.headline = headline
+  }
+}
+
+function hasStructuredGuestPrefix(message: string): boolean {
+  return (
+    TOOL_PROGRAM_REFUSAL_PREFIX.test(message) ||
+    llmRefusalCodeOf(message) !== undefined ||
+    message.startsWith("interrupted: ") ||
+    message.startsWith("unhandled_tool_rejection: ") ||
+    TOOL_CALL_LIMIT_REFUSAL.test(message)
+  )
+}
+
+function formatCryoHeadline(envelope: {
+  readonly name?: string
+  readonly message?: string
+}): string {
+  const name = envelope.name?.trim() ?? ""
+  const message = envelope.message ?? ""
+  if (name && message) {
+    if (hasStructuredGuestPrefix(message) || message.startsWith(`${name}:`)) {
+      return message
+    }
+    return `${name}: ${message}`
+  }
+  return message || name
+}
+
 function formatCryoError(raw: string): string {
   const parsed = decodeCryoErrorEnvelope(raw)
   if (Option.isSome(parsed)) {
-    const message = parsed.value.message ?? ""
+    const headline = formatCryoHeadline(parsed.value)
     const stack = parsed.value.stack ?? ""
-    if (message && stack) {
-      return stack.includes(message) ? stack : `${message}\n${stack}`
+    if (headline && stack) {
+      return stack.includes(headline) ? stack : `${headline}\n${stack}`
     }
-    if (message) return message
+    if (headline) return headline
     if (stack) return stack
-    if (parsed.value.name) return parsed.value.name
   }
   return raw || "Tool Program execution failed."
+}
+
+function cryoExecutionError(
+  raw: string,
+  execution: ToolProgramExecutionState,
+): Error {
+  const normalized = normalizeExecutionError(formatCryoError(raw), execution)
+  if (
+    normalized === TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE ||
+    normalized.startsWith("Code mode execution timed out after ")
+  ) {
+    return new Error(normalized)
+  }
+  const parsed = decodeCryoErrorEnvelope(raw)
+  if (Option.isNone(parsed)) {
+    return new Error(normalized)
+  }
+  const headline =
+    formatCryoHeadline(parsed.value) ||
+    "Error: Non-error value thrown in Tool Program."
+  return new GuestScriptError(headline, normalized)
+}
+
+function runHostSyncCall<T>(
+  execution: ToolProgramExecutionState,
+  action: () => T,
+): T {
+  try {
+    return action()
+  } catch (cause) {
+    execution.syncBridgeFault = toError(cause)
+    throw new Error(TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE, { cause })
+  }
 }
 
 type CryoResultState = {
   settled: boolean
   value: ToolProgramPlainValue
   error: ToolProgramPlainValue
+  rawError?: string
 }
 
 function readCryoResultState(vm: CryoWasmVm): CryoResultState {
@@ -2700,10 +3005,56 @@ function readCryoResultState(vm: CryoWasmVm): CryoResultState {
       error: undefined,
     }
   }
+  const rawError = vm.resultText()
   return {
     settled: true,
     value: undefined,
-    error: formatCryoError(vm.resultText()),
+    error: formatCryoError(rawError),
+    rawError,
+  }
+}
+
+function requestSteeringYield(execution: ToolProgramExecutionState) {
+  if (execution.steering || !isToolProgramLiveStatus(execution.status)) return
+  execution.steering = true
+  suspendToolProgramActiveClock(execution)
+  for (const notify of execution.steeringWaiters) notify()
+  signalActivity(execution)
+}
+
+async function waitForSteeringDecision(execution: ToolProgramExecutionState) {
+  while (
+    execution.steering &&
+    !execution.terminated &&
+    execution.admissionOpen
+  ) {
+    await new Promise<void>((resolve) => {
+      execution.activityWaiters.add(resolve)
+    })
+  }
+  if (execution.terminated || !execution.admissionOpen)
+    throw new Error("Execution terminated")
+}
+
+async function waitForResultOrSteering(
+  execution: ToolProgramExecutionState,
+  timeoutMs: number,
+) {
+  if (
+    execution.steering ||
+    execution.currentPause?.state.authority === "model"
+  ) {
+    return
+  }
+  let notify: () => void
+  const yielded = new Promise<void>((resolve) => {
+    notify = resolve
+    execution.steeringWaiters.add(resolve)
+  })
+  try {
+    await raceWithTimeout(Promise.race([execution.promise, yielded]), timeoutMs)
+  } finally {
+    execution.steeringWaiters.delete(notify!)
   }
 }
 
@@ -3144,15 +3495,33 @@ function programSourceDigest(code: string): string {
   return createHash("sha256").update(code).digest("hex")
 }
 
+const workflowWake = buildGuestProgramSource(
+  [
+    'if(input.dependencyResults.some(step=>step.outcome!=="succeeded")) await store("__outerWorkflowFailed",true);',
+    'if(await load("__outerWorkflowFailed"))throw new Error("A workflow dependency failed.");',
+    'return input.running.length > 0 ? "Waiting for the remaining workflow steps." : "Workflow steps completed.";',
+  ].join("\n"),
+)
+const workflowInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    taskId: Schema.String,
+    goalRef: Schema.Json,
+    dependencyResults: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    trigger: Schema.optionalKey(
+      Schema.Struct({ key: Schema.String, event: TaskTriggerEventSchema }),
+    ),
+  }),
+)
+
 function canRestoreProgramSnapshot(
   snapshot: ProgramReplaySnapshot | undefined,
-  source: string,
+  sourceSha256: string,
 ): snapshot is ProgramReplaySnapshot {
   return (
     snapshot !== undefined &&
     snapshot.format === "cryo-v1" &&
-    snapshot.sourceSha256 === programSourceDigest(source) &&
-    snapshot.wasmSha256 === loadCryoWasm().sha256
+    snapshot.sourceSha256 === sourceSha256 &&
+    supportsCryoSnapshot(snapshot.wasmSha256)
   )
 }
 
@@ -3171,12 +3540,73 @@ type ActiveInFlightCallEntry = {
   admitted: boolean
 }
 
+const completedResultLimit = "outer.program.completed-result-limit.v1"
+function completedWithoutValue(outcome: ProgramReplayOutcome | undefined) {
+  return (
+    outcome?.kind === "threw" &&
+    !outcome.denied &&
+    outcome.message === completedResultLimit
+  )
+}
+
+function restoreProgramEffects(
+  { replay, effects }: Pick<ToolProgramExecutionState, "replay" | "effects">,
+  resolve: (path: string) => CatalogEntry | undefined,
+) {
+  const snapshot = replay.snapshot
+  if (!snapshot) return
+  for (const call of snapshot.inFlightCalls) {
+    const prior = replay.previous(call.callIndex)
+    if (!prior || prior.path !== call.path) continue
+    const { path, operationId } = call
+    const outcome = prior.outcome
+    if (call.bridgeKind === "tool") {
+      if (resolve(path)?.tool.effects === "read_only") continue
+      effects.begin(operationId, path)
+      if (
+        outcome?.kind === "value" &&
+        Schema.is(CodeModeProgramToolResult)(outcome.value)
+      ) {
+        const { status, result } = outcome.value
+        if (status === "completed" && result.ok) effects.completed(operationId)
+        if (
+          !result.ok &&
+          (result.error.code.toLowerCase() === "permission_denied" ||
+            taskRefusal(path, result) !== undefined)
+        )
+          effects.refused(operationId)
+      }
+    } else {
+      const job =
+        path === "__outerJob" && Schema.is(ProgramJobInputSchema)(call.input)
+          ? call.input
+          : undefined
+      if (!bridgeOperationNames.has(path) && path !== "__outerJob")
+        effects.begin(operationId, "retired_operation")
+      effects.bridge(
+        operationId,
+        path,
+        job?.kind,
+        job && "receiptId" in job && typeof job.receiptId === "string"
+          ? job.receiptId
+          : undefined,
+      )
+      if (outcome?.kind === "value")
+        effects.returned(operationId, path, outcome.value)
+    }
+    if (completedWithoutValue(outcome)) effects.completed(operationId)
+    if (outcome?.kind === "threw" && outcome.denied)
+      effects.refused(operationId)
+  }
+}
+
 async function runQuickJsProgramExecution(input: {
+  modules?: CapturedModules
   programExecutionId: string
   code: string
   programInput: Schema.Json | undefined
   catalog: CatalogEntry[]
-  catalogService: ToolExecutionCatalogServiceApi
+  catalogService: ProgramCatalog
   toolDispatchHost: CodeModeToolDispatchHost
   bridgeExtensions: ReadonlyArray<ToolProgramBridgeExtension>
   values: ToolProgramValueStore
@@ -3186,9 +3616,98 @@ async function runQuickJsProgramExecution(input: {
   maxStackSizeBytes: number
   maxToolCalls: number
 }): Promise<ToolProgramPlainValue> {
-  const sourceSha256 = programSourceDigest(input.code)
-  const helpers = createSearchHelpers(input.catalogService)
-  const byPath = new Map(input.catalog.map((entry) => [entry.path, entry]))
+  const { modules } = input
+  const frozenCapture = input.execution.replay.snapshot?.frozen
+  const dispatchExecutionId =
+    frozenCapture?.executionId ?? input.programExecutionId
+  if (frozenCapture) input.execution.effects.restore(frozenCapture.effects)
+  const workflow = modules?.workflow
+    ? Option.getOrUndefined(workflowInput(input.programInput))
+    : undefined
+  const wake =
+    !workflow?.trigger && (workflow?.dependencyResults?.length ?? 0) > 0
+  const plan = wake ? undefined : modules?.plan
+  if (modules && !isCompatibleProgramHost(modules))
+    throw new Error(
+      "interrupted: This script requires another version of the program host. Review its previous effects before retrying.",
+    )
+  const event = workflow?.trigger
+    ? [workflow.trigger.key, taskTriggerEventKey(workflow.trigger.event)]
+    : undefined
+  const legacy = isLegacyProgram(modules, input.execution.capture)
+  const originalDigest = programSourceDigest(
+    modules
+      ? JSON.stringify([
+          modules.plan.identity.hostSha256,
+          modules.plan.identity.graphSha256,
+          workflow
+            ? [workflow.taskId, workflow.goalRef, event]
+            : input.programInput,
+          wake,
+        ])
+      : legacy
+        ? input.code
+        : JSON.stringify(["outer.places.v1", input.code, input.programInput]),
+  )
+  const oldReader =
+    input.execution.replay.snapshot?.sourceSha256 === originalDigest
+  const sourceSha256 = oldReader
+    ? originalDigest
+    : programSourceDigest("exact-results.v1:" + originalDigest)
+  const refreshCatalog = (frozen?: string) => {
+    const request =
+      legacy || (frozenCapture && !frozenCapture.scope)
+        ? undefined
+        : frozen
+          ? { executionId: dispatchExecutionId, frozen }
+          : { executionId: dispatchExecutionId }
+    return input.catalogService(
+      input.execution.abortController.signal,
+      legacy,
+      request,
+    )
+  }
+  let visible = await refreshCatalog(frozenCapture?.scope)
+  const scope = visible.scope
+  const helpers = createSearchHelpers(() => visible.service())
+  const resolveTool = (path: string) => visible.entry(path)
+  restoreProgramEffects(input.execution, resolveTool)
+
+  const recordValue = async (
+    index: number,
+    operationId: string,
+    value: ToolProgramPlainValue,
+    delivered: ToolProgramPlainValue = value,
+  ) => {
+    const { replay, effects } = input.execution
+    if (!replay.recording) return
+    const refusal = resultRefusal(JSON.stringify(delivered), false)
+    if (refusal) {
+      await replay.finish(index, {
+        kind: "threw",
+        message: effects.isCompleted(operationId)
+          ? completedResultLimit
+          : refusal,
+        denied: false,
+      })
+      throw new Error(refusal)
+    }
+    await replay.finish(index, valueOutcome(replayValue(value)))
+  }
+
+  const restoreValue = (operationId: string, outcome: ProgramReplayOutcome) => {
+    if (completedWithoutValue(outcome)) {
+      input.execution.effects.completed(operationId)
+      throw new Error(oversizedResult)
+    }
+    return replayedOutcome(outcome)
+  }
+
+  const bindings = new ProgramBindings(
+    input.execution.capture,
+    frozenCapture,
+    resolveTool,
+  )
   const extensionByPath = new Map(
     input.bridgeExtensions.map((extension) => [
       extension.descriptor.guestPath,
@@ -3223,7 +3742,14 @@ async function runQuickJsProgramExecution(input: {
       ...operation.record,
       traceSlotId: runtimeDispatchId,
     }
-    const entry = byPath.get(path)
+    const entry = resolveTool(path)
+    bindings.check(path, entry)
+    if (!entry) throw new Error("Operation unavailable.")
+    operation.sdk = { name: path }
+    const started = () => {
+      if (entry && entry.tool.effects !== "read_only")
+        input.execution.effects.begin(operationId, path)
+    }
     const permissionManifest = updateExecutionPermissionManifest({
       execution: input.execution,
       path,
@@ -3257,7 +3783,7 @@ async function runQuickJsProgramExecution(input: {
       call: traceCallInput,
     })
     const invocation = decodeCodeModeProgramToolInvocation({
-      programExecutionId: input.programExecutionId,
+      programExecutionId: dispatchExecutionId,
       runtimeDispatchId,
       path,
       args: args || {},
@@ -3270,10 +3796,15 @@ async function runQuickJsProgramExecution(input: {
       const dispatchedResult = await Effect.runPromise(
         Semaphore.withPermit(
           input.execution.toolCallPermit,
-          Effect.promise(() => {
+          Effect.promise(async () => {
+            if (input.execution.steering)
+              await waitForSteeringDecision(input.execution)
             const signal = startOperation(input.execution, operationId)
+            started()
             return runHostOperationWithCancellation(signal, () =>
               input.toolDispatchHost.invoke(invocation, {
+                legacy,
+                scopeBound: scope !== undefined,
                 parentToolCallId: input.execution.parentToolCallId,
                 signal,
                 onStarted: ({ toolCallId }) => {
@@ -3329,19 +3860,39 @@ async function runQuickJsProgramExecution(input: {
       replayStep = await input.execution.replay.begin({
         index: runtimeToolCallIndex,
         path,
+        physicalPath: entry?.path,
         input: replayValue(args || {}),
       })
       let dispatchedValue: ToolProgramPlainValue
       if (replayStep.kind === "replayed") {
         startOperation(input.execution, operationId)
-        dispatchedValue = replayedOutcome(replayStep.outcome)
+        started()
+        if (replayStep.outcome.kind === "threw" && replayStep.outcome.denied)
+          input.execution.effects.refused(operationId)
+        dispatchedValue = restoreValue(operationId, replayStep.outcome)
       } else dispatchedValue = await dispatchToolPath()
       const result = decodeCodeModeProgramToolResult(dispatchedValue)
-      if (replayStep.kind === "run" && result.status !== "paused")
-        await input.execution.replay.finish(
+      if (result.status === "completed" && result.result.ok)
+        input.execution.effects.completed(operationId)
+      if (
+        !result.result.ok &&
+        (result.result.error.code.toLowerCase() === "permission_denied" ||
+          taskRefusal(path, result.result) !== undefined)
+      )
+        input.execution.effects.refused(operationId)
+      const delivered =
+        legacy || replayStep.kind === "replayed" || result.status === "paused"
+          ? result.result
+          : programValue(entry, result.result, path)
+      if (replayStep.kind === "run" && result.status !== "paused") {
+        replayStep = undefined
+        await recordValue(
           runtimeToolCallIndex,
-          valueOutcome(replayValue(dispatchedValue)),
+          operationId,
+          { ...result, result: delivered },
+          delivered,
         )
+      }
       if (result.status === "paused") {
         if (!result.pause) {
           throw new Error(
@@ -3394,6 +3945,14 @@ async function runQuickJsProgramExecution(input: {
           ok: true as const,
           data: resumeValue,
         }
+        if (resumeResult.ok && resumedDispatch?.status !== "error")
+          input.execution.effects.completed(operationId)
+        if (
+          !resumeResult.ok &&
+          (resumeResult.error.code.toLowerCase() === "permission_denied" ||
+            taskRefusal(path, resumeResult) !== undefined)
+        )
+          input.execution.effects.refused(operationId)
         updateExecutionToolExecution({
           execution: input.execution,
           runtimeDispatchId,
@@ -3417,7 +3976,7 @@ async function runQuickJsProgramExecution(input: {
             ),
           }),
         })
-        return resumeValue
+        return legacy ? resumeValue : programValue(entry, resumeResult, path)
       }
       const completedAt = currentIsoTimestamp()
       if (result.status === "error" || !result.result.ok) {
@@ -3450,7 +4009,7 @@ async function runQuickJsProgramExecution(input: {
           ),
         }),
       })
-      return result.result
+      return delivered
     } catch (cause) {
       failOperation(input.execution, operationId)
       const operation = requireOperation(input.execution, operationId)
@@ -3507,6 +4066,7 @@ async function runQuickJsProgramExecution(input: {
   }
 
   const invokeRegisteredBridge = async (
+    operationId: string,
     invocation: Schema.Schema.Type<
       typeof ToolProgramRegisteredBridgeInvocation
     >,
@@ -3519,6 +4079,40 @@ async function runQuickJsProgramExecution(input: {
     }
     admitToolCall(input.execution, input.maxToolCalls)
     const callId = `${input.execution.parentToolCallId}:bridge:${index}`
+    const operation = requireOperation(input.execution, operationId)
+    const job =
+      invocation.path === "__outerJob" &&
+      Schema.is(ProgramJobInputSchema)(invocation.input)
+        ? invocation.input
+        : undefined
+    const operationName = (kind: string) => {
+      if (kind.startsWith("folder_"))
+        return "files." + kind.slice("folder_".length)
+      if (kind.startsWith("volume_"))
+        return "volumes." + kind.slice("volume_".length)
+      if (kind === "list") return "work"
+      if (kind === "select_workspace") return "place"
+      if (kind === "lookup") return "wait"
+      if (kind === "cancel_child") return "cancel"
+      if (kind === "availability") return "places.lookup"
+      return kind
+    }
+    const name = job ? operationName(job.kind) : invocation.path
+    if (job) operation.sdk = { name }
+    const noteReceipt = (value: unknown) => {
+      if (!job || !Schema.is(RunnerJobResultSchema)(value)) return value
+      if (job.kind === "run" && isUnplacedJob(value))
+        throw new Error(
+          "run_refused: " + value.error.code + ": " + value.error.message,
+        )
+      if (value.ok && "receiptId" in value) {
+        const { receiptId, computerId, placeId, revision } = value
+        operation.sdk = { name, receiptId, computerId, placeId, revision }
+      } else if (value.ok && "file" in value) {
+        operation.sdk = { name, receiptId: value.file.stageId }
+      }
+      return value
+    }
     const copiedInput = copyToolProgramPlainData({
       value: invocation.input,
       mode: extension.descriptor.inputBoundaryMode,
@@ -3533,13 +4127,57 @@ async function runQuickJsProgramExecution(input: {
       path: invocation.path,
       input: replayValue(copiedInput.value),
     })
+    const effects = input.execution.effects
+    const knownReceipt =
+      job && "receiptId" in job && typeof job.receiptId === "string"
+        ? job.receiptId
+        : undefined
     if (step.kind === "replayed") {
+      effects.bridge(operationId, invocation.path, job?.kind, knownReceipt)
+      if (step.outcome.kind === "threw" && step.outcome.denied)
+        effects.refused(operationId)
       if (step.outcome.kind === "threw" && step.outcome.denied)
         input.execution.decidedRefusals.add(
           step.outcome.message.split("\n")[0] ?? step.outcome.message,
         )
-      return replayedOutcome(step.outcome)
+      const restored = restoreValue(operationId, step.outcome)
+      if (invocation.path === "__outerImage") {
+        const refusal = registerShownProgramImage(input.execution, restored)
+        if (refusal !== undefined) {
+          throw new Error(failShownProgramImage(effects, operationId, refusal))
+        }
+        effects.returned(operationId, invocation.path, restored)
+        return noteReceipt(null)
+      }
+      effects.returned(operationId, invocation.path, restored)
+      return noteReceipt(restored)
     }
+    if (input.execution.steering) await waitForSteeringDecision(input.execution)
+    if (!legacy && !scope) {
+      const usesAlias =
+        job &&
+        ("alias" in job ||
+          job.kind === "select_account" ||
+          job.kind === "volume_list" ||
+          (job.kind === "run" &&
+            (job.inputs !== undefined || job.outputs !== undefined)))
+      const asksAlias =
+        invocation.path === "llm" &&
+        (Predicate.hasProperty(invocation.input, "modelAlias") ||
+          Predicate.hasProperty(invocation.input, "accountAlias"))
+      if (usesAlias || asksAlias || invocation.path === "__outerResources") {
+        const message =
+          "permission_denied: This program has no verified resource scope. Start a new program with current access."
+        input.execution.decidedRefusals.add(message)
+        await input.execution.replay.finish(index, {
+          kind: "threw",
+          message,
+          denied: true,
+        })
+        throw new Error(message)
+      }
+    }
+    effects.bridge(operationId, invocation.path, job?.kind, knownReceipt)
     let denied = false
     const value = await Effect.runPromise(
       extension
@@ -3548,11 +4186,16 @@ async function runQuickJsProgramExecution(input: {
             ? signal
             : new AbortController().signal,
           callId,
-          executionId: input.programExecutionId,
+          executionId: dispatchExecutionId,
+          readResources:
+            invocation.path === "__outerResources" && scope
+              ? async () => (await refreshCatalog(scope)).resources
+              : undefined,
           waitsOutside: waitsOutside(input.execution, callId),
         })
         .pipe(
           Effect.mapError((error) => {
+            effects.failed(operationId, error)
             if (error.kind === "permission_denied") {
               denied = true
               input.execution.decidedRefusals.add(
@@ -3583,11 +4226,28 @@ async function runQuickJsProgramExecution(input: {
         `Registered bridge result contains invalid Tool Program data (${copiedOutput.failure.code}) at ${copiedOutput.failure.path}.`,
       )
     }
-    await input.execution.replay.finish(
-      index,
-      valueOutcome(replayValue(copiedOutput.value)),
-    )
-    return copiedOutput.value
+    if (invocation.path === "__outerImage") {
+      const refusal = registerShownProgramImage(
+        input.execution,
+        copiedOutput.value,
+      )
+      if (refusal !== undefined) {
+        const message = failShownProgramImage(effects, operationId, refusal)
+        if (!signal.aborted)
+          await input.execution.replay.finish(index, {
+            kind: "threw",
+            message,
+            denied: false,
+          })
+        throw new Error(message)
+      }
+      effects.returned(operationId, invocation.path, value)
+      await recordValue(index, operationId, copiedOutput.value)
+      return noteReceipt(null)
+    }
+    effects.returned(operationId, invocation.path, value)
+    await recordValue(index, operationId, copiedOutput.value)
+    return noteReceipt(copiedOutput.value)
   }
 
   const handleSyncCall = (name: string, args: string): string | undefined => {
@@ -3608,13 +4268,21 @@ async function runQuickJsProgramExecution(input: {
         input.execution.updatedAt = currentIsoTimestamp()
         return undefined
       }
+      case "__outerBudget":
+        return JSON.stringify(remainingBudget(input.execution))
       case "__outerStoreValue": {
-        const [key, value] = decodeTwoStrings(args)
-        input.values.store(input.programExecutionId, key, value)
+        const [key, value] = runHostSyncCall(input.execution, () =>
+          decodeTwoStrings(args),
+        )
+        runHostSyncCall(input.execution, () => {
+          input.values.store(input.programExecutionId, key, value)
+        })
         return undefined
       }
       case "__outerLoadValue": {
-        return input.values.load(input.programExecutionId, args)
+        return runHostSyncCall(input.execution, () =>
+          input.values.load(input.programExecutionId, args),
+        )
       }
       case "__outerShowImage": {
         const shown = decodeShownImage(args)
@@ -3622,30 +4290,23 @@ async function runQuickJsProgramExecution(input: {
           Option.isNone(shown) ||
           !shown.value.imageUrl.startsWith(TOOL_FILE_REFERENCE_PREFIX)
         )
-          return "image(entry) requires a valid PNG, JPEG, GIF, or WebP file reference within the image byte limit."
-        const refusal = shownImageRefusal(input.execution, shown.value)
-        if (refusal !== undefined) return refusal
-        const { bytes, ...image } = shown.value
-        if (
-          input.execution.modelMedia.some(
-            (item) => item.imageUrl === image.imageUrl,
-          )
-        ) {
-          return undefined
-        }
-        input.execution.modelMediaBytes += bytes
-        appendExecutionModelMedia(input.execution, [image])
-        return undefined
+          return "image(pathOrEntry) requires a valid PNG, JPEG, GIF, or WebP file reference within the image byte limit."
+        return registerShownImage(input.execution, shown.value)
       }
       case "__outerObserveOperation": {
-        const [operationId, observation] = decodeTwoStrings(args)
-        const operation = input.execution.operationRecords.get(operationId)
-        if (operation) {
-          operation.record = observeToolProgramOperation(
-            operation.record,
-            observation === "handled" ? "handled" : "observed",
-          )
-        }
+        const [operationId, observation] = runHostSyncCall(
+          input.execution,
+          () => decodeTwoStrings(args),
+        )
+        runHostSyncCall(input.execution, () => {
+          const operation = input.execution.operationRecords.get(operationId)
+          if (operation) {
+            operation.record = observeToolProgramOperation(
+              operation.record,
+              observation === "handled" ? "handled" : "observed",
+            )
+          }
+        })
         return undefined
       }
       case "__outerCancelOperation": {
@@ -3656,27 +4317,49 @@ async function runQuickJsProgramExecution(input: {
         cancelOperation(input.execution, operationId, reason)
         return undefined
       }
+      case "__outerToolNames":
+        return JSON.stringify(visible.names(args))
+      case "__outerToolListed":
+        return visible.listed(args) ? "1" : "0"
       case "__outerSearchTools": {
+        if (visible.discover)
+          return visible.discover("__outerSearchTools", args)
         const parsed = parseJsonPlainInput(args)
+        if (!legacy) {
+          const query = Schema.decodeUnknownSync(SpaceToolSearchInputSchema, {
+            onExcessProperty: "error",
+          })(parsed)
+          if (!query.paths && !query.namespace && !query.query)
+            throw new Error("Supply a query, namespace or exact tool paths.")
+          const full = (path: string) =>
+            path.startsWith("tools.") ? path : "tools." + path
+          const page = query.paths
+            ? { items: query.paths.map((p) => helpers.describeTool(full(p))) }
+            : helpers.search({
+                ...query,
+                namespace: query.namespace ? full(query.namespace) : undefined,
+              })
+          return serializeJson(page, "tools.search result")
+        }
         const result = helpers.search(
           Schema.decodeUnknownSync(CatalogSearchInput)(parsed, {
             onExcessProperty: "error",
           }),
         )
-        return serializeJson(result, "tools.search result", {
-          maxStringLength: MAX_BRIDGE_STRING_LENGTH,
-        })
+        return serializeJson(result, "tools.search result")
       }
       case "__outerDescribeTool": {
+        if (visible.discover)
+          return visible.discover("__outerDescribeTool", args)
         const parsed = parseJsonPlainInput(args)
-        const result = helpers.describeTool(
+        const path =
           Schema.decodeUnknownSync(CatalogDescribeInput)(parsed, {
             onExcessProperty: "error",
-          })?.path ?? "",
+          })?.path ?? ""
+        const result = helpers.describeTool(
+          legacy || path.startsWith("tools.") ? path : "tools." + path,
         )
-        return serializeJson(result, "tools.describe.tool result", {
-          maxStringLength: MAX_BRIDGE_STRING_LENGTH,
-        })
+        return serializeJson(result, "tools.describe.tool result")
       }
       case "__outerListSources": {
         const parsed = parseJsonPlainInput(args)
@@ -3685,9 +4368,7 @@ async function runQuickJsProgramExecution(input: {
             onExcessProperty: "error",
           }),
         )
-        return serializeJson(result, "tools.outer.sources.list result", {
-          maxStringLength: MAX_BRIDGE_STRING_LENGTH,
-        })
+        return serializeJson(result, "tools.outer.sources.list result")
       }
       case "__outerListNamespaces": {
         const parsed = parseJsonPlainInput(args)
@@ -3696,13 +4377,13 @@ async function runQuickJsProgramExecution(input: {
             onExcessProperty: "error",
           }),
         )
-        return serializeJson(result, "tools.outer.namespaces.list result", {
-          maxStringLength: MAX_BRIDGE_STRING_LENGTH,
-        })
+        return serializeJson(result, "tools.outer.namespaces.list result")
       }
       case "__outerReading": {
-        return String(
-          input.execution.replay.reading(args === "seed" ? "seed" : "clock"),
+        return runHostSyncCall(input.execution, () =>
+          String(
+            input.execution.replay.reading(args === "seed" ? "seed" : "clock"),
+          ),
         )
       }
       case "__outerPrepareTool": {
@@ -3711,12 +4392,17 @@ async function runQuickJsProgramExecution(input: {
             "Tool Program exceeded maximum queued pending operations.",
           )
         }
-        const payload = decodePrepareToolPayload(args)
+        const payload = runHostSyncCall(input.execution, () =>
+          decodePrepareToolPayload(args),
+        )
+        bindings.check(payload.path, resolveTool(payload.path))
         const parsedArgs = parseSerializedBridgeInput(payload.serialized)
-        const operationId = registerDeferredOperation({
-          execution: input.execution,
-          kind: "tool_dispatch",
-        })
+        const operationId = runHostSyncCall(input.execution, () =>
+          registerDeferredOperation({
+            execution: input.execution,
+            kind: "tool_dispatch",
+          }),
+        )
         preparedToolCalls.set(operationId, {
           path: payload.path,
           args: parsedArgs,
@@ -3729,15 +4415,22 @@ async function runQuickJsProgramExecution(input: {
             "Tool Program exceeded maximum queued pending operations.",
           )
         }
-        const parsed = Schema.decodeUnknownSync(
-          ToolProgramRegisteredBridgeInvocation,
-        )(parseJsonPlainInput(args), { onExcessProperty: "error" })
-        const kind =
-          extensionByPath.get(parsed.path)?.descriptor.operationKind ??
-          "registered_bridge"
-        const operationId = registerDeferredOperation({
-          execution: input.execution,
-          kind,
+        const plainInput = parseJsonPlainInput(args)
+        const { parsed, operationId } = runHostSyncCall(input.execution, () => {
+          const decoded = Schema.decodeUnknownSync(
+            ToolProgramRegisteredBridgeInvocation,
+          )(plainInput, { onExcessProperty: "error" })
+          const kind =
+            extensionByPath.get(decoded.path)?.descriptor.operationKind ??
+            "registered_bridge"
+          const id = registerDeferredOperation({
+            execution: input.execution,
+            kind,
+          })
+          const name = bridgeOperationNames.get(decoded.path)
+          if (name && extensionByPath.has(decoded.path))
+            requireOperation(input.execution, id).sdk = { name }
+          return { parsed: decoded, operationId: id }
         })
         preparedBridgeCalls.set(operationId, parsed)
         return operationId
@@ -3768,7 +4461,9 @@ async function runQuickJsProgramExecution(input: {
         return undefined
       }
       default:
-        throw new Error(`Unknown Tool Program sync bridge: ${name}`)
+        return runHostSyncCall(input.execution, () => {
+          throw new Error(`Unknown Tool Program sync bridge: ${name}`)
+        })
     }
   }
 
@@ -3913,12 +4608,9 @@ async function runQuickJsProgramExecution(input: {
             return
           }
           try {
-            const serialized = serializeJson(
-              value,
-              `Tool result for ${entry.path}`,
-              {
-                maxStringLength: MAX_BRIDGE_STRING_LENGTH,
-              },
+            const serialized = exactResult(
+              serializeJson(value, "Tool result"),
+              oldReader,
             )
             completeOperation(input.execution, operationId)
             if (typeof serialized === "undefined") {
@@ -3972,10 +4664,17 @@ async function runQuickJsProgramExecution(input: {
     void Effect.runPromise(
       Semaphore.withPermit(
         input.execution.toolCallPermit,
-        Effect.promise(() => {
+        Effect.promise(async () => {
+          if (input.execution.steering)
+            await waitForSteeringDecision(input.execution)
           const signal = startOperation(input.execution, operationId)
           return runHostOperationWithCancellation(signal, () =>
-            invokeRegisteredBridge(bridgeInvocation, signal, callIndex),
+            invokeRegisteredBridge(
+              operationId,
+              bridgeInvocation,
+              signal,
+              callIndex,
+            ),
           )
         }),
       ),
@@ -3993,9 +4692,10 @@ async function runQuickJsProgramExecution(input: {
           return
         }
         try {
-          const serialized = serializeJson(value, "registered bridge result", {
-            maxStringLength: MAX_BRIDGE_STRING_LENGTH,
-          })
+          const serialized = exactResult(
+            serializeJson(value, "registered bridge result"),
+            oldReader,
+          )
           completeOperation(input.execution, operationId)
           if (typeof serialized === "undefined") {
             enqueueCryoSettlement(input.execution, {
@@ -4039,31 +4739,38 @@ async function runQuickJsProgramExecution(input: {
       if (input.execution.replay.diverged() !== undefined) return true
       return toolProgramActiveTimeoutExceeded(input.execution)
     },
-    onSyncCall: handleSyncCall,
+    onSyncCall: (name: string, args: string) =>
+      exactResult(handleSyncCall(name, args), oldReader),
     onCall: handleAsyncCall,
   }
 
   const savedSnapshot = input.execution.replay.snapshot
   let restoredSnapshot: ProgramReplaySnapshot | undefined
   let vm: CryoWasmVm | undefined
-  if (canRestoreProgramSnapshot(savedSnapshot, input.code)) {
+  if (savedSnapshot !== undefined) {
+    const review = () =>
+      new Error(
+        "interrupted: The original program snapshot cannot be verified with this engine, graph or host version. " +
+          input.execution.effects.review(),
+      )
+    if (!canRestoreProgramSnapshot(savedSnapshot, sourceSha256)) throw review()
     try {
       const bytes = new Uint8Array(
         Buffer.from(savedSnapshot.bytesBase64, "base64"),
       )
-      vm = CryoWasmVm.fromBytes(bytes, vmCallbacks).vm
+      const restored = CryoWasmVm.fromBytes(bytes, {
+        ...vmCallbacks,
+        moduleHostSha256: plan?.identity.hostSha256,
+        moduleGraphSha256: plan?.identity.graphSha256,
+      })
+      if (restored.header.wasmSha256 !== savedSnapshot.wasmSha256)
+        throw review()
+      vm = restored.vm
       restoredSnapshot = savedSnapshot
     } catch {
-      vm = undefined
+      throw review()
     }
-  }
-  if (vm === undefined) {
-    if (
-      savedSnapshot !== undefined &&
-      input.execution.replay.fallbackValues !== undefined
-    ) {
-      await input.values.seed?.(input.execution.replay.fallbackValues)
-    }
+  } else {
     vm = CryoWasmVm.createRaw({
       maxMemoryBytes: input.memoryLimitBytes,
       maxStackBytes: input.maxStackSizeBytes,
@@ -4110,6 +4817,12 @@ async function runQuickJsProgramExecution(input: {
       }
       const snapshotBytes = vm.toBytes()
       const snapshot: ProgramReplaySnapshot = {
+        frozen: bindings.freeze(
+          input.programInput,
+          input.execution.effects.history(),
+          dispatchExecutionId,
+          scope,
+        ),
         format: "cryo-v1",
         wasmSha256: vm.wasmSha256,
         sourceSha256,
@@ -4200,12 +4913,34 @@ async function runQuickJsProgramExecution(input: {
         dispatchInFlightCall(entry)
       }
     } else {
-      const programCode = prepareToolProgramSource(input.code)
+      const script =
+        plan || wake
+          ? workflowWake
+          : buildGuestProgramSource(prepareToolProgramSource(input.code))
+      const workflowScope = event
+        ? "event-" + programSourceDigest(JSON.stringify(event)).slice(0, 32)
+        : "workflow"
+      if (
+        event &&
+        input.values.load(input.programExecutionId, "__outerWorkflowFailed") ===
+          "true"
+      )
+        input.values.store(
+          input.programExecutionId,
+          "__outerWorkflowFailed",
+          "false",
+        )
       const preludeStatus = vm.eval(
         buildExecutionSource(
           input.bridgeExtensions,
-          input.catalog,
           input.programInput,
+          input.execution.replay.recording
+            ? workflowScope
+            : programSourceDigest(input.execution.parentToolCallId).slice(
+                0,
+                32,
+              ),
+          legacy,
         ),
         "outer-tool-program-prelude.js",
       )
@@ -4217,26 +4952,24 @@ async function runQuickJsProgramExecution(input: {
           ),
         )
       }
-      const evalStatus = vm.eval(
-        buildGuestProgramSource(programCode),
-        EXECUTION_FILENAME,
-      )
+      const evalStatus = plan
+        ? vm.evalModules(plan)
+        : vm.eval(script, EXECUTION_FILENAME)
       checkExecutionGuards(input.execution)
       await dispatchQueuedCalls()
       if (
         evalStatus === CRYO_STATUS.ERROR &&
         input.execution.pendingDeferreds.size === 0
       ) {
-        throw new Error(
-          normalizeExecutionError(
-            formatCryoError(vm.resultText()),
-            input.execution,
-          ),
-        )
+        throw cryoExecutionError(vm.resultText(), input.execution)
       }
     }
 
     while (true) {
+      if (input.execution.steering && input.execution.admissionOpen)
+        await waitForSteeringDecision(input.execution)
+      if (input.execution.pendingSettlements.length > 0)
+        visible = await refreshCatalog(scope)
       applyPendingSettlements({
         vm,
         execution: input.execution,
@@ -4245,21 +4978,13 @@ async function runQuickJsProgramExecution(input: {
 
       const state = readCryoResultState(vm)
       if (state.settled) {
-        if (input.execution.admissionOpen) {
-          if (typeof state.error === "undefined") {
-            input.execution.admissionOpen = false
-          } else {
-            closeOperationScope(
-              input.execution,
-              toolProgramActiveTimeoutExceeded(input.execution)
-                ? "timeout"
-                : "parent_failed",
-            )
-            if (!input.execution.abortController.signal.aborted) {
-              input.execution.abortController.abort("parent_failed")
-            }
-          }
+        if (typeof state.error !== "undefined") {
+          throw cryoExecutionError(
+            state.rawError ?? toErrorMessage(state.error),
+            input.execution,
+          )
         }
+        input.execution.admissionOpen = false
         if (input.execution.pendingDeferreds.size > 0) {
           await waitForActivity(input.execution)
           continue
@@ -4291,9 +5016,6 @@ async function runQuickJsProgramExecution(input: {
           throw new Error(
             `unhandled_tool_rejection: ${unhandledFailure[1].record.kind} failed without an observed ToolPromise; await the call or attach catch().`,
           )
-        }
-        if (typeof state.error !== "undefined") {
-          throw new Error(normalizeExecutionError(state.error, input.execution))
         }
         input.execution.acceptingChildUpdates = false
         return state.value
@@ -4327,10 +5049,12 @@ async function runQuickJsProgramExecution(input: {
 }
 
 async function startToolProgramExecution(input: {
+  modules?: CapturedModules
+  capture?: unknown
   code: string
   programInput: Schema.Json | undefined
   catalog: CatalogEntry[]
-  catalogService: ToolExecutionCatalogServiceApi
+  catalogService: ProgramCatalog
   toolDispatchHost: CodeModeToolDispatchHost
   bridgeExtensions: ReadonlyArray<ToolProgramBridgeExtension>
   values: ToolProgramValueStore
@@ -4355,6 +5079,14 @@ async function startToolProgramExecution(input: {
   owner?: Omit<ToolProgramExecutionOwner, "controllerToolCallId">
 }) {
   const executionId = `program_${crypto.randomUUID()}`
+  const timeoutMs = Math.min(
+    input.timeoutMs,
+    input.modules?.budget?.timeoutMs ?? input.timeoutMs,
+  )
+  const maxToolCalls = Math.min(
+    input.maxToolCalls,
+    input.modules?.budget?.maxToolCalls ?? input.maxToolCalls,
+  )
   const startedAt = currentIsoTimestamp()
   const pauseQueue = await Effect.runPromise(
     Queue.unbounded<ToolProgramPauseStateData>(),
@@ -4370,6 +5102,7 @@ async function startToolProgramExecution(input: {
     promise: Promise.resolve(undefined),
     surfaceId: input.surfaceId,
     source: input.code,
+    capture: input.capture,
     logs: [],
     diagnostics: [],
     publicDiagnostics: [],
@@ -4386,19 +5119,22 @@ async function startToolProgramExecution(input: {
     updatedAt: startedAt,
     pendingDeferreds: new Set(),
     pendingSettlements: [],
-    waitingOutside: new Set(),
+    waitingOutside: new Map(),
     activeTimers: new Map(),
     activityWaiters: new Set(),
+    steering: false,
+    steeringWaiters: new Set(),
     firstActivity,
     signalFirstActivity,
     nextTimerId: 1,
     nextRuntimeToolCallIndex: 1,
     nextOperationIndex: 1,
     operationRecords: new Map(),
+    effects: new ProgramEffects(),
     admissionOpen: true,
     acceptingChildUpdates: true,
     admittedToolCalls: 0,
-    maxToolCalls: input.maxToolCalls,
+    maxToolCalls,
     maxLiveExecutions: input.maxLiveExecutions,
     toolCallPermit,
     parentToolCallId: input.parentToolCallId,
@@ -4417,7 +5153,7 @@ async function startToolProgramExecution(input: {
     nextLifecycleSequence: 0,
     activeTimeMs: 0,
     activeStartedAtMs: Date.now(),
-    activeTimeoutMs: input.timeoutMs,
+    activeTimeoutMs: timeoutMs,
     pauseLeaseMs: input.pauseLeaseMs,
     pauseLeaseExpired: false,
     replay: input.replay ?? notRecordingProgramReplay,
@@ -4440,11 +5176,11 @@ async function startToolProgramExecution(input: {
   await emitToolProgramLifecycle(executionId, execution, {
     kind: "opened",
     limits: {
-      timeoutMs: input.timeoutMs,
+      timeoutMs,
       pauseLeaseMs: input.pauseLeaseMs,
       memoryLimitBytes: input.memoryLimitBytes,
       maxStackSizeBytes: input.maxStackSizeBytes,
-      maxToolCalls: input.maxToolCalls,
+      maxToolCalls,
       maxConcurrentToolCalls: input.maxConcurrentToolCalls,
       maxLiveExecutions: input.maxLiveExecutions,
       maxOutputBytes: input.maxOutputBytes,
@@ -4453,6 +5189,7 @@ async function startToolProgramExecution(input: {
   })
 
   const promise = runQuickJsProgramExecution({
+    modules: input.modules,
     programExecutionId: executionId,
     code: input.code,
     programInput: input.programInput,
@@ -4462,10 +5199,10 @@ async function startToolProgramExecution(input: {
     bridgeExtensions: input.bridgeExtensions,
     values: input.values,
     execution,
-    timeoutMs: input.timeoutMs,
+    timeoutMs,
     memoryLimitBytes: input.memoryLimitBytes,
     maxStackSizeBytes: input.maxStackSizeBytes,
-    maxToolCalls: input.maxToolCalls,
+    maxToolCalls,
   })
   input.executions.set(executionId, execution)
 
@@ -4528,21 +5265,30 @@ async function startToolProgramExecution(input: {
           status: "failed",
           unsafeError: diverged,
         })
-      if (!execution.publicError) {
+      if (
+        !execution.publicError ||
+        (error instanceof GuestScriptError && !execution.pauseLeaseExpired)
+      ) {
         const correlationId = `fault:${crypto.randomUUID()}`
         const diagnostic = executionPublicDiagnostic({
           status: execution.pauseLeaseExpired ? "expired" : "failed",
           unsafeError: execution.error,
           correlationId,
+          ...(error instanceof GuestScriptError
+            ? { guestHeadline: error.headline }
+            : undefined),
         })
-        execution.publicError = execution.decidedRefusals.has(
-          diagnostic.message,
-        )
-          ? { ...diagnostic, kind: "permission_denied" }
-          : diagnostic
+        execution.publicError =
+          execution.decidedRefusals.has(diagnostic.message) ||
+          (error instanceof GuestScriptError &&
+            execution.decidedRefusals.has(
+              error.headline.split("\n", 1)[0] ?? error.headline,
+            ))
+            ? { ...diagnostic, kind: "permission_denied" }
+            : diagnostic
         recordExecutionPrivateFault({
           execution,
-          cause: error,
+          cause: execution.syncBridgeFault ?? error,
           diagnostic: execution.publicError,
         })
       }
@@ -4580,7 +5326,7 @@ async function startToolProgramExecution(input: {
 
   const clampedYieldTimeMs = Math.min(
     Math.max(0, Math.trunc(input.yieldTimeMs)),
-    input.timeoutMs,
+    timeoutMs,
   )
   await (clampedYieldTimeMs === 0
     ? raceWithTimeout(
@@ -4592,7 +5338,7 @@ async function startToolProgramExecution(input: {
         ]),
         25,
       )
-    : raceWithTimeout(settledPromise, clampedYieldTimeMs))
+    : waitForResultOrSteering(execution, clampedYieldTimeMs))
   return {
     executionId,
     execution,
@@ -4622,6 +5368,20 @@ function formatToolResultText(details: CodeModeToolResultDetails): string {
     `execution_id: ${details.execution_id}`,
   ]
 
+  if (details.trace?.metadata?.yieldedForSteering === true) {
+    lines.push(
+      "A new instruction arrived. Review accepted operations before continuing with program_resume or terminating.",
+    )
+  }
+  if (
+    details.status === "running" &&
+    Array.isArray(details.waiting_outside) &&
+    details.waiting_outside.length > 0
+  ) {
+    lines.push(
+      ...formatToolResultField("waiting", details.waiting_outside.join("; ")),
+    )
+  }
   if ("result" in details) {
     lines.push(
       ...formatToolResultField("result", formatToolResultJson(details.result)),
@@ -4632,6 +5392,7 @@ function formatToolResultText(details: CodeModeToolResultDetails): string {
     lines.push(...formatToolResultField("error", details.error))
   }
 
+  if (details.effects) lines.push(...renderProgramFailure(details.effects))
   if (details.pause) {
     lines.push(
       ...formatToolResultField(
@@ -4660,7 +5421,7 @@ function withoutEmbeddedDataUrls(text: string): string {
   return text.replace(
     EMBEDDED_DATA_URL,
     (url) =>
-      `[embedded data URL omitted: ${url.length} characters; image(entry) shows a file a tool returned]`,
+      `[embedded data URL omitted: ${url.length} characters; await image(path) displays an image file or image(entry) shows a file a tool returned]`,
   )
 }
 
@@ -4765,6 +5526,14 @@ function executionLifecycleResult(
       waitingOnTools: waitingTools,
     })
   }
+  const waitingOutsideStatements = [
+    ...new Set(execution.waitingOutside.values()),
+  ]
+  if (waitingOutsideStatements.length > 0) {
+    Object.assign(lifecycleResult, {
+      waitingOutside: waitingOutsideStatements,
+    })
+  }
   if (execution.status === "completed") {
     Object.assign(lifecycleResult, { result: execution.result ?? null })
   }
@@ -4861,6 +5630,11 @@ function lifecycleResultToCodeModeDetails(
       waiting_on_tools: result.waitingOnTools ?? [result.waitingOnTool],
     })
   }
+  if (result.waitingOutside && result.waitingOutside.length > 0) {
+    Object.assign(details, {
+      waiting_outside: [...result.waitingOutside],
+    })
+  }
   if (result.status === "completed") {
     Object.assign(details, { result: result.result ?? null })
   }
@@ -4869,6 +5643,19 @@ function lifecycleResultToCodeModeDetails(
       error: result.error.message,
       error_diagnostic: result.error,
     })
+  }
+  if (
+    result.status === "failed" ||
+    result.status === "expired" ||
+    result.status === "lost" ||
+    result.status === "terminated"
+  ) {
+    const effects = Option.getOrUndefined(
+      Schema.decodeUnknownOption(ProgramFailureReport)(
+        result.trace.metadata?.effects,
+      ),
+    )
+    if (effects) Object.assign(details, { effects })
   }
   if (result.pause) Object.assign(details, { pause: result.pause })
   return details
@@ -4933,11 +5720,24 @@ async function terminateExecutionState(
   execution: ToolProgramExecutionState,
   message: string,
 ) {
+  if (
+    !isTerminalExecutionStatus(execution.status) &&
+    !execution.abortController.signal.aborted
+  ) {
+    execution.promise = terminateLiveExecution(executionId, execution, message)
+  }
+  await execution.promise
+}
+
+async function terminateLiveExecution(
+  executionId: string,
+  execution: ToolProgramExecutionState,
+  message: string,
+) {
+  const running = execution.promise
   execution.terminated = true
   closeOperationScope(execution, "terminated")
-  if (!execution.abortController.signal.aborted) {
-    execution.abortController.abort(message)
-  }
+  execution.abortController.abort(message)
   const paused = execution.currentPause
   if (paused) {
     await Effect.runPromise(
@@ -4948,7 +5748,7 @@ async function terminateExecutionState(
     )
   }
   cancelExecutionActivity(execution)
-  await execution.promise.catch(() => undefined)
+  await running.catch(() => undefined)
   await drainOperationAcknowledgements(execution)
   execution.acceptingChildUpdates = false
   execution.status = "terminated"
@@ -4984,7 +5784,7 @@ async function terminateExecutionState(
 function makeQuickJsToolProgramExecutorService(input: {
   catalog: CatalogEntry[]
   programInput: (() => Schema.Json | undefined) | undefined
-  catalogService: ToolExecutionCatalogServiceApi
+  catalogService: ProgramCatalog
   toolDispatchHost: CodeModeToolDispatchHost
   bridgeExtensions: ReadonlyArray<ToolProgramBridgeExtension>
   values: ToolProgramValueStore
@@ -5013,6 +5813,11 @@ function makeQuickJsToolProgramExecutorService(input: {
   readonly programStatus: (
     executionId: string,
   ) => ToolProgramLifecycleResultData["status"] | null
+  readonly programYield: () => void
+  readonly continueAfterSteering: (
+    executionId: string,
+    owner: ToolProgramExecutionAccessAddressData,
+  ) => void
   readonly programStop: (reason: string) => Promise<void>
 } {
   const executions: ToolProgramExecutionRegistry = new Map()
@@ -5024,16 +5829,28 @@ function makeQuickJsToolProgramExecutorService(input: {
   let liveExecutionCount = 0
   let admissionOpen = true
 
+  const isTerminalLifecycleStatus = (status: string) =>
+    status === "completed" ||
+    status === "failed" ||
+    status === "terminated" ||
+    status === "lost" ||
+    status === "expired"
+
+  const sameTaskSurface = (
+    owner: ToolProgramExecutionAccessAddressData | undefined,
+    caller: ToolProgramExecutionAccessAddressData,
+  ) =>
+    !!owner &&
+    owner.taskId === caller.taskId &&
+    owner.surfaceId === caller.surfaceId &&
+    owner.runtimeManifestFingerprint === caller.runtimeManifestFingerprint
+
   const ownerMatches = (
     execution: ToolProgramExecutionState,
     owner: ToolProgramExecutionAccessAddressData,
   ) =>
-    !!execution.owner &&
-    execution.owner.taskId === owner.taskId &&
-    execution.owner.attemptId === owner.attemptId &&
-    execution.owner.surfaceId === owner.surfaceId &&
-    execution.owner.runtimeManifestFingerprint ===
-      owner.runtimeManifestFingerprint
+    sameTaskSurface(execution.owner, owner) &&
+    execution.owner?.attemptId === owner.attemptId
 
   const ownerMismatchError = () =>
     executorError({
@@ -5041,6 +5858,29 @@ function makeQuickJsToolProgramExecutorService(input: {
       code: "TOOL_PROGRAM_OWNER_MISMATCH",
       message: "The Tool Program execution is owned by another address.",
     })
+
+  const priorAttemptActiveError = () =>
+    executorError({
+      kind: "invalid_data_value",
+      code: "TOOL_PROGRAM_ATTEMPT_ENDED",
+      message:
+        "The Tool Program execution belonged to an earlier turn of this Task that has ended and is no longer live.",
+    })
+
+  const checkLiveOrPriorAttempt = (
+    executionId: string,
+    execution: ToolProgramExecutionState,
+    owner: ToolProgramExecutionAccessAddressData,
+  ) => {
+    if (ownerMatches(execution, owner)) return Effect.succeed(undefined)
+    if (!sameTaskSurface(execution.owner, owner)) {
+      return Effect.fail(ownerMismatchError())
+    }
+    if (isTerminalLifecycleStatus(execution.status)) {
+      return Effect.succeed(executionLifecycleResult(executionId, execution))
+    }
+    return Effect.fail(priorAttemptActiveError())
+  }
 
   const deleteRetainedTerminalExecution = (executionId: string) => {
     const terminal = terminalExecutions.get(executionId)
@@ -5074,13 +5914,7 @@ function makeQuickJsToolProgramExecutorService(input: {
     collectTerminalExecutions()
     const terminal = terminalExecutions.get(executionId)
     if (!terminal) return undefined
-    const matches =
-      terminal.owner.taskId === owner.taskId &&
-      terminal.owner.attemptId === owner.attemptId &&
-      terminal.owner.surfaceId === owner.surfaceId &&
-      terminal.owner.runtimeManifestFingerprint ===
-        owner.runtimeManifestFingerprint
-    if (!matches) return ownerMismatchError()
+    if (!sameTaskSurface(terminal.owner, owner)) return ownerMismatchError()
     return terminal.result
   }
 
@@ -5119,15 +5953,16 @@ function makeQuickJsToolProgramExecutorService(input: {
             }),
           )
         }
-        const matches =
-          execution.owner.taskId === request.owner.taskId &&
-          execution.owner.attemptId === request.owner.attemptId &&
-          execution.owner.surfaceId === request.owner.surfaceId &&
-          execution.owner.runtimeManifestFingerprint ===
-            request.owner.runtimeManifestFingerprint
-        return matches
-          ? Effect.succeed(durableExecutionLifecycleResult(execution))
-          : Effect.fail(ownerMismatchError())
+        if (!sameTaskSurface(execution.owner, request.owner)) {
+          return Effect.fail(ownerMismatchError())
+        }
+        if (
+          execution.owner.attemptId !== request.owner.attemptId &&
+          !isTerminalLifecycleStatus(execution.status)
+        ) {
+          return Effect.fail(priorAttemptActiveError())
+        }
+        return Effect.succeed(durableExecutionLifecycleResult(execution))
       }),
     )
   }
@@ -5136,6 +5971,7 @@ function makeQuickJsToolProgramExecutorService(input: {
     executionId: string
     execution: ToolProgramExecutionState
   }) => {
+    if (request.execution.cleanup) return request.execution.cleanup
     try {
       if (request.execution.owner) {
         terminalExecutions.set(request.executionId, {
@@ -5157,11 +5993,12 @@ function makeQuickJsToolProgramExecutorService(input: {
           ]),
         )
       }
-      await deleteTerminalExecution({
+      request.execution.cleanup = deleteTerminalExecution({
         toolDispatchHost: input.toolDispatchHost,
         executions,
         ...request,
       })
+      await request.execution.cleanup
     } finally {
       for (const [resolutionId, executionId] of consumedHostResolutions) {
         if (executionId === request.executionId) {
@@ -5203,14 +6040,35 @@ function makeQuickJsToolProgramExecutorService(input: {
   return {
     programStatus: (executionId) => {
       const execution = executions.get(executionId)
-      if (execution) return execution.status
+      if (execution) {
+        return ownerMatches(execution, input.owner) ||
+          isTerminalLifecycleStatus(execution.status)
+          ? execution.status
+          : null
+      }
       const retained = retainedTerminalResult(executionId, input.owner)
       return retained && "executionId" in retained ? retained.status : null
     },
+    programYield: () => {
+      for (const execution of executions.values())
+        if (ownerMatches(execution, input.owner))
+          requestSteeringYield(execution)
+    },
+    continueAfterSteering: (executionId, owner) => {
+      const execution = executions.get(executionId)
+      if (!execution?.steering || !ownerMatches(execution, owner)) return
+      execution.steering = false
+      holdActiveClockWhileWaitingOutside(execution)
+      signalActivity(execution)
+    },
     programStop: async (reason) => {
-      for (const [executionId, execution] of executions)
-        if (execution.status === "running" || execution.status === "paused")
+      for (const [executionId, execution] of executions.entries())
+        if (execution.status === "running" || execution.status === "paused") {
           await terminateExecutionState(executionId, execution, reason)
+          await cleanupTerminalExecution({ executionId, execution }).catch(
+            () => undefined,
+          )
+        }
     },
     shutdown: Effect.gen(function* () {
       admissionOpen = false
@@ -5297,7 +6155,19 @@ function makeQuickJsToolProgramExecutorService(input: {
           try: () =>
             startToolProgramExecution({
               code: request.source,
-              programInput: input.programInput?.(),
+              programInput:
+                request.arguments?.input === undefined
+                  ? input.programInput?.()
+                  : Schema.decodeUnknownSync(Schema.Json)(
+                      request.arguments.input,
+                    ),
+              capture: request.arguments?.capture,
+              modules:
+                request.arguments?.modules === undefined
+                  ? undefined
+                  : Schema.decodeUnknownSync(CapturedModules, {
+                      onExcessProperty: "error",
+                    })(request.arguments.modules),
               catalog: input.catalog,
               catalogService: input.catalogService,
               toolDispatchHost: input.toolDispatchHost,
@@ -5410,9 +6280,12 @@ function makeQuickJsToolProgramExecutorService(input: {
           const durable = yield* lookupDurableExecution(request)
           return durable ?? (yield* Effect.fail(notFoundError()))
         }
-        if (!ownerMatches(execution, request.owner)) {
-          return yield* Effect.fail(ownerMismatchError())
-        }
+        const access = yield* checkLiveOrPriorAttempt(
+          request.executionId,
+          execution,
+          request.owner,
+        )
+        if (access) return access
         const emitHeartbeat = () =>
           Effect.tryPromise({
             try: () =>
@@ -5448,8 +6321,8 @@ function makeQuickJsToolProgramExecutorService(input: {
           }
           yield* Effect.tryPromise({
             try: () =>
-              raceWithTimeout(
-                execution.promise,
+              waitForResultOrSteering(
+                execution,
                 Math.min(Math.max(0, Math.trunc(yieldTimeMs)), input.timeoutMs),
               ),
             catch: () =>
@@ -5512,9 +6385,12 @@ function makeQuickJsToolProgramExecutorService(input: {
           const durable = yield* lookupDurableExecution(envelope.success)
           return durable ?? (yield* Effect.fail(notFoundError()))
         }
-        if (!ownerMatches(execution, envelope.success.owner)) {
-          return yield* Effect.fail(ownerMismatchError())
-        }
+        const access = yield* checkLiveOrPriorAttempt(
+          envelope.success.executionId,
+          execution,
+          envelope.success.owner,
+        )
+        if (access) return access
         const paused = execution.currentPause
         if (!paused) {
           return yield* Effect.fail(
@@ -5600,8 +6476,8 @@ function makeQuickJsToolProgramExecutorService(input: {
         }
         yield* Effect.tryPromise({
           try: () =>
-            raceWithTimeout(
-              execution.promise,
+            waitForResultOrSteering(
+              execution,
               Math.min(
                 Math.max(
                   0,
@@ -5838,9 +6714,12 @@ function makeQuickJsToolProgramExecutorService(input: {
           }
           return retained
         }
-        if (!ownerMatches(execution, request.owner)) {
-          return yield* Effect.fail(ownerMismatchError())
-        }
+        const access = yield* checkLiveOrPriorAttempt(
+          request.executionId,
+          execution,
+          request.owner,
+        )
+        if (access) return access
 
         return executionLifecycleResult(request.executionId, execution)
       }),
@@ -5871,9 +6750,12 @@ function makeQuickJsToolProgramExecutorService(input: {
           const durable = yield* lookupDurableExecution(request)
           return durable ?? (yield* Effect.fail(notFoundError()))
         }
-        if (!ownerMatches(execution, request.owner)) {
-          return yield* Effect.fail(ownerMismatchError())
-        }
+        const access = yield* checkLiveOrPriorAttempt(
+          request.executionId,
+          execution,
+          request.owner,
+        )
+        if (access) return access
 
         yield* Effect.tryPromise({
           try: () =>
@@ -5925,12 +6807,12 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
         )
       }
       const catalog = buildToolExecutionCatalog(input.rawToolInventory)
-      const catalogService = makeToolExecutionCatalogService({
-        rawToolInventory: input.rawToolInventory,
-      })
+      const catalogService = programCatalog(input, catalog)
       const toolDispatchHost = createCodeModeToolDispatchHost(
         input.toolDispatchHost,
         input.execution.surfaceId,
+        catalogService,
+        input.placeHost,
       )
       const privateFaultService =
         yield* makeInMemoryToolProgramPrivateFaultService()
@@ -5938,19 +6820,36 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
       for (const extension of input.bridgeExtensions ?? []) {
         yield* bridgeRegistry.register(extension)
       }
-      const bridgeExtensions = yield* bridgeRegistry.list()
       const runnerConfig = yield* Schema.decodeUnknownEffect(
         ToolProgramRuntimeRunnerConfig,
         { onExcessProperty: "error" },
       )(input.execution.runnerConfig ?? {})
+      yield* bridgeRegistry.register(
+        workflowPreview({
+          host: input.placeHost,
+          catalog: catalogService,
+          config: runnerConfig,
+          bootstrap: (sample) =>
+            buildExecutionSource(
+              input.bridgeExtensions ?? [],
+              sample,
+              "workflow",
+              false,
+            ),
+          read: readCryoResultState,
+        }),
+      )
+      const bridgeExtensions = yield* bridgeRegistry.list()
       const initialYieldMs =
         runnerConfig.initialYieldMs !== undefined
           ? Math.max(0, runnerConfig.initialYieldMs)
-          : 50
-      const timeoutMs =
+          : DEFAULT_INITIAL_YIELD_MS
+      const timeoutMs = Math.min(
+        runnerConfig.programBudget?.timeoutMs ?? Infinity,
         runnerConfig.timeoutMs !== undefined
           ? Math.max(100, runnerConfig.timeoutMs)
-          : DEFAULT_EXECUTION_TIMEOUT_MS
+          : DEFAULT_EXECUTION_TIMEOUT_MS,
+      )
       const pauseLeaseMs =
         runnerConfig.pauseLeaseMs !== undefined
           ? Math.max(100, runnerConfig.pauseLeaseMs)
@@ -5963,10 +6862,12 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
         runnerConfig.maxStackSizeBytes !== undefined
           ? Math.max(64 * 1024, runnerConfig.maxStackSizeBytes)
           : DEFAULT_MAX_STACK_SIZE_BYTES
-      const maxToolCalls =
+      const maxToolCalls = Math.min(
+        runnerConfig.programBudget?.maxToolCalls ?? Infinity,
         runnerConfig.maxToolCalls !== undefined
           ? Math.max(0, runnerConfig.maxToolCalls)
-          : DEFAULT_MAX_TOOL_CALLS
+          : DEFAULT_MAX_TOOL_CALLS,
+      )
       const maxConcurrentToolCalls =
         runnerConfig.maxConcurrentToolCalls !== undefined
           ? Math.max(1, runnerConfig.maxConcurrentToolCalls)
@@ -5985,20 +6886,11 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
           : DEFAULT_MAX_OUTPUT_TOKENS
       const values = makeTaskValueStore(input.taskValuesHost)
       const replays = new Map<string, ProgramReplay>()
-      const inlineCatalogTokenBudget =
-        runnerConfig.inlineCatalogTokenBudget !== undefined
-          ? Math.max(0, runnerConfig.inlineCatalogTokenBudget)
-          : DEFAULT_INLINE_CATALOG_TOKEN_BUDGET
       const runToolDescription = programRunDescription({
         maxToolCalls,
         maxConcurrentToolCalls,
         timeoutMs,
       })
-      const programCatalog = buildProgramCatalog(
-        catalogService,
-        inlineCatalogTokenBudget,
-        runToolDescription,
-      )
       const resumeToolDescription = fittedOuterToolDescription({
         tool: "program_resume",
         description: buildProgramResumeToolDescription(),
@@ -6042,29 +6934,99 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
         executorService.shutdown.pipe(Effect.orDie),
       )
 
+      const restoredDispatches = new Map<string, string>()
       const settlePlace = async (
         details: CodeModeToolResultDetails,
       ): Promise<CodeModeToolResultDetails> => {
-        if (!isToolProgramLiveStatus(details.status))
-          await input.placeHost?.settle?.({
-            executionId: details.execution_id,
-          })
+        if (!isToolProgramLiveStatus(details.status)) {
+          const executionId =
+            restoredDispatches.get(details.execution_id) ?? details.execution_id
+          restoredDispatches.delete(details.execution_id)
+          await input.placeHost?.settle?.({ executionId })
+        }
         return details
       }
 
-      const executeRun = async (
+      const admitRun = async (
         runInput: CodeModeProgramRunInput,
-        context: { readonly toolCallId: string },
+        context: { readonly toolCallId: string; readonly abort?: AbortSignal },
       ) => {
-        const { source, yield_time_ms } = runInput
         const opened = await openProgramReplay({
           host: input.programReplayHost,
           controllerToolCallId: context.toolCallId,
         })
-        if (
-          opened.values === undefined ||
-          canRestoreProgramSnapshot(opened.snapshot, source)
-        ) {
+        const restore = {
+          recording: opened.replay.recording,
+          historical: opened.replay.historical,
+          frozen: opened.snapshot?.frozen,
+        }
+        const captured = await Effect.runPromise(
+          Schema.decodeUnknownEffect(CodeModeProgramRunInput, {
+            onExcessProperty: "error",
+          })(runInput).pipe(
+            Effect.mapError(() => ({
+              message:
+                "Supply exactly one nonempty source or Task-relative .ts file, optional JSON input and a nonnegative integer yield_time_ms.",
+            })),
+            Effect.flatMap((request) =>
+              captureProgram(
+                request,
+                input.placeHost,
+                context.abort
+                  ? AbortSignal.any([
+                      context.abort,
+                      AbortSignal.timeout(timeoutMs),
+                    ])
+                  : AbortSignal.timeout(timeoutMs),
+                false,
+                restore,
+              ),
+            ),
+            Effect.result,
+          ),
+        )
+        if (Result.isFailure(captured)) {
+          const effects = new ProgramEffects()
+          if (restore.frozen) effects.restore(restore.frozen.effects)
+          restoreProgramEffects(
+            { replay: opened.replay, effects },
+            () => undefined,
+          )
+          const diagnostic: ToolProgramPublicDiagnostic = {
+            kind: "invalid_tool_input",
+            code: restore.historical
+              ? "TOOL_CALL_INTERRUPTED"
+              : "program_source_invalid",
+            message: restore.historical
+              ? "interrupted: The saved program requires a different host, graph or compiler. " +
+                effects.review()
+              : captured.failure.message,
+            retryable: false,
+          }
+          return buildToolResult(
+            {
+              status: "failed",
+              effects: effects.failure(
+                undefined,
+                restore.historical
+                  ? "interrupted: previous program"
+                  : undefined,
+                !restore.historical && "location" in captured.failure
+                  ? captured.failure.location
+                  : undefined,
+              ),
+              execution_id: "rejected_" + crypto.randomUUID(),
+              error: diagnostic.message,
+              error_diagnostic: diagnostic,
+            },
+            true,
+            [],
+            maxOutputTokens,
+          )
+        }
+        const { yield_time_ms } = runInput
+        const { code: source, capture, modules } = captured.success
+        if (opened.values === undefined || opened.snapshot !== undefined) {
           await values.ready()
         } else {
           await values.seed(opened.values)
@@ -6076,6 +7038,7 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
             executorService
               .run({
                 source,
+                arguments: { input: capture.input, capture, modules },
                 parentToolCallId: context.toolCallId,
                 yieldTimeMs:
                   typeof yield_time_ms === "number" &&
@@ -6091,6 +7054,9 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
         } finally {
           replays.delete(context.toolCallId)
         }
+        const original = opened.snapshot?.frozen?.executionId
+        if (original !== undefined)
+          restoredDispatches.set(lifecycleResult.executionId, original)
         await values.settle(
           lifecycleResult.executionId,
           !isToolProgramLiveStatus(lifecycleResult.status),
@@ -6113,6 +7079,8 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
           typeof yield_time_ms === "number" && Number.isFinite(yield_time_ms)
             ? Math.max(0, Math.trunc(yield_time_ms))
             : initialYieldMs
+        if (!terminate)
+          executorService.continueAfterSteering(execution_id, executionOwner)
         const operation = terminate
           ? executorService.terminate({
               executionId: execution_id,
@@ -6148,6 +7116,57 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
         )
       }
 
+      const delivered = new Map<
+        string,
+        {
+          digest: string
+          execution: Promise<ReturnType<typeof buildToolResult> | string>
+        }
+      >()
+      let deliveryAttempt: string | undefined
+      const executeRun = async (
+        request: CodeModeProgramRunInput,
+        context: Parameters<typeof admitRun>[1],
+      ) => {
+        const attemptId = executionOwner.attemptId
+        if (deliveryAttempt !== attemptId) {
+          delivered.clear()
+          deliveryAttempt = attemptId
+        }
+        const digest = programSourceDigest(
+          JSON.stringify([
+            request.file,
+            request.source,
+            request.input !== undefined,
+            request.input,
+          ]),
+        )
+        const prior = delivered.get(context.toolCallId)
+        if (prior) {
+          if (prior.digest !== digest)
+            throw new Error(
+              "This tool call already identifies a different program.",
+            )
+          const execution = await prior.execution
+          if (typeof execution !== "string") return execution
+          return executeResume({
+            execution_id: execution,
+            ...(request.yield_time_ms === undefined
+              ? {}
+              : { yield_time_ms: request.yield_time_ms }),
+          })
+        }
+        const result = admitRun(request, context)
+        const execution = result.then((value) =>
+          value.details.execution_id.startsWith("rejected_")
+            ? value
+            : value.details.execution_id,
+        )
+        delivered.set(context.toolCallId, { digest, execution })
+        await execution
+        return result
+      }
+
       return {
         runToolDescription,
         resumeToolDescription,
@@ -6156,7 +7175,7 @@ export function createCodeModeRuntimeKernel(input: CodeModeRuntimeKernelInput) {
         runtimeState: {
           surfaceId: input.execution.surfaceId,
           programStatus: executorService.programStatus,
-          programCatalog,
+          programYield: executorService.programYield,
           programStop: executorService.programStop,
           executionControl: {
             poll: (

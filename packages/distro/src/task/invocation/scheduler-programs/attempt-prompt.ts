@@ -8,6 +8,10 @@ import type { TaskReferenceResolverServiceApi } from "#outer/task/composition/re
 import { SchedulerLifecycleError } from "#outer/task/errors"
 import { attemptResourceAuthoritySnapshot } from "#outer/task/invocation/folder-authority-snapshot"
 import type { CompiledInstructions } from "#outer/instruction/compiler"
+import type {
+  AttemptPromptPlaceContext,
+  PlacePromptCandidate,
+} from "#outer/instruction/plugin-sections"
 import type { LeftOutFolder } from "#outer/task/invocation/runtime/runtime-pack-binding"
 import { sentFromAnotherSpace } from "#outer/task/core/started-from"
 import type { TaskQueryApi } from "#outer/task/queries/service"
@@ -23,6 +27,8 @@ type Services = {
 
 type AttemptPromptProgramInput = PrepareAttemptPromptInput & {
   readonly system: CompiledInstructions
+  readonly placeSections?: ReadonlyArray<PlacePromptCandidate>
+  readonly attemptPlace?: AttemptPromptPlaceContext | undefined
   readonly agentHarnesses: ReadonlyArray<SpaceAgentHarness>
   readonly unreachableServices: ReadonlyArray<string>
 }
@@ -71,6 +77,8 @@ export function makeAttemptPromptProgram(services: Services) {
         task: input.task,
         attemptGrant: input.attemptGrant,
         system: input.system,
+        placeSections: input.placeSections ?? [],
+        attemptPlace: input.attemptPlace,
         referencedTask: referencedTaskParts,
         grantedTools: grantedToolRefs(input.modelToolDefinitions),
         leftOutFolders: services.leftOutFolders(input.task.taskId),

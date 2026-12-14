@@ -6,7 +6,7 @@ import {
 } from "@outer/gate/contracts/lead"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, like } from "drizzle-orm"
-import { Effect, Option, Schema } from "effect"
+import { Clock, Effect, Option, Schema } from "effect"
 import { outerLeadObjects } from "#outer/lead/lead-schema"
 
 export const grantsKey = (lead: string) => `computer/${lead}/offline-grants`
@@ -36,6 +36,7 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(signedGrant))
 export function leadGrantedOfflineAccess(
   owner: string,
   term: typeof LeadTermRefSchema.Type,
+  spaceId?: string,
 ) {
   return Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
@@ -70,8 +71,11 @@ export function leadGrantedOfflineAccess(
       )
       .all()
     const versions = new Map(policies.map(({ key, version }) => [key, version]))
+    const now = yield* Clock.currentTimeMillis
     return decoded.grants.some(
       (grant) =>
+        (spaceId === undefined ||
+          (grant.spaceId === spaceId && grant.expiresAt > now)) &&
         versions.get(`computer/${grant.host}/offline-policy`) === grant.policy,
     )
   }).pipe(Effect.orElseSucceed(() => true))

@@ -6,9 +6,19 @@ import {
   type PaintPage,
 } from "#components/document-preview/office/office-pages"
 import { styles as s } from "#components/document-preview/office/office-preview.stylex"
+import {
+  commentExcerpt,
+  commentTargetId,
+  pageFractionRect,
+  type OfficeCommentPicking,
+  type OfficeCommentTarget,
+  type OfficePagePicker,
+  type OfficePagePoint,
+} from "#internal/office-preview/office-comment"
 import type {
   SlideMethods,
   SlideSummary,
+  SlideTarget,
 } from "#internal/office-preview/slide-protocol"
 import { rasterize } from "#internal/office-preview/vector-pictures"
 import { createWorkerClient } from "#internal/office-preview/worker-rpc"
@@ -16,17 +26,56 @@ import { createWorkerClient } from "#internal/office-preview/worker-rpc"
 type Opened = {
   readonly slides: ReadonlyArray<SlideSummary>
   readonly paint: PaintPage
+  readonly targets: (index: number) => Promise<ReadonlyArray<SlideTarget>>
 }
+
+const BACKGROUND_COVERAGE = 0.95
+
+const describeSlideTarget = (target: SlideTarget) =>
+  `${target.kind} ${commentExcerpt(target.name)}`
+
+const slideTargetAt = (
+  targets: ReadonlyArray<SlideTarget>,
+  x: number,
+  y: number,
+) => {
+  let found: SlideTarget | undefined
+  let foundArea = Number.POSITIVE_INFINITY
+  for (const target of targets) {
+    const area = target.width * target.height
+    if (
+      area >= BACKGROUND_COVERAGE ||
+      x < target.left ||
+      x > target.left + target.width ||
+      y < target.top ||
+      y > target.top + target.height
+    ) {
+      continue
+    }
+    if (
+      area < foundArea ||
+      (area === foundArea && target.kind === "text" && found?.kind !== "text")
+    ) {
+      found = target
+      foundArea = area
+    }
+  }
+  return found
+}
+
+const WHOLE_SLIDE = { left: 0, top: 0, width: 1, height: 1 }
 
 export default function PresentationPreview({
   bytes,
   showNotes = false,
+  picking,
   onHasNotesChange,
   onDetails,
   onError,
 }: {
   readonly bytes: ArrayBuffer
   readonly showNotes?: boolean
+  readonly picking?: OfficeCommentPicking | undefined
   readonly onHasNotesChange?: (hasNotes: boolean) => void
   readonly onDetails: (text: string) => void
   readonly onError: (cause: Error) => void
@@ -35,6 +84,10 @@ export default function PresentationPreview({
   const [page, setPage] = useState(0)
   const [failed, setFailed] = useState<Readonly<Record<number, boolean>>>({})
   const scroll = useRef<((index: number, y?: number) => void) | null>(null)
+  const hovered = useRef({
+    key: "",
+    sequence: 0,
+  })
 
   const attachWorker = useCallback(
     (element: HTMLDivElement | null) => {
@@ -103,6 +156,20 @@ export default function PresentationPreview({
         if (!signal.aborted) await paint(index, canvas, scale, signal, true)
       }
 
+      const targetsByIndex = new Map<
+        number,
+        Promise<ReadonlyArray<SlideTarget>>
+      >()
+      const targets = (index: number) => {
+        const cached = targetsByIndex.get(index)
+        if (cached) return cached
+        const loaded = engine
+          .call("targets", { index }, { signal: controller.signal })
+          .catch((): ReadonlyArray<SlideTarget> => [])
+        targetsByIndex.set(index, loaded)
+        return loaded
+      }
+
       const copy = bytes.slice(0)
       void engine
         .call(
@@ -117,7 +184,7 @@ export default function PresentationPreview({
               "Preview is limited to presentations with 1 to 500 slides.",
             )
           }
-          setOpened({ slides, paint })
+          setOpened({ slides, paint, targets })
           onHasNotesChange?.(slides.some((slide) => Boolean(slide.notes)))
           onDetails(
             slides.length === 1 ? "1 slide" : `${String(slides.length)} slides`,
@@ -134,6 +201,62 @@ export default function PresentationPreview({
     },
     [bytes, onDetails, onError, onHasNotesChange],
   )
+
+  const describePoint = async (
+    point: OfficePagePoint,
+  ): Promise<{
+    readonly key: string
+    readonly target: OfficeCommentTarget
+  }> => {
+    const found = opened
+      ? slideTargetAt(await opened.targets(point.index), point.x, point.y)
+      : undefined
+    const slide = `Slide ${String(point.index + 1)}`
+    const box = found ?? WHOLE_SLIDE
+    const label = found ? `${slide} · ${describeSlideTarget(found)}` : slide
+    return {
+      key: `${String(point.index)}:${label}:${String(box.left)}:${String(box.top)}`,
+      target: {
+        id: commentTargetId(),
+        label,
+        locate: () => pageFractionRect(point.row, box),
+      },
+    }
+  }
+
+  const picker: OfficePagePicker | undefined =
+    picking === undefined || opened === undefined
+      ? undefined
+      : {
+          hover: (point) => {
+            const sequence = hovered.current.sequence + 1
+            hovered.current = { key: hovered.current.key, sequence }
+            if (!point) {
+              hovered.current = { key: "", sequence }
+              picking.onHover(undefined)
+              return
+            }
+            void describePoint(point).then((described) => {
+              if (
+                hovered.current.sequence !== sequence ||
+                hovered.current.key === described.key
+              ) {
+                return
+              }
+              hovered.current = { key: described.key, sequence }
+              picking.onHover(described.target)
+            })
+          },
+          pick: (point) => {
+            hovered.current = {
+              key: "",
+              sequence: hovered.current.sequence + 1,
+            }
+            void describePoint(point).then((described) =>
+              picking.onPick(described.target),
+            )
+          },
+        }
 
   const select = (index: number) => {
     if (!opened) return
@@ -172,6 +295,7 @@ export default function PresentationPreview({
           paint={opened.paint}
           kind="slide"
           scrollRef={scroll}
+          picker={picker}
           onPageChange={setPage}
           onError={onError}
           overlay={(index) => {

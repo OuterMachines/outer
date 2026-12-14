@@ -64,22 +64,23 @@ const main = Effect.gen(function* () {
     )
   yield* fs.makeDirectory(unitsRoot, { recursive: true })
 
-  yield* Effect.acquireRelease(
-    run(
-      "newer checkout",
-      "artifact_builder",
-      "git",
-      ["worktree", "add", "--detach", newerRoot, "HEAD"],
-      repositoryRoot,
-    ),
-    () =>
-      run(
-        "remove newer checkout",
-        "artifact_builder",
-        "git",
-        ["worktree", "remove", "--force", newerRoot],
-        repositoryRoot,
-      ).pipe(Effect.ignore),
+  const archive = yield* fs.makeTempFileScoped({ directory: checkRoot })
+  yield* run(
+    "newer source",
+    "artifact_builder",
+    "git",
+    ["archive", "--format=tar", `--output=${archive}`, "HEAD"],
+    repositoryRoot,
+  )
+  yield* Effect.acquireRelease(fs.makeDirectory(newerRoot), () =>
+    fs.remove(newerRoot, { recursive: true, force: true }).pipe(Effect.orDie),
+  )
+  yield* run(
+    "newer checkout",
+    "artifact_builder",
+    "tar",
+    ["-xf", archive, "-C", newerRoot],
+    repositoryRoot,
   )
   for (const changed of CHANGED_SKILLS) {
     const skill = path.join(newerRoot, changed)

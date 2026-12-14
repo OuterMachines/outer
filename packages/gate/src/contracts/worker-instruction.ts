@@ -1,4 +1,9 @@
+import { ExecutionConfinementClassSchema } from "@outer/gate/contracts/execution-host"
 import { GrantConsequenceClassSchema } from "@outer/gate/contracts/grant-principal"
+import {
+  PlaceFeatureSchema,
+  PlaceTargetSchema,
+} from "@outer/gate/contracts/place"
 import { Schema } from "effect"
 
 const NonEmptyStringSchema = Schema.Trim.check(Schema.isMinLength(1))
@@ -35,4 +40,22 @@ export const PromptContributionSchema = Schema.Struct({
 })
 export type PromptContribution = Schema.Schema.Type<
   typeof PromptContributionSchema
+>
+
+export const PlacePromptScopeSchema = Schema.Struct({
+  targets: Schema.optional(Schema.Array(PlaceTargetSchema)),
+  confinement: Schema.optional(Schema.Array(ExecutionConfinementClassSchema)),
+  needs: Schema.optional(Schema.Array(PlaceFeatureSchema)),
+})
+export type PlacePromptScope = Schema.Schema.Type<typeof PlacePromptScopeSchema>
+
+export const PlaceScopedPromptContributionSchema = Schema.Struct({
+  contributionId: NonEmptyStringSchema,
+  version: NonEmptyStringSchema,
+  content: NonEmptyStringSchema,
+  scope: PlacePromptScopeSchema,
+  elsewhere: Schema.optional(NonEmptyStringSchema),
+})
+export type PlaceScopedPromptContribution = Schema.Schema.Type<
+  typeof PlaceScopedPromptContributionSchema
 >

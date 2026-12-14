@@ -8,6 +8,7 @@ import {
 } from "drizzle-orm/sqlite-core"
 import { sql } from "drizzle-orm"
 import { Schema, Struct } from "effect"
+import { TaskPlacePreferenceSchema } from "@outer/gate/contracts/place"
 import { TaskRecordSchema } from "@outer/gate/contracts/task"
 
 const TASK_ROW_STATUSES = [
@@ -74,9 +75,10 @@ export const TaskDefinitionSchema = TaskRecordSchema.mapFields(
 
 export const TaskUpdatedSchema = Schema.Struct({
   changed: Schema.fromJsonString(
-    TaskRecordSchema.mapFields(
-      Struct.pick(["title", ...TASK_DEFINITION_FIELDS]),
-    ).mapFields(Struct.map(Schema.optionalKey)),
+    TaskRecordSchema.mapFields((fields) => ({
+      ...Struct.pick(fields, ["title", ...TASK_DEFINITION_FIELDS]),
+      place: Schema.optional(TaskPlacePreferenceSchema),
+    })).mapFields(Struct.map(Schema.optionalKey)),
   ),
   removed: Schema.Array(Schema.Literals(TASK_REMOVABLE_FIELDS)),
   reason: Schema.optional(Schema.NonEmptyString),

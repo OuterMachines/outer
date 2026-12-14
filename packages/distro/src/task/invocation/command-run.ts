@@ -255,6 +255,13 @@ export function runCommand(input: CommandRun) {
     if (input.adopt !== undefined) {
       if (Option.isNone(session)) session = yield* sessionFolder
       adopted = yield* input.adopt
+      if (Option.isNone(adopted))
+        return {
+          kind: "refused" as const,
+          message:
+            "The original command is no longer attached to its Place. Check whether it finished. Outer did not start it again.",
+          durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+        }
     }
     const started: PlaceCallResult = Option.isSome(adopted)
       ? {

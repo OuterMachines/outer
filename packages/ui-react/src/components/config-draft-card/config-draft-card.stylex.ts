@@ -154,6 +154,15 @@ export const styles = stylex.create({
     paddingTop: 8,
     paddingBottom: 2,
   },
+  actions: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 6,
+    marginInlineStart: "auto",
+    flexShrink: 0,
+  },
   status: {
     display: "flex",
     flexDirection: "column",
@@ -168,7 +177,6 @@ export const styles = stylex.create({
   error: { color: t.criticalSolid, overflowWrap: "anywhere" },
   discard: {
     flexShrink: 0,
-    marginInlineStart: "auto",
     height: 26,
     paddingInline: 11,
     whiteSpace: "nowrap",

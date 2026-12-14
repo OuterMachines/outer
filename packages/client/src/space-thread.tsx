@@ -1,3 +1,11 @@
+import {
+  forgetAttachedBlob,
+  rememberAttachedBlob,
+} from "#internal/attachment-blobs"
+import {
+  formatSelectionQuotes,
+  type SpaceSelectionQuote,
+} from "#internal/space-quotes"
 import { SpacePlacesSettings } from "#space-joined-places"
 import {
   SharedSpaceComposerNotice,
@@ -33,8 +41,6 @@ import {
   type BrowserPreviewTarget,
 } from "#browser-preview-host"
 import { DocumentPreviewHost } from "#document-preview-host"
-import { ComputerContinuityResource } from "#internal/computers"
-import { changesWaiting, channelLabel } from "#internal/computer-continuity"
 import { fileTypeLabel } from "#internal/document-preview"
 import {
   ArtifactViewerHost,
@@ -110,7 +116,6 @@ import {
   EmptyState,
   FolderExplorer,
   type FolderExplorerEntry,
-  Icon,
   IconButton,
   ToggleListDialog,
   InlineArtifactStrip,
@@ -133,7 +138,7 @@ import {
   SpaceDocumentLinkChip,
   MentionChip,
   SettingsGroup,
-  SettingsPanelFloat,
+  SettingsPanelSearch,
   SettingsPanelSurface,
   SettingsPanelSection,
   SettingsPanelSections,
@@ -148,7 +153,6 @@ import {
   SidebarResizeHandle,
   RootRow,
   RootRowsLoading,
-  SearchField,
   SettingsRow,
   Sheet,
   SpaceChildTasksButton,
@@ -273,9 +277,7 @@ import {
   SpaceThreadMentionTasksAction,
   SpaceThreadThreadOpenedAction,
   SPACE_THREAD_SEND_FAILED,
-  forgetAttachedBlob,
   registerSpaceThreadCacheReset,
-  rememberAttachedBlob,
   rememberSpaceThreadComposer,
   stopSendingFile,
   rememberSpaceThreadTranscript,
@@ -298,8 +300,11 @@ import {
   encodeExplorerFilesForUpload,
   OuterFolderContentsExplorer,
   OuterSharedChatFilesExplorer,
-  type SharedChatFileItem,
 } from "#folder-explorer"
+import {
+  collectSharedChatFiles,
+  type SharedChatFileItem,
+} from "#internal/shared-chat-files"
 import { readDroppedExplorerFiles } from "#internal/folder-explorer-store"
 import {
   AccountFoldersResource,
@@ -413,14 +418,14 @@ const describeAttachments = (
         id: `picked-${batchId}-${index}`,
         name: file.name,
         description,
-        audio: { src: rememberAttachedBlob(URL.createObjectURL(file), file) },
+        audio: { src: rememberAttachedBlob(file) },
       }
     if (file.type.startsWith("video/"))
       return {
         id: `picked-${batchId}-${index}`,
         name: file.name,
         description,
-        video: { src: rememberAttachedBlob(URL.createObjectURL(file), file) },
+        video: { src: rememberAttachedBlob(file) },
       }
     return file.type.startsWith("image/")
       ? {
@@ -428,7 +433,7 @@ const describeAttachments = (
           name: file.name,
           description,
           preview: {
-            src: rememberAttachedBlob(URL.createObjectURL(file), file),
+            src: rememberAttachedBlob(file),
             alt: file.name,
           },
         }
@@ -437,7 +442,7 @@ const describeAttachments = (
           name: file.name,
           description,
           document: {
-            src: rememberAttachedBlob(URL.createObjectURL(file), file),
+            src: rememberAttachedBlob(file),
             mediaType: file.type,
           },
         }
@@ -1282,6 +1287,7 @@ const SpaceThreadMessageBody = memo(
     const openTask = useOpenSpaceTask()
     const names = useContext(SpaceReferenceNamesContext)
     const places = useContext(SpacePlacesContext)
+    const openWebBrowser = useContext(SpaceBrowserOpenContext)?.openWeb
     const source = useMemo(
       () =>
         citationMarkdown(
@@ -1340,10 +1346,7 @@ const SpaceThreadMessageBody = memo(
           address: foundLink.url,
           image: foundLink.image,
           caption: text,
-          action: {
-            kind: "open" as const,
-            onOpen: () => openWebAddress(foundLink.url),
-          },
+          action: webLinkCardAction(foundLink, openWebBrowser, message.taskId),
           menu: [
             {
               id: "copy-link",
@@ -1354,7 +1357,13 @@ const SpaceThreadMessageBody = memo(
           ],
         }
       }
-    }, [embedAttachments, embedLinks, onOpenAttachment])
+    }, [
+      embedAttachments,
+      embedLinks,
+      message.taskId,
+      onOpenAttachment,
+      openWebBrowser,
+    ])
     const resolveAppLink = useCallback(
       (href: string) => {
         const spaceLink = citedSpaceLink(href, message.spaceLinks)
@@ -1547,7 +1556,10 @@ const spaceMentions = (input: {
         id: `task:${task.id}`,
         title: task.title ?? `Task ${task.shortId}`,
         distinct: task.shortId,
-        detail: spaceThreadTaskStatusLabel(task.status, task.watching),
+        detail: spaceThreadTaskStatusLabel(
+          task.thread?.status ?? task.status,
+          task.watching,
+        ),
         group: "Tasks",
         icon: "root-list" as const,
         reference: `[cite:${task.id}]`,
@@ -1613,7 +1625,8 @@ const spaceTaskCitations = (
       shortId: task.shortId,
     }
     if (task.title !== undefined) citation.title = task.title
-    if (task.status !== undefined) citation.status = task.status
+    const status = task.thread?.status ?? task.status
+    if (status !== undefined) citation.status = status
     return [citation]
   })
 }
@@ -1828,15 +1841,6 @@ const formatDocumentQuote = (
   ].join("\n")
 }
 
-type SpaceSelectionQuote = {
-  readonly id: string
-  readonly messageId: string
-  readonly sender: string
-  readonly text: string
-  readonly kind?: "quote" | "comment"
-  readonly groupTitle?: string
-}
-
 const selectionQuoteItems = (
   quotes: ReadonlyArray<SpaceSelectionQuote>,
 ): ReadonlyArray<QuoteChipItem> =>
@@ -1847,23 +1851,6 @@ const selectionQuoteItems = (
     kind: quote.kind,
     groupTitle: quote.groupTitle,
   }))
-
-const formatSelectionQuotes = (
-  quotes: ReadonlyArray<SpaceSelectionQuote>,
-  body: string,
-) =>
-  [
-    ...quotes.map((quote) => {
-      const quotedBody = quote.text
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n")
-      return quote.kind === "comment"
-        ? `> ${quote.sender}\n${quotedBody}`
-        : quotedBody
-    }),
-    ...(body.length === 0 ? [] : [body]),
-  ].join("\n\n")
 
 const rememberedDocumentPlaces = new Map<string, SpaceDocumentPlace>()
 const seenDocumentVersions = new Map<string, string>()
@@ -2308,11 +2295,13 @@ const SpaceThreadLocationRequest = ({
   message,
   ask,
   requesterName,
+  docked = false,
 }: {
   readonly space: OuterSpaceThreadSurfaceInput["space"]
   readonly message: SpaceThreadMessage
   readonly ask: NonNullable<SpaceThreadMessage["ask"]>
   readonly requesterName: string
+  readonly docked?: boolean
 }) => {
   const asked = useSpaceThreadAskAnswer(
     space,
@@ -2338,19 +2327,27 @@ const SpaceThreadLocationRequest = ({
       : undefined
   const openLocationSettings =
     installedDesktopShellBridge()?.openLocationSettings
+  const prompt = ask.prompt ?? message.body
   return (
     <LocationRequest
       requesterName={requesterName}
-      question={message.body}
+      question={prompt}
       questionContent={
-        message.body === "" ? undefined : (
-          <SpaceThreadMessageBody message={message} />
+        prompt === "" ? undefined : (
+          <SpaceThreadMessageBody
+            message={
+              ask.prompt === undefined
+                ? message
+                : { ...message, body: ask.prompt }
+            }
+          />
         )
       }
       {...(settledAnswer === undefined ? {} : { answer: settledAnswer })}
       {...(locationError === undefined ? {} : { error: locationError })}
       disabled={pending || settledAnswer !== undefined}
       pending={pending}
+      docked={docked}
       onShare={capture.request}
       onDeny={() => answer(null)}
       {...(openLocationSettings === undefined || capture.accessOff !== true
@@ -2547,11 +2544,13 @@ const SpaceThreadAskForm = ({
   message,
   ask,
   fields,
+  docked = false,
 }: {
   readonly space: OuterSpaceThreadSurfaceInput["space"]
   readonly message: SpaceThreadMessage
   readonly ask: NonNullable<SpaceThreadMessage["ask"]>
   readonly fields: ReadonlyArray<SpaceThreadFormField>
+  readonly docked?: boolean
 }) => {
   const asked = useSpaceThreadAskAnswer(
     space,
@@ -2578,10 +2577,11 @@ const SpaceThreadAskForm = ({
           : { kind: "editing" }
   return (
     <ConfigDraftCard
-      title={message.body}
+      title={ask.prompt ?? message.body}
       fields={fields.map((field) => formCardField(field, valueOf(field)))}
       submitLabel="Send"
       state={state}
+      docked={docked}
       {...(error === undefined ? {} : { error })}
       onChange={(id, value) =>
         setEdited((current) => new Map(current).set(id, value))
@@ -2611,10 +2611,13 @@ const SpaceThreadAskForm = ({
         asked.send({ formAnswer: { kind: "skipped" } })
       }}
     >
-      <SpaceThreadAnswerWaits
-        ask={ask}
-        awaiting={asked.delivery === "awaiting" && error === undefined}
-      />
+      {ask.answerWaits !== undefined ||
+      (asked.delivery === "awaiting" && error === undefined) ? (
+        <SpaceThreadAnswerWaits
+          ask={ask}
+          awaiting={asked.delivery === "awaiting" && error === undefined}
+        />
+      ) : undefined}
     </ConfigDraftCard>
   )
 }
@@ -2912,12 +2915,46 @@ const SpaceThreadMessageTargetView = memo(
     const unembeddedLinks = (message.links ?? []).filter(
       (link) => !embeddedLinkIds.has(link.id),
     )
+    const dockableConfig =
+      liveAsk?.config !== undefined && liveAsk.config.group === undefined
     const hasDockedAsk =
       message.body.trim().length > 0 &&
-      message.ask?.prompt !== undefined &&
-      (choiceAsk !== undefined || expiredAsk !== undefined)
+      (message.ask?.docked === true || message.ask?.prompt !== undefined) &&
+      (choiceAsk !== undefined ||
+        formFields !== undefined ||
+        liveAsk?.locationFieldId !== undefined ||
+        dockableConfig ||
+        expiredAsk !== undefined)
     const dockedFooter = !hasDockedAsk ? undefined : (
       <>
+        {liveAsk?.locationFieldId ? (
+          <SpaceThreadLocationRequest
+            key={liveAsk.interactionRequestId}
+            space={space}
+            message={message}
+            ask={liveAsk}
+            requesterName={askedFor ?? message.sender.name}
+            docked
+          />
+        ) : null}
+        {dockableConfig && liveAsk?.config !== undefined ? (
+          <SpaceThreadConfigDraft
+            key={liveAsk.interactionRequestId}
+            space={space}
+            interactionRequestId={liveAsk.interactionRequestId}
+            config={liveAsk.config}
+          />
+        ) : null}
+        {liveAsk === undefined || formFields === undefined ? null : (
+          <SpaceThreadAskForm
+            key={liveAsk.interactionRequestId}
+            space={space}
+            message={message}
+            ask={liveAsk}
+            fields={formFields}
+            docked
+          />
+        )}
         {expiredAsk?.expired === undefined ? null : (
           <SpaceThreadAskExpired
             key={expiredAsk.interactionRequestId}
@@ -3117,11 +3154,11 @@ const SpaceThreadMessageTargetView = memo(
           message.attachments.length === 0 &&
           unembeddedLinks.length === 0 &&
           (choiceAsk === undefined || hasDockedAsk) &&
-          formFields === undefined &&
+          (formFields === undefined || hasDockedAsk) &&
           (expiredAsk === undefined || hasDockedAsk) &&
           message.usageLimit?.state !== "waiting" &&
-          !liveAsk?.locationFieldId &&
-          liveAsk?.config === undefined ? undefined : (
+          (!liveAsk?.locationFieldId || hasDockedAsk) &&
+          (liveAsk?.config === undefined || hasDockedAsk) ? undefined : (
             <>
               {message.usageLimit?.state === "waiting" ? (
                 <SpaceUsageLimitSwitch
@@ -3146,9 +3183,12 @@ const SpaceThreadMessageTargetView = memo(
                 />
               ) : null}
               {unembeddedLinks.length === 0 ? null : (
-                <SpaceThreadLinkCards links={unembeddedLinks} />
+                <SpaceThreadLinkCards
+                  links={unembeddedLinks}
+                  messageTaskId={message.taskId}
+                />
               )}
-              {liveAsk?.locationFieldId ? (
+              {hasDockedAsk || !liveAsk?.locationFieldId ? null : (
                 <SpaceThreadLocationRequest
                   key={liveAsk.interactionRequestId}
                   space={space}
@@ -3156,8 +3196,8 @@ const SpaceThreadMessageTargetView = memo(
                   ask={liveAsk}
                   requesterName={askedFor ?? message.sender.name}
                 />
-              ) : null}
-              {liveAsk?.config === undefined ? null : (
+              )}
+              {hasDockedAsk || liveAsk?.config === undefined ? null : (
                 <SpaceThreadConfigDraft
                   key={liveAsk.interactionRequestId}
                   space={space}
@@ -3165,7 +3205,9 @@ const SpaceThreadMessageTargetView = memo(
                   config={liveAsk.config}
                 />
               )}
-              {liveAsk === undefined || formFields === undefined ? null : (
+              {hasDockedAsk ||
+              liveAsk === undefined ||
+              formFields === undefined ? null : (
                 <SpaceThreadAskForm
                   key={liveAsk.interactionRequestId}
                   space={space}
@@ -3196,7 +3238,7 @@ const SpaceThreadMessageTargetView = memo(
         callSummary={message.callSummary}
         pending={message.pending === true}
         deferBody={deferBody}
-        containsForm={liveAsk !== undefined}
+        containsForm={message.ask !== undefined}
         containsMedia={messageHasMedia}
         eagerVisible={eagerVisible}
         estimatedHeight={estimatedHeight}
@@ -3603,7 +3645,7 @@ const SpaceFoldersBody = ({
   taskTitles,
   prewarming,
   onOpenAttachment,
-  onDrilledChange,
+  onEdit,
 }: {
   readonly space: string
   readonly folders: ReadonlyArray<SpaceThreadFolder> | "loading" | "failed"
@@ -3612,7 +3654,7 @@ const SpaceFoldersBody = ({
   readonly taskTitles: ReadonlyMap<string, string>
   readonly prewarming: ReturnType<typeof useFolderPrewarming>
   readonly onOpenAttachment: SpaceAttachmentOpenHandler
-  readonly onDrilledChange?: (drilled: boolean) => void
+  readonly onEdit: () => void
 }) => {
   const [selected, setSelected] = useState<string>()
   const [activeView, setActiveView] = useState<
@@ -3647,11 +3689,6 @@ const SpaceFoldersBody = ({
         `Uploaded ${handled.count} ${handled.count === 1 ? "file" : "files"} to ${handled.folderName}.`,
       )
       setActiveView({ kind: "folder", folderId: handled.folderId })
-      Effect.runFork(
-        Effect.yieldNow.pipe(
-          Effect.andThen(Effect.sync(() => onDrilledChange?.(true))),
-        ),
-      )
     } else if (mutateLatest._tag === "expected-failure") {
       setRootNotice(mutateLatest.presentation.label)
     }
@@ -3680,27 +3717,40 @@ const SpaceFoldersBody = ({
       | { readonly kind: "root" }
       | { readonly kind: "folder"; readonly folderId: string }
       | { readonly kind: "shared-in-chat" },
-  ) => {
-    setActiveView(next)
-    onDrilledChange?.(next.kind !== "root")
-  }
+  ) => setActiveView(next)
 
-  if (folders === "failed")
-    return (
-      <EmptyState
-        icon="folder"
-        title="Folders unavailable"
-        description="This space's folders could not be loaded."
-      />
-    )
+  const editAction = {
+    icon: "edit",
+    label: "Edit folders",
+    onPress: onEdit,
+  } as const
   if (folders === "loading") return <RootRowsLoading label="Loading folders" />
-  if (folders.length === 0 && sharedChatFiles.length === 0)
+  if (
+    folders === "failed" ||
+    (folders.length === 0 && sharedChatFiles.length === 0)
+  )
     return (
-      <EmptyState
-        icon="folder"
-        title="No folders yet"
-        description="Folders, repositories and services attached to this space will appear here."
-      />
+      <>
+        <SettingsPanelSearch
+          label="Filter folders"
+          value={filter}
+          onValueChange={setFilter}
+          action={editAction}
+        />
+        {folders === "failed" ? (
+          <EmptyState
+            icon="folder"
+            title="Folders unavailable"
+            description="This space's folders could not be loaded."
+          />
+        ) : (
+          <EmptyState
+            icon="folder"
+            title="No folders yet"
+            description="Folders, repositories and services attached to this space will appear here."
+          />
+        )}
+      </>
     )
   const opened = folders.find((folder) => folder.id === selected)
   const openedAccountFolder = accountFolders.find(
@@ -3712,6 +3762,7 @@ const SpaceFoldersBody = ({
   const openedFolder = openedAccountFolder?.localFolder
   const openedSpaceFolder =
     opened !== undefined &&
+    opened.mode !== "volume" &&
     (opened.ownFolder === true || opened.handle === "folder") &&
     opened.sharedFrom === undefined &&
     opened.family === "materializable_file_tree"
@@ -3769,6 +3820,7 @@ const SpaceFoldersBody = ({
   const rootEntries: ReadonlyArray<FolderExplorerEntry> = [
     ...shown.map((folder): FolderExplorerEntry => {
       const writable = isFolderWritable(folder)
+      const isVolume = folder.mode === "volume"
       const caption = spaceThreadFolderCaption(folder)
       const accountMatch = accountFolders.find(
         (item) => item.folderId === folder.id,
@@ -3777,9 +3829,9 @@ const SpaceFoldersBody = ({
         id: folder.id,
         name: folder.name,
         kind: "folder",
-        icon: writable ? "folder-filled" : "branch",
-        tileTone: writable ? "accent" : "default",
-        badge: writable ? undefined : "Git",
+        icon: writable || isVolume ? "folder" : "branch",
+        tileTone: "default",
+        badge: writable || isVolume ? undefined : "Git",
         detail: [folder.kind, caption]
           .filter((part) => part !== "")
           .join(" · "),
@@ -3879,7 +3931,10 @@ const SpaceFoldersBody = ({
           folder={{
             id: drilledFolder.id,
             name: drilledFolder.name,
-            handle: drilledFolder.handle,
+            handle:
+              drilledFolder.mode === "volume"
+                ? undefined
+                : drilledFolder.handle,
             kind: drilledFolder.kind,
             writable: isFolderWritable(drilledFolder),
           }}
@@ -3923,6 +3978,7 @@ const SpaceFoldersBody = ({
           query={filter}
           onQueryChange={setFilter}
           searchLabel="Filter folders"
+          searchAction={editAction}
           statusNotice={rootNotice}
           dropLabel={
             spaceOwnFolder === undefined
@@ -3983,8 +4039,14 @@ const SpaceFoldersBody = ({
               control={{ kind: "value", value: opened.kind }}
             />
             <SettingsRow
-              title="Mention"
-              control={{ kind: "value", value: `@${opened.handle}` }}
+              title={opened.mode === "volume" ? "Name for Tasks" : "Mention"}
+              control={{
+                kind: "value",
+                value:
+                  opened.mode === "volume"
+                    ? opened.handle
+                    : `@${opened.handle}`,
+              }}
             />
             <SettingsRow
               title="From"
@@ -4238,8 +4300,7 @@ const SpaceRoutinesList = ({
   )
   return (
     <>
-      <SearchField
-        presentation="glass"
+      <SettingsPanelSearch
         label="Filter routines"
         value={filter}
         onValueChange={setFilter}
@@ -4283,117 +4344,6 @@ const SpaceRoutinesList = ({
   )
 }
 
-const collectSharedChatFiles = (
-  transcript: SpaceThreadTranscript,
-  taskTrees: ReadonlyArray<SpaceThreadRoot>,
-): ReadonlyArray<SharedChatFileItem> => {
-  const seen = new Set<string>()
-  const collected: Array<SharedChatFileItem> = []
-  const taskTitleById = new Map<string, string>()
-  for (const root of taskTrees) {
-    if (root.title !== undefined) taskTitleById.set(root.id, root.title)
-  }
-
-  const pushAttachment = (input: {
-    readonly key: string
-    readonly attachment: SpaceThreadAttachment
-    readonly fromSelf: boolean
-    readonly sentAt: string
-    readonly messageTaskId?: string | undefined
-    readonly originLabel?: string | undefined
-  }) => {
-    if (
-      input.attachment.location !== undefined ||
-      input.attachment.audio !== undefined
-    )
-      return
-    const dedupeKey =
-      input.attachment.stored !== undefined
-        ? `${input.attachment.stored.sha256}:${input.attachment.name}`
-        : `${input.attachment.id}:${input.attachment.name}`
-    if (seen.has(dedupeKey)) return
-    seen.add(dedupeKey)
-    collected.push({
-      id: input.key,
-      attachment: input.attachment,
-      fromSelf: input.fromSelf,
-      sentAt: input.sentAt,
-      messageTaskId: input.messageTaskId,
-      originLabel: input.originLabel,
-    })
-  }
-
-  for (let index = transcript.messages.length - 1; index >= 0; index -= 1) {
-    const message = transcript.messages[index]
-    if (message === undefined) continue
-    for (const attachment of message.attachments) {
-      const originTaskId = attachment.sourceTaskId ?? message.taskId
-      const originTaskTitle =
-        originTaskId === undefined ? undefined : taskTitleById.get(originTaskId)
-      pushAttachment({
-        key: `${message.id}:${attachment.id}`,
-        attachment,
-        fromSelf: message.sender.isSelf === true,
-        sentAt: message.sentAt,
-        messageTaskId: message.taskId,
-        originLabel:
-          originTaskTitle !== undefined
-            ? `From ${originTaskTitle}`
-            : message.sender.isSelf === true
-              ? "Sent by you"
-              : `From ${message.sender.name}`,
-      })
-    }
-  }
-
-  const walkTaskAttachments = (
-    task: SpaceThreadTask,
-    rootId: string,
-    rootTitle: string,
-  ) => {
-    for (const message of task.messages ?? []) {
-      for (const attachment of message.attachments ?? []) {
-        pushAttachment({
-          key: `task:${task.id}:${message.id}:${attachment.id}`,
-          attachment:
-            attachment.sourceTaskId === undefined
-              ? { ...attachment, sourceTaskId: rootId }
-              : attachment,
-          fromSelf: false,
-          sentAt: message.sentAt,
-          messageTaskId: rootId,
-          originLabel: `From ${rootTitle}`,
-        })
-      }
-    }
-    for (const turn of task.turns ?? []) {
-      for (const attachment of turn.attachments ?? []) {
-        pushAttachment({
-          key: `task-turn:${task.id}:${turn.id}:${attachment.id}`,
-          attachment:
-            attachment.sourceTaskId === undefined
-              ? { ...attachment, sourceTaskId: rootId }
-              : attachment,
-          fromSelf: turn.fromPerson,
-          sentAt: turn.sentAt,
-          messageTaskId: rootId,
-          originLabel: turn.fromPerson ? "Sent by you" : `From ${rootTitle}`,
-        })
-      }
-    }
-    for (const child of task.tasks ?? []) {
-      walkTaskAttachments(child, rootId, rootTitle)
-    }
-  }
-
-  for (const root of taskTrees) {
-    const rootTitle = root.title ?? `Task ${root.shortId}`
-    walkTaskAttachments(root, root.id, rootTitle)
-  }
-
-  return collected
-}
-
 const SpaceFoldersList = ({
   space,
   sharedChatFiles,
@@ -4411,7 +4361,6 @@ const SpaceFoldersList = ({
   const adding = creatingHere || attachingHere
   const [added, setAdded] = useState(() => ({ adding, count: Date.now() }))
   const [editing, setEditing] = useState(false)
-  const [drilled, setDrilled] = useState(false)
   const [removedAt, setRemovedAt] = useState<number>()
   const detach = useAction(SpaceFolderDetachAction)
   const attach = useAction(FolderAttachAction)
@@ -4462,8 +4411,11 @@ const SpaceFoldersList = ({
       : undefined
   const spaceId = accountList?.spaces.find((entry) => entry.slug === space)?.id
   const attached = typeof folders === "string" ? [] : folders
+  const switchable = attached.filter((folder) => folder.mode !== "volume")
   const yours = (accountList?.folders ?? []).filter(
-    (folder) => !attached.some((entry) => entry.id === folder.folderId),
+    (folder) =>
+      folder.mode !== "volume" &&
+      !attached.some((entry) => entry.id === folder.folderId),
   )
   const accountItem = (folder: AccountFolderEntry, enabled: boolean) => ({
     id: folder.folderId,
@@ -4495,16 +4447,8 @@ const SpaceFoldersList = ({
         taskTitles={taskTitles}
         prewarming={prewarming}
         onOpenAttachment={onOpenAttachment}
-        onDrilledChange={setDrilled}
+        onEdit={() => setEditing(true)}
       />
-      {drilled ? null : (
-        <SettingsPanelFloat>
-          <Button variant="native" onPress={() => setEditing(true)}>
-            <Icon name="edit" size={14} tone="inherit" />
-            Edit folders
-          </Button>
-        </SettingsPanelFloat>
-      )}
       <ToggleListDialog
         open={editing}
         title="Folders"
@@ -4512,7 +4456,7 @@ const SpaceFoldersList = ({
         noun={{ one: "folder", many: "folders" }}
         emptyIcon="folder"
         items={[
-          ...attached.map((folder) => ({
+          ...switchable.map((folder) => ({
             id: folder.id,
             title: folder.name,
             detail: `${folder.kind} · ${spaceThreadFolderCaption(folder)}`,
@@ -4916,14 +4860,20 @@ const copyText = (text: string) =>
     ),
   )
 
-type SpacePortBrowserOpenHandler = (
+type SpaceBrowserOpenHandler = (
   target: BrowserPreviewTarget,
   origin?: HTMLElement,
   onOpenExternal?: () => void,
+  messageTaskId?: string,
 ) => void
 
-const SpacePortBrowserOpenContext = createContext<
-  SpacePortBrowserOpenHandler | undefined
+type SpaceBrowserOpenContextValue = {
+  readonly openPort: SpaceBrowserOpenHandler
+  readonly openWeb?: SpaceBrowserOpenHandler | undefined
+}
+
+const SpaceBrowserOpenContext = createContext<
+  SpaceBrowserOpenContextValue | undefined
 >(undefined)
 
 type PreviewModalContent =
@@ -4971,7 +4921,7 @@ function SpaceThreadPortLinkCard({
 }) {
   const state = useResource(SpaceServedPortResource, link.port)
   const open = useAction(SpaceServedPortOpenAction)
-  const openPortBrowser = useContext(SpacePortBrowserOpenContext)
+  const openPortBrowser = useContext(SpaceBrowserOpenContext)?.openPort
   const [copied, setCopied] = useState(false)
   const fallback = `Port ${link.port.port}`
   const view =
@@ -5044,31 +4994,30 @@ function SpaceThreadPortLinkCard({
     return renderCard({
       title: link.title,
       address: view.listens,
-      note:
-        view.url === null && openPortBrowser === undefined
-          ? (view.reason ?? undefined)
-          : undefined,
+      note: view.url === null ? (view.reason ?? undefined) : undefined,
       action:
-        openPortBrowser !== undefined
-          ? {
-              kind: "open",
-              onOpen: (origin) =>
-                openPortBrowser(
-                  { title: link.title, port: link.port, view },
-                  origin,
-                  openExternal,
-                ),
-              onOpenExternal: openExternal,
-              externalLabel: "Open in external browser",
-              openingExternal,
-            }
-          : openExternal === undefined
-            ? undefined
-            : {
+        view.url === null
+          ? undefined
+          : openPortBrowser !== undefined
+            ? {
                 kind: "open",
-                opening: openingExternal,
-                onOpen: openExternal,
-              },
+                onOpen: (origin) =>
+                  openPortBrowser(
+                    { kind: "port", title: link.title, port: link.port, view },
+                    origin,
+                    openExternal,
+                  ),
+                onOpenExternal: openExternal,
+                externalLabel: "Open in external browser",
+                openingExternal,
+              }
+            : openExternal === undefined
+              ? undefined
+              : {
+                  kind: "open",
+                  opening: openingExternal,
+                  onOpen: openExternal,
+                },
     })
   }
   const address =
@@ -5093,11 +5042,39 @@ function SpaceThreadPortLinkCard({
   })
 }
 
+function webLinkCardAction(
+  link: Extract<SpaceThreadLink, { readonly kind: "web" }>,
+  openWebBrowser: SpaceBrowserOpenHandler | undefined,
+  messageTaskId?: string,
+) {
+  if (openWebBrowser === undefined) {
+    return {
+      kind: "open" as const,
+      onOpen: () => openWebAddress(link.url),
+    }
+  }
+  return {
+    kind: "open" as const,
+    onOpen: (origin?: HTMLElement) =>
+      openWebBrowser(
+        { kind: "web", title: link.title, url: link.url },
+        origin,
+        () => openWebAddress(link.url),
+        messageTaskId,
+      ),
+    onOpenExternal: () => openWebAddress(link.url),
+    externalLabel: "Open in external browser",
+  }
+}
+
 function SpaceThreadLinkCards({
   links,
+  messageTaskId,
 }: {
   readonly links: ReadonlyArray<SpaceThreadLink>
+  readonly messageTaskId?: string
 }) {
+  const openWebBrowser = useContext(SpaceBrowserOpenContext)?.openWeb
   return (
     <LinkCards>
       {links.map((link) =>
@@ -5107,7 +5084,7 @@ function SpaceThreadLinkCards({
             title={link.title}
             address={link.url}
             image={link.image}
-            action={{ kind: "open", onOpen: () => openWebAddress(link.url) }}
+            action={webLinkCardAction(link, openWebBrowser, messageTaskId)}
             menu={[
               {
                 id: "copy-link",
@@ -5231,7 +5208,7 @@ const SpaceTaskListRow = memo(
     const schedule = task.schedule
     const names = useContext(SpaceReferenceNamesContext)
     const places = useContext(SpacePlacesContext)
-    const status = task.status ?? "running"
+    const status = task.thread?.status ?? task.status ?? "running"
     const placeId =
       status === "running" || status === "finishing" ? task.placeId : undefined
     const place =
@@ -5240,11 +5217,15 @@ const SpaceTaskListRow = memo(
         : spacePlace(places, placeId, task.placeComputerId)
     const readiness = resolved
       ? undefined
-      : computerReadinessSummary(task.awayReadiness)
+      : computerReadinessSummary(
+          (task.thread?.tasks.length ?? 1) > 1
+            ? task.thread?.awayReadiness
+            : task.awayReadiness,
+        )
     const summary =
       schedule === undefined
         ? task.detail
-        : spaceThreadScheduleDetail({ status: task.status, schedule }, now)
+        : spaceThreadScheduleDetail({ status, schedule }, now)
     return (
       <RootRow
         title={task.title ?? `Task ${task.shortId}`}
@@ -5268,9 +5249,11 @@ const SpaceTaskListRow = memo(
         detail={summary}
         elapsed={
           spaceThreadActivityAge(task, now) ??
-          spaceThreadTaskStatusLabel(task.status)
+          spaceThreadTaskStatusLabel(status)
         }
-        status={spaceThreadScheduleFailing(task) ? "failed" : task.status}
+        status={
+          spaceThreadScheduleFailing({ status, schedule }) ? "failed" : status
+        }
         iconColor={color}
         pending={ending}
         onPress={onOpen}
@@ -5299,7 +5282,7 @@ const SpaceTaskListRow = memo(
                     onPress: settle.execute,
                   },
                 ]),
-            ...(resolved || ending || spaceThreadTaskFinished(task.status)
+            ...(resolved || ending || spaceThreadTaskFinished(status)
               ? []
               : [
                   {
@@ -5766,7 +5749,10 @@ const SpaceTaskThreadTranscriptList = memo(
                         />
                         {message.links === undefined ||
                         message.links.length === 0 ? null : (
-                          <SpaceThreadLinkCards links={message.links} />
+                          <SpaceThreadLinkCards
+                            links={message.links}
+                            messageTaskId={message.taskId ?? reactionTask}
+                          />
                         )}
                       </>
                     )
@@ -5836,104 +5822,6 @@ const SpaceTaskThreadTranscriptList = memo(
     return <WindowedTranscript label={label} rows={transcriptRows} />
   },
 )
-
-const TaskContinuityDetails = ({
-  root,
-  taskId,
-  running,
-  resolved,
-  wait,
-}: {
-  readonly root: SpaceThreadRoot
-  readonly taskId: string
-  readonly running: boolean
-  readonly resolved: boolean
-  readonly wait: string | undefined
-}) => {
-  const resource = useResource(ComputerContinuityResource, { taskId })
-  const live =
-    resource.status === "ready" || resource.status === "refreshing"
-      ? resource.value
-      : null
-  const places = useContext(SpacePlacesContext)
-  const task = live?.task?.id === taskId ? live.task : undefined
-  const connection = live?.connection
-  const placeId =
-    task?.placeId ?? (root.id === taskId ? root.placeId : undefined)
-  const host =
-    task?.computerId ?? (root.id === taskId ? root.placeComputerId : undefined)
-  const place =
-    placeId === undefined || placeId === UNPLACED_PLACE_ID
-      ? undefined
-      : spacePlace(places, placeId, host)
-  const channel = connection?.channels?.find(
-    (path) => path.peer === host && path.offer === "places",
-  )
-  const holding = resolved ? undefined : (task?.waitingFor ?? wait)
-  const location =
-    place === undefined
-      ? undefined
-      : `${running && !resolved && !holding ? "Running on" : "Place on"} ${place.computer.name} · ${place.displayName}`
-  const sync =
-    task === undefined || connection === undefined
-      ? undefined
-      : task.waiting > 0
-        ? `${connection.state === "following" && connection.caughtUp && !connection.blocked ? "Syncing" : "Saved on this computer"} · ${changesWaiting(task.waiting)}`
-        : connection.state === "following" && !connection.caughtUp
-          ? "Receiving updates from the host"
-          : connection.state === "leading" || connection.state === "following"
-            ? "No Task changes waiting to sync"
-            : "Host unreachable · Showing the copy saved here"
-  return (
-    <Stack gap="tight" align="start">
-      <Text size="label">{location ?? "Task progress"}</Text>
-      {task?.reason ? (
-        <Text size="label" tone="muted">
-          {task.reason}
-        </Text>
-      ) : null}
-      {channel && connection && !resolved ? (
-        <Text size="label" tone="muted">
-          Computer connection · {channelLabel(channel, connection)}
-        </Text>
-      ) : null}
-      {holding ? <Text size="label">{holding}</Text> : null}
-      {sync ? (
-        <Text size="label" tone="muted">
-          {sync}
-        </Text>
-      ) : null}
-      {resource.status === "pending" ? (
-        <Text size="label" tone="muted">
-          Checking sync…
-        </Text>
-      ) : null}
-      {!sync && resource.status !== "pending" ? (
-        <Text size="label" tone="muted">
-          Sync status unavailable
-        </Text>
-      ) : null}
-      {task?.cancellationPending ? (
-        <Text size="label">
-          Cancellation pending. Waiting for the computer running this Task to
-          confirm it stopped.
-        </Text>
-      ) : null}
-      {task?.needsReview ? (
-        <Text size="label" tone="critical">
-          Needs review. Check what finished on the other computer before
-          retrying.
-        </Text>
-      ) : null}
-      {task && task.setAside > 0 ? (
-        <Text size="label" tone="critical">
-          Needs review. The host accepted a different version. Compare the Task
-          history here and on the host before continuing.
-        </Text>
-      ) : null}
-    </Stack>
-  )
-}
 
 const SpaceTaskThreadPanel = ({
   space,
@@ -6016,7 +5904,7 @@ const SpaceTaskThreadPanel = ({
   const awayReadiness = newestInThread
     ? root.awayReadiness
     : root.thread?.awayReadiness
-  const waits = newestInThread && !resolved ? (root.waits ?? []) : []
+  const waits = resolved ? [] : (root.waits ?? [])
   const waitLabel = spaceThreadWaitLabel(waits)
   const endsTask = {
     space,
@@ -6324,32 +6212,27 @@ const SpaceTaskThreadPanel = ({
         }
         followSignal={followSignal}
         composerAccessory={
-          <SpaceComposerPills>
-            {onOpenChild === undefined ? null : (
-              <SpaceChildTasksButton
-                parent={title}
-                tasks={(root.tasks ?? []).map((task) => ({
-                  id: task.id,
-                  title: task.title ?? `Task ${task.shortId}`,
-                  status: task.status ?? "running",
-                  statusLabel: spaceThreadTaskStatusLabel(task.status),
-                }))}
-                onSelect={(task) => onOpenChild(task.id)}
-              />
-            )}
-            <SpaceTaskDetailsButton parent={title}>
-              <Stack gap="normal">
-                {details}
-                <TaskContinuityDetails
-                  taskId={endsTask.task}
-                  root={root}
-                  running={running}
-                  resolved={resolved}
-                  wait={awayHeadline ?? waitLabel}
+          onOpenChild === undefined && details === undefined ? undefined : (
+            <SpaceComposerPills>
+              {onOpenChild === undefined ? null : (
+                <SpaceChildTasksButton
+                  parent={title}
+                  tasks={(root.tasks ?? []).map((task) => ({
+                    id: task.id,
+                    title: task.title ?? `Task ${task.shortId}`,
+                    status: task.status ?? "running",
+                    statusLabel: spaceThreadTaskStatusLabel(task.status),
+                  }))}
+                  onSelect={(task) => onOpenChild(task.id)}
                 />
-              </Stack>
-            </SpaceTaskDetailsButton>
-          </SpaceComposerPills>
+              )}
+              {details === undefined ? null : (
+                <SpaceTaskDetailsButton parent={title}>
+                  {details}
+                </SpaceTaskDetailsButton>
+              )}
+            </SpaceComposerPills>
+          )
         }
         onFilesDrop={addAttachments}
         composer={
@@ -6593,13 +6476,20 @@ const DocumentPreviewTaskOverlay = ({
     sent.space === space &&
     sent.task !== undefined &&
     threadTasks.includes(sent.task)
+  const threadOptimisticSends = (view.state.optimisticSends ?? []).filter(
+    inThread,
+  )
+  useReconcileOptimisticSends({
+    space,
+    messages,
+    optimisticSends: threadOptimisticSends,
+    dispatch: view.dispatch,
+  })
   const rows = spaceThreadQuestionsAfterTheirMessages(
     projectSpaceThreadSendFailures(
       projectSpaceThreadOptimisticSends(
         messages,
-        (view.state.optimisticSends ?? [])
-          .filter(inThread)
-          .map((sent) => sent.message),
+        threadOptimisticSends.map((sent) => sent.message),
       ),
       (view.state.failedSends ?? []).filter(inThread),
     ),
@@ -6769,6 +6659,19 @@ const DocumentPreviewTaskOverlay = ({
       defaultThreadOpen={defaultThreadOpen}
       origin={origin}
       onClose={onClose}
+      onComment={(comment) =>
+        setSelectionQuotes((current) => [
+          ...current,
+          {
+            id: comment.id,
+            messageId: comment.id,
+            text: comment.text,
+            sender: comment.label,
+            kind: "comment",
+            groupTitle: content.attachment.name,
+          },
+        ])
+      }
     />
   )
 }
@@ -7572,17 +7475,27 @@ const SpaceThreadTranscriptView = ({
     },
     [],
   )
-  const openPortBrowser = useCallback<SpacePortBrowserOpenHandler>(
-    (target, originElement, onOpenExternal) => {
+  const hasDesktopBrowserPreview =
+    installedDesktopShellBridge()?.browserPreview !== undefined
+  const openBrowser = useCallback<SpaceBrowserOpenHandler>(
+    (target, originElement, onOpenExternal, messageTaskId) => {
       setDocumentPreview((current) => ({
         content: { kind: "browser", target, onOpenExternal },
         origin: current === undefined ? originElement : current.origin,
         fromSelf: false,
-        forwardedTaskId: target.port.taskId,
+        forwardedTaskId:
+          target.kind === "port" ? target.port.taskId : messageTaskId,
         sourceThread: current?.sourceThread ?? { kind: "space" },
       }))
     },
     [],
+  )
+  const browserOpenContextValue = useMemo<SpaceBrowserOpenContextValue>(
+    () => ({
+      openPort: openBrowser,
+      openWeb: hasDesktopBrowserPreview ? openBrowser : undefined,
+    }),
+    [hasDesktopBrowserPreview, openBrowser],
   )
   // The panel width follows the persisted preference between drags and the
   // live pointer during one, the way the app sidebar does.
@@ -7924,7 +7837,7 @@ const SpaceThreadTranscriptView = ({
         ),
         messages: transcript.messages,
         computers: spaceComputers,
-        folders: spaceFolders,
+        folders: spaceFolders.filter((folder) => folder.mode !== "volume"),
         spaces: spaceCatalog.filter((listed) => listed.id !== space),
       }),
       taskTitles: stableTitles,
@@ -8761,6 +8674,8 @@ const SpaceThreadTranscriptView = ({
                 />
               )
             }
+            const previewAttachmentName =
+              documentPreview.content.attachment.name
             return documentPreview.content.attachment.fileKind ===
               "artifact" ? (
               <ArtifactViewerHost
@@ -8784,6 +8699,22 @@ const SpaceThreadTranscriptView = ({
                 defaultThreadOpen={defaultThreadOpen}
                 origin={documentPreview.origin}
                 onClose={closeDocumentPreview}
+                onComment={(comment) =>
+                  setSelectionQuoting({
+                    space,
+                    quotes: [
+                      ...selectionQuotes,
+                      {
+                        id: comment.id,
+                        messageId: comment.id,
+                        text: comment.text,
+                        sender: comment.label,
+                        kind: "comment",
+                        groupTitle: previewAttachmentName,
+                      },
+                    ],
+                  })
+                }
               />
             )
           })()
@@ -8866,7 +8797,7 @@ const SpaceThreadTranscriptView = ({
               <SpacePlacesContext value={spacePlaces}>
                 <SpaceTaskOpenerContext value={openTask}>
                   <SpaceMessageRevealContext value={revealAt}>
-                    <SpacePortBrowserOpenContext value={openPortBrowser}>
+                    <SpaceBrowserOpenContext value={browserOpenContextValue}>
                       <MarkdownFilePathContext
                         value={
                           installedDesktopShellBridge()?.pathReveal ===
@@ -8881,7 +8812,7 @@ const SpaceThreadTranscriptView = ({
                           <span ref={releaseHistoryLoading} hidden />
                         ) : null}
                       </MarkdownFilePathContext>
-                    </SpacePortBrowserOpenContext>
+                    </SpaceBrowserOpenContext>
                   </SpaceMessageRevealContext>
                 </SpaceTaskOpenerContext>
               </SpacePlacesContext>

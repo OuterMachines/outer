@@ -300,6 +300,7 @@ export const styles = stylex.create({
     gap: 8,
     flexGrow: 1,
     minWidth: 0,
+    overflow: "hidden",
     padding: 0,
     margin: 0,
     borderWidth: 0,
@@ -341,7 +342,10 @@ export const styles = stylex.create({
     fontWeight: t.fontUiStrongWeight,
   },
   artifactMeta: {
-    flexShrink: 0,
+    flexShrink: 2,
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
     whiteSpace: "nowrap",
     color: t.foregroundSubtle,
     fontSize: 12,
@@ -355,6 +359,8 @@ export const styles = stylex.create({
     flexShrink: 0,
   },
   diffStatAdd: {
+    flexShrink: 0,
+    whiteSpace: "nowrap",
     color: t.positiveSolid,
     fontFamily: t.fontCodeFamily,
     fontSize: 12,
@@ -362,6 +368,8 @@ export const styles = stylex.create({
     fontVariantNumeric: "tabular-nums",
   },
   diffStatDel: {
+    flexShrink: 0,
+    whiteSpace: "nowrap",
     color: t.criticalSolid,
     fontFamily: t.fontCodeFamily,
     fontSize: 12,

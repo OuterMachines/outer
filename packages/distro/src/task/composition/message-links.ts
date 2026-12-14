@@ -9,6 +9,7 @@ import { TaskPlaces } from "#outer/execution-host/task-places"
 import { servedPortKey } from "#outer/network-options/served-ports"
 import { NetworkOptions } from "#outer/network-options/service"
 import type { StoredTask } from "#outer/task/persistence/task-attempts"
+import { taskVerbRefusal } from "#outer/task/composition/schema-refusal"
 import type { TaskQueryApi } from "#outer/task/queries/service"
 
 function servedPortPlainAddress(ref: ServedPortRef) {
@@ -26,7 +27,7 @@ function servedPortPlainAddress(ref: ServedPortRef) {
 }
 
 function refusal(message: string) {
-  return Effect.fail(new Error(message))
+  return taskVerbRefusal(message)
 }
 
 function defaultPlaceOf(taskId: string) {
@@ -34,7 +35,7 @@ function defaultPlaceOf(taskId: string) {
     const places = yield* Effect.serviceOption(TaskPlaces)
     return Option.isNone(places)
       ? undefined
-      : yield* places.value.placeInUseQuiet(taskId)
+      : yield* places.value.defaultPlace(taskId)
   })
 }
 
@@ -97,7 +98,7 @@ function servedPortLink(input: {
       (yield* defaultPlaceOf(taskId))
     if (placeId === undefined)
       return yield* refusal(
-        `link_place_unknown: Task ${taskId} has no place in use to read here; name the place its server runs in with placeId. Nothing was sent.`,
+        `link_place_unknown: Task ${taskId} has no default Place to read here; name the place its server runs in with placeId. Nothing was sent.`,
       )
     return {
       kind: "port",

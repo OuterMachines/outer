@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[aps]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'one', command: 'bc -q' })); store('one', id(out[0])); await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'two', command: 'bc -q' })); store('two', id(out[1])); await call('first', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('one'), text: \"1+1\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'one', command: 'bc -q' })); store('one', id(out[0])); await call('opened', () => tools.terminals.terminal_open({ label: 'two', command: 'bc -q' })); store('two', id(out[1])); await call('first', () => tools.terminals.terminal_send({ terminal: load('one'), text: \"1+1\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -255,9 +256,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('again', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('one'), text: \"2+2\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('again', () => tools.terminals.terminal_send({ terminal: load('one'), text: \"2+2\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -326,9 +328,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('other', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('two'), text: \"3+3\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('other', () => tools.terminals.terminal_send({ terminal: load('two'), text: \"3+3\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -419,7 +422,7 @@
           "$binding": "aps-task"
         },
         "match": {
-          "messageIncludes": ["other {", "denied"]
+          "messageIncludes": ["other threw ", "denied"]
         },
         "timeoutMs": 10000
       },

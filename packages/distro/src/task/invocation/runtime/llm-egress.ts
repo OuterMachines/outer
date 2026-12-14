@@ -14,7 +14,10 @@ import type { Attempt } from "@outer/gate/contracts/invocation"
 import type { TaskView } from "@outer/gate/contracts/task"
 import { ResourceMeterService } from "@outer/services/resource-accounting"
 import { ProviderCredentialCatalog } from "#outer/credentials/provider-credential-catalog"
-import { OuterModelGraphRepository } from "#outer/model-graph/repository"
+import {
+  OuterModelGraphRepository,
+  type OuterModelGraphRepositoryApi,
+} from "#outer/model-graph/repository"
 import {
   AuthorizedModelEgressService,
   mergeModelEgressSettlements,
@@ -25,7 +28,14 @@ import {
 } from "#outer/execution-core/record"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { SpaceRuntimeContext } from "#outer/task/invocation/runtime/space-runtime-context-map-contract"
-import type { ProviderCredentialCatalogApi } from "#outer/credentials/provider-credential-catalog"
+import {
+  launchedModelGraphConnection,
+  modelGraphRouteCredentialProviderId,
+} from "#outer/model-egress/model-graph-account"
+import type {
+  ChosenProviderConnection,
+  ProviderCredentialCatalogApi,
+} from "#outer/credentials/provider-credential-catalog"
 import type { GatewayPluginRuntimeSource } from "#outer/plugins/runtime-source-schema"
 import {
   attemptHarnessEgressRoutesForExecution,
@@ -45,16 +55,19 @@ import {
   modelCallsHeldUntilStopped,
   type RunnerHostRpcStreamEmitter,
 } from "#outer/task/invocation/runtime/place-runner-service"
-import { LlmAdmissionRefused } from "#outer/task/invocation/runtime/runner-llm-rpc"
+import {
+  LlmAdmissionRefused,
+  modelDenied,
+} from "#outer/task/invocation/runtime/runner-llm-rpc"
 import type { SandboxProcessorExecution } from "#outer/task/invocation/runtime/sandbox-processor-execution"
 
 type LlmEgressOpen = (input: {
   readonly caller: ModelEgressTaskCaller
   readonly modelId: string
   readonly selectedRoute: LlmEgressRoute
+  readonly connection: ChosenProviderConnection | undefined
   readonly harness?: {
     readonly frozen: FrozenProcessorHarnessEgressRoutes
-    readonly selected: SelectedHarnessEgressRoute
   }
 }) => AuthorizedModelEgressSession
 
@@ -96,6 +109,7 @@ export function makeLlmEgress(input: {
   readonly personId: string
   readonly agentId?: string | undefined
   readonly credentials: ProviderCredentialCatalogApi
+  readonly modelGraph: Pick<OuterModelGraphRepositoryApi, "getActiveGraph">
   readonly place: Effect.Effect<
     { readonly spaceId: string; readonly placeId: string } | undefined
   >
@@ -106,6 +120,7 @@ export function makeLlmEgress(input: {
 }) {
   const accounts = new Map<string, SelectedHarnessEgressRoute>()
   const sessions = new Map<string, AuthorizedModelEgressSession>()
+  const connections = new Map<string, ChosenProviderConnection>()
   const inFlightSessions = new Map<
     string,
     Deferred.Deferred<AuthorizedModelEgressSession, LlmAdmissionRefused>
@@ -132,7 +147,29 @@ export function makeLlmEgress(input: {
       return selected
     })
 
+  const graphConnection = (processorId: string, route: LlmEgressRoute) =>
+    Effect.gen(function* () {
+      const credentialProviderId = modelGraphRouteCredentialProviderId({
+        graph: yield* input.modelGraph
+          .getActiveGraph()
+          .pipe(Effect.mapError(modelDenied)),
+        route,
+      })
+      if (!credentialProviderId) return undefined
+      return Option.getOrUndefined(
+        yield* launchedModelGraphConnection({
+          processorId,
+          credentialProviderId,
+          route,
+          personId: input.personId,
+          agentId: input.agentId,
+          credentials: input.credentials,
+        }).pipe(Effect.mapError(modelDenied)),
+      )
+    })
+
   const prepare = (call: {
+    readonly accountId?: string | undefined
     readonly harness: string
     readonly model: string
   }): Effect.Effect<LlmAdmittedEgress | null, LlmAdmissionRefused> =>
@@ -173,7 +210,13 @@ export function makeLlmEgress(input: {
             : undefined,
         identity: input.identity,
       }).pipe(Effect.mapError((cause) => unreachable(cause.message)))
-      if (caller === undefined) return null
+      if (caller === undefined) {
+        if (call.accountId !== undefined)
+          return yield* unreachable(
+            "This harness cannot verify a selected account.",
+          )
+        return null
+      }
       const selected =
         frozen === undefined ? undefined : yield* account(call.harness, frozen)
       const route = selected?.routeRef ?? input.catalogRoute(call)
@@ -182,6 +225,15 @@ export function makeLlmEgress(input: {
           `${call.model} on ${call.harness} has no model route this Attempt can open.`,
         )
       const key = sessionKey(call.harness, call.model)
+      const connection =
+        selected === undefined
+          ? yield* graphConnection(call.harness, route)
+          : harnessEgressCredentialConnection(selected)
+      if (
+        call.accountId !== undefined &&
+        connection?.connectionId !== call.accountId
+      )
+        return yield* modelDenied()
       if (!sessions.has(key)) {
         const existingFlight = inFlightSessions.get(key)
         if (existingFlight !== undefined) {
@@ -198,9 +250,8 @@ export function makeLlmEgress(input: {
                 caller,
                 modelId: call.model,
                 selectedRoute: route,
-                ...(frozen === undefined || selected === undefined
-                  ? {}
-                  : { harness: { frozen, selected } }),
+                connection,
+                ...(frozen === undefined ? {} : { harness: { frozen } }),
               })
               const result = yield* Effect.result(
                 restore(
@@ -219,6 +270,7 @@ export function makeLlmEgress(input: {
                 yield* Deferred.fail(flight, result.failure)
                 return yield* Effect.fail(result.failure)
               }
+              if (connection) connections.set(key, connection)
               sessions.set(key, session)
               yield* Deferred.succeed(flight, session)
               return session
@@ -241,6 +293,12 @@ export function makeLlmEgress(input: {
           void preparedSession
         }
       }
+      const confirmed = connections.get(key)
+      if (
+        confirmed?.connectionId !== connection?.connectionId ||
+        confirmed?.providerId !== connection?.providerId
+      )
+        return yield* modelDenied()
       return {
         kind: selected === undefined ? "model_graph" : "harness_route",
         route,
@@ -396,6 +454,7 @@ export function attemptLlmEgress(input: {
         actingPersonId: task.identity.personId,
       }),
       credentials: credentials.value,
+      modelGraph: modelGraph.value,
       agentId: input.agentId,
       place,
       identity: {
@@ -410,10 +469,8 @@ export function attemptLlmEgress(input: {
       open: (call) =>
         authorized.value.open({
           harnessEgressRoutes: call.harness?.frozen,
-          credentialConnection:
-            call.harness === undefined
-              ? undefined
-              : harnessEgressCredentialConnection(call.harness.selected),
+          credentialConnection: call.connection,
+          fixedConnection: call.connection !== undefined,
           threadId: input.threadId,
           rootId: task.rootRef.taskId,
           caller: call.caller,

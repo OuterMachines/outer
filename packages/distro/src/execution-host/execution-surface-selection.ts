@@ -1,3 +1,5 @@
+import { fitsJobAllocation } from "#outer/execution-host/declared-job-capacity"
+import { agentChildCapacity } from "#outer/execution-host/agent-child-capacity"
 import {
   type PlaceCheckRefusal,
   placeKey,
@@ -48,6 +50,7 @@ import {
   makeExecutionSurfacePlacementPolicy,
   offersHostingPlace,
   planCapabilityPlacement,
+  shortlistCapabilityPlacement,
 } from "#outer/execution-host/capability-placement"
 import {
   makeExecutionSurfaceReservationRequest,
@@ -420,7 +423,10 @@ const EVERY_PLACE_FAILED_TO_START =
 
 function makeExecutionSurfaceSelectionService(input: {
   readonly distribution: ProductDistribution
-  readonly holders: Pick<TaskHolders["Service"], "computer" | "claimAt">
+  readonly holders: Pick<
+    TaskHolders["Service"],
+    "computer" | "claimAt" | "holdsHere"
+  >
   readonly spaces: Pick<SpaceRepositoryApi, "loadSpaceOwner" | "loadCurrentLaw">
   readonly repository: SurfacePlacementRepositoryApi
   readonly placement: SurfacePlacementAuthorityApi
@@ -435,10 +441,10 @@ function makeExecutionSurfaceSelectionService(input: {
   readonly fleetVerifier: FleetEd25519VerifierRuntime
   readonly database: SqliteGatewayDatabaseService
 }): ExecutionSurfaceSelectionServiceApi {
-  const retainedReservationRequest = (attemptId: string) =>
+  const retainedReservationRequest = (reservationId: string) =>
     input.repository.getReservationRequest
       ? input.repository
-          .getReservationRequest(`execution-surface-reservation:${attemptId}`)
+          .getReservationRequest(reservationId)
           .pipe(
             Effect.mapError((cause) =>
               selectionError(
@@ -490,6 +496,7 @@ function makeExecutionSurfaceSelectionService(input: {
       return frontier
     })
   const taskHolderFrame = (read: {
+    readonly coLocate?: boolean
     readonly taskId: string
     readonly spaceId: string
     readonly at: string
@@ -501,6 +508,16 @@ function makeExecutionSurfaceSelectionService(input: {
         owner,
         taskId: read.taskId,
       })
+      if (
+        read.coLocate &&
+        (claim.computer !== here || !input.holders.holdsHere(read.taskId))
+      )
+        return yield* Effect.fail(
+          selectionError(
+            "holder_unavailable",
+            "The child must have a confirmed Task seat on the selected computer before it starts.",
+          ),
+        )
       return {
         seatId: leadTaskHolderKey(read.taskId),
         object: {
@@ -564,11 +581,40 @@ function makeExecutionSurfaceSelectionService(input: {
           ),
         )
       }
-      const holderFrame = yield* taskHolderFrame({
+      const currentHolder = yield* taskHolderFrame({
+        coLocate: placement.coLocate === true,
         taskId: operationRef.taskId,
         spaceId: placement.spaceId,
         at: requestedAt,
       })
+      const job = "job" in selection ? selection.job : undefined
+      const holderFrame = job?.attempt.taskSeat ?? currentHolder
+      if (
+        job &&
+        (job.executor.computerId !== input.localComputerId ||
+          job.executor.computerId !== placement.place?.host?.computerId ||
+          job.executor.placeId !== placement.place?.placeId ||
+          placement.checkPlace !== true ||
+          currentHolder.epoch <= 1 ||
+          currentHolder.epoch !== holderFrame.epoch ||
+          currentHolder.seatId !== holderFrame.seatId ||
+          currentHolder.holderComputer.computerId !==
+            holderFrame.holderComputer.computerId ||
+          currentHolder.lawFrontier.lawFrontierDigest !==
+            holderFrame.lawFrontier.lawFrontierDigest ||
+          canonicalJson(currentHolder.object) !==
+            canonicalJson(holderFrame.object) ||
+          canonicalJson(job.attempt.operationRef) !==
+            canonicalJson(operationRef) ||
+          canonicalJson(job.attempt.runtimePackRequirementPlan ?? null) !==
+            canonicalJson(runtimePackRequirementPlan ?? null))
+      )
+        return yield* Effect.fail(
+          selectionError(
+            "holder_unavailable",
+            "The worker could not verify the job's original seat, policy and Place.",
+          ),
+        )
       const hostRules = input.distribution.executionHostPolicy.rules
       const grant = yield* OfflinePlace
       const offlineCheck =
@@ -766,6 +812,7 @@ function makeExecutionSurfaceSelectionService(input: {
         ),
       )
       const binding = yield* Effect.gen(function* () {
+        if (job) return job.attempt
         if (preparation)
           return yield* joinTaskPreparationPlacementBinding({
             runtimePackRequirementPlan,
@@ -1092,6 +1139,137 @@ function makeExecutionSurfaceSelectionService(input: {
       Effect.provideService(FleetEd25519Verifier, input.fleetVerifier),
     )
   return ExecutionSurfaceSelectionService.of({
+    shortlistAgentChild: ({ taskId, spaceId, places, preferred }) =>
+      Effect.gen(function* () {
+        const here = input.localComputerId
+        const hostRules = input.distribution.executionHostPolicy.rules
+        const costs = hostRules.surfacePlacement
+        if (here === undefined || !input.places || !input.lifecycle || !costs)
+          return null
+        const order = yield* input.places.launchOrder(taskId, {
+          spaceList: true,
+        })
+        if (!order || order.refusal || order.thisComputer !== here) return null
+        const local = order.entries.flatMap((candidate, index) => {
+          const { choice, attachment, refusal, waitsForSetup, declaration } =
+            candidate
+          if (
+            refusal ||
+            !attachment ||
+            !declaration ||
+            waitsForSetup ||
+            declaration.host.computerId !== here ||
+            attachment.computer.computerId !== here ||
+            (choice.host && choice.host.computerId !== here) ||
+            (preferred !== undefined && preferred !== choice.placeId) ||
+            !places.some(
+              (entry) =>
+                entry.computerId === here && entry.placeId === choice.placeId,
+            )
+          )
+            return []
+          return [
+            { candidate, tier: order.automatic === "ordered" ? index : 0 },
+          ]
+        })
+        if (local.length === 0) return null
+        const observedAt = new Date(
+          yield* Clock.currentTimeMillis,
+        ).toISOString()
+        const { lawFrontierDigest } = yield* spaceLawFrontier(
+          spaceId,
+          observedAt,
+        )
+        yield* input.lifecycle.refresh({ lawFrontierDigest, observedAt })
+        const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+        const offers = yield* input.repository.listCurrentOffers({
+          lawFrontierDigest,
+          observedAt: at,
+          limit: MAX_CURRENT_SURFACE_OFFERS,
+        })
+        const capacity = yield* agentChildCapacity({
+          database: input.database,
+          taskId,
+          computerId: here,
+          holdsHere: input.holders.holdsHere,
+          at,
+        })
+        const placement = { spaceId, packet: order.isolatedOnly }
+        const eligible: Array<{
+          tier: number
+          placeId: string
+          pressure: number
+          onDisk: boolean
+        }> = []
+        for (const { candidate, tier } of local) {
+          const place = candidate.choice
+          const vmSize = candidate.attachment?.vmSize ?? null
+          for (const offer of offersHostingPlace(offers, {
+            place,
+            localComputerId: here,
+            placement,
+          })) {
+            const sized = spaceVmSizeAttemptCapacity({
+              vmSize,
+              confinementClass: offer.profile.confinementClass,
+              placeCapabilities: offer.profile.placeCapabilities,
+            })
+            const room = capacity(offer, sized)
+            if (!room) continue
+            if (
+              yield* shortlistCapabilityPlacement(offer, {
+                binding: {},
+                place,
+                placement,
+                vmSize,
+                directNetworkPosture: candidate.network === "direct",
+                localComputerId: here,
+                lawFrontierDigest,
+                placeRequirements:
+                  hostRules.placeRequirements === undefined
+                    ? []
+                    : [hostRules.placeRequirements],
+                costs,
+                decidedAt: at,
+                room: () => room.room,
+              })
+            )
+              eligible.push({
+                tier,
+                placeId: place.placeId,
+                pressure: room.pressure,
+                onDisk: candidate.declaration?.sharesInstance === true,
+              })
+          }
+        }
+        eligible.sort(
+          (a, b) =>
+            a.tier - b.tier ||
+            a.pressure - b.pressure ||
+            a.placeId.localeCompare(b.placeId),
+        )
+        return eligible[0] ?? null
+      }).pipe(
+        Effect.provideService(Crypto.Crypto, input.crypto),
+        Effect.mapError((cause) =>
+          selectionError(
+            "offer_discovery_failed",
+            "Could not verify the child’s local capacity and Place.",
+            cause,
+          ),
+        ),
+      ),
+    currentSeat: (scope) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          taskHolderFrame({
+            ...scope,
+            coLocate: true,
+            at: new Date(now).toISOString(),
+          }),
+        ),
+        Effect.provideService(Crypto.Crypto, input.crypto),
+      ),
     release: (
       reservation: Pick<
         ExecutionSurfaceReservationReceipt,
@@ -1177,9 +1355,10 @@ function makeExecutionSurfaceSelectionService(input: {
     reserve: (selectionInput) =>
       Effect.gen(function* () {
         const { operationRef } = selectionInput
-        const priorRequest = yield* retainedReservationRequest(
-          operationRef.attemptId,
-        )
+        const reservationId = selectionInput.job
+          ? `declared-job:${operationRef.operationHash}`
+          : `execution-surface-reservation:${operationRef.attemptId}`
+        const priorRequest = yield* retainedReservationRequest(reservationId)
         const releasePrior = (
           prior: ExecutionSurfaceReservationRequest,
           message: string,
@@ -1264,19 +1443,20 @@ function makeExecutionSurfaceSelectionService(input: {
             ),
           )
         }
-        const resourceBaseline = input.repository.getTaskSeatResources
-          ? yield* input.repository
-              .getTaskSeatResources(holderFrame.seatId)
-              .pipe(
-                Effect.mapError((cause) =>
-                  selectionError(
-                    "reservation_failed",
-                    "The retained Task resource baseline could not be read.",
-                    cause,
+        const resourceBaseline =
+          !selectionInput.job && input.repository.getTaskSeatResources
+            ? yield* input.repository
+                .getTaskSeatResources(holderFrame.seatId)
+                .pipe(
+                  Effect.mapError((cause) =>
+                    selectionError(
+                      "reservation_failed",
+                      "The retained Task resource baseline could not be read.",
+                      cause,
+                    ),
                   ),
-                ),
-              )
-          : null
+                )
+            : null
         if (resourceBaseline && resourceBaseline.taskId !== operationRef.taskId)
           return yield* Effect.fail(
             selectionError(
@@ -1289,7 +1469,7 @@ function makeExecutionSurfaceSelectionService(input: {
           confinementClass: offer.profile.confinementClass,
           placeCapabilities: offer.profile.placeCapabilities,
         })
-        const resources = {
+        const resources = selectionInput.job?.job.policy.resources ?? {
           cpuMillis:
             resourceBaseline?.resources.cpuMillis ??
             sized?.cpuMillis ??
@@ -1305,6 +1485,13 @@ function makeExecutionSurfaceSelectionService(input: {
             resourceBaseline?.resources.concurrentAttempts ?? sized?.slots ?? 1,
           maximumDurationMs: offer.capacity.maximumAttemptDurationMs,
         }
+        if (selectionInput.job && !fitsJobAllocation(offer, sized, resources))
+          return yield* Effect.fail(
+            selectionError(
+              "placement_unavailable",
+              "This Place no longer offers the admitted job resources.",
+            ),
+          )
         const expiresAtEpoch = requestedAtEpoch + resources.maximumDurationMs
         if (
           !Number.isFinite(expiresAtEpoch) ||
@@ -1320,8 +1507,8 @@ function makeExecutionSurfaceSelectionService(input: {
         const request =
           retainedRequest ??
           (yield* makeExecutionSurfaceReservationRequest({
-            reservationId: `execution-surface-reservation:${operationRef.attemptId}`,
-            idempotencyKey: `execution-surface-reservation:${operationRef.attemptId}`,
+            reservationId,
+            idempotencyKey: reservationId,
             binding: attemptBinding,
             proposal,
             offer,
@@ -1347,6 +1534,25 @@ function makeExecutionSurfaceSelectionService(input: {
               "A place on another computer is asked of that computer, never reserved from here.",
             ),
           )
+        if (selectionInput.placement.coLocate) {
+          const current = yield* taskHolderFrame({
+            taskId: operationRef.taskId,
+            spaceId: selectionInput.placement.spaceId,
+            at: plannedAt,
+            coLocate: true,
+          })
+          if (
+            current.epoch !== holderFrame.epoch ||
+            current.holderComputer.computerId !==
+              offer.targetComputer.computerId
+          )
+            return yield* Effect.fail(
+              selectionError(
+                "holder_unavailable",
+                "This child's seat changed during placement.",
+              ),
+            )
+        }
         const reservation = yield* input.placement
           .reserve({
             request,

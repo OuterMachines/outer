@@ -1,9 +1,20 @@
+import { jobReceiptsForTurn } from "#outer/execution-host/declared-job-store"
+import { DeclaredJobHost } from "#outer/execution-host/declared-job-peer"
+import {
+  AgentChildHost,
+  type ChildConfirmation,
+} from "#outer/task/core/agent-child-host"
+import {
+  commandAdoptionKey,
+  isCommandChildOf,
+} from "#outer/task/core/command-child"
+import { automaticChild } from "#outer/task/core/agent-child"
 import { recordTaskContinuity } from "#outer/execution-host/task-continuity"
 import {
   TaskPlaces,
   type TaskStopReach,
 } from "#outer/execution-host/task-places"
-import { OuterMcpRuntime } from "#outer/apps/mcp-runtime"
+import { mcpInventoryRevision, OuterMcpRuntime } from "#outer/apps/mcp-runtime"
 import { broughtHereSinceLastTurn } from "#outer/fleet/task-branch-carry"
 import { TaskCarryService } from "#outer/task/carry/task-carry"
 import { LeadClients } from "#outer/lead/lead-client"
@@ -116,10 +127,10 @@ import {
   latestOwnAttempt,
   stopBeforeFirstRunIdempotencyKey,
 } from "#outer/task/core/progress"
-import { SPACE_RULES_PATH } from "@outer/gate/contracts/space-rules"
 import { SpaceRulesStore } from "#outer/spaces/space-rules"
 import { compactionOnReturnOf } from "#outer/task/core/conversation-cache"
 import { isManagerComputerRunnerProfile } from "#outer/execution-host/manager-computer-runner"
+import { offeredPromptPlace } from "#outer/instruction/plugin-sections"
 import { PlacesPeerLink } from "#outer/execution-host/places-peer-link"
 import { workArrivedInSpace } from "#outer/spaces/space-startup"
 import {
@@ -426,6 +437,7 @@ import {
   Random,
   Ref,
   Result,
+  Schedule,
   Schema,
   Scope,
   Stream,
@@ -481,6 +493,7 @@ import {
   interruptActiveRunner,
   nextRunnerToolResult,
   runnerActive,
+  RunnerPlaceInactiveError,
   runnerReady,
   runnerTakesSteers,
   runnerSteerSent,
@@ -574,6 +587,7 @@ import { AttemptWakes, EVERY_WAIT } from "#outer/execution-host/attempt-wakes"
 import { RuntimePackAcquisitionService } from "#outer/runtime-packs/acquisition"
 import { ComputerAvailability } from "#outer/fleet/computer-availability"
 import { FORWARDED_TURN_SOURCE } from "#outer/conversation/turn-text"
+import { isJoinedPlaceProvider } from "#outer/joined-places/provider"
 import { joinedPlaceStateIn } from "#outer/joined-places/place"
 import { SpaceOwnPlaceRevisions } from "#outer/execution-host/space-own-places"
 import { TaskHolders } from "#outer/lead/task-holders"
@@ -750,6 +764,7 @@ export function canceledTaskCommandKey(input: {
 }
 
 type KeptInstance = {
+  readonly workspaceComputerId: string
   readonly digest: string
   readonly placeId: string
   readonly planKey: string | null
@@ -1219,6 +1234,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           : Effect.void
       })
     const places = yield* Effect.serviceOption(TaskPlaces)
+    const taskJobs = yield* Effect.serviceOption(DeclaredJobHost)
     const handles = yield* Effect.serviceOption(HandleService)
     const localComputer = yield* LocalComputerIdentity
     const pairings = yield* OuterComputerPairingRepository
@@ -1256,6 +1272,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     const placeRegistry = yield* Effect.serviceOption(PlaceRegistry)
     const placeAttachments = yield* Effect.serviceOption(SpacePlaceAttachments)
     const taskHolders = yield* Effect.serviceOption(TaskHolders)
+    const agentChildren = yield* Effect.serviceOption(AgentChildHost)
     const spaceOwners = yield* Effect.serviceOption(SpaceRepository)
     const runsElsewhere = (taskId: string) =>
       Effect.gen(function* () {
@@ -1393,6 +1410,24 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       )
     if (Option.isSome(taskSelection))
       yield* taskSelection.value.bind({
+        readyForChild: (task) =>
+          withPlanningContext(
+            Effect.gen(function* () {
+              const owner = yield* taskQueries.getTaskOwnerBinding(task.taskId)
+              if (!owner || owner.rootRef.taskId !== task.rootRef.taskId)
+                return false
+              return yield* spacePlans.readyForChild(
+                {
+                  taskId: task.taskId,
+                  spaceId: task.identity.spaceId,
+                  identity: task.identity,
+                  ownerPrincipal: owner.ownerPrincipal,
+                  rules: task.rules,
+                },
+                task.executionSelection.selection,
+              )
+            }),
+          ).pipe(Effect.orElseSucceed(() => false)),
         needsSetup: spaceNeedsSetup,
         harnesses: (subject) =>
           withPlanningContext(
@@ -1758,6 +1793,10 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             personId: task.identity.personId,
           }),
           mcpToolsRevision(task.identity.personId),
+          yield* mcpInventoryRevision(
+            task.identity.personId,
+            task.spaceRef.spaceId,
+          ),
           managedPolicyRevision(sqlite),
           yield* lastRanStampOf(lastRanReadBy.plan, task.taskId),
           input.warmOn.digest,
@@ -2894,7 +2933,26 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         } satisfies TaskPlaceChoice
         if (host === coreComputer.computerId)
           return { reached: true, here: true, place }
-        if (input.agent) return { reached: true, here: false, place }
+        if (input.agent) {
+          if (
+            !selected &&
+            !input.request.placement.place &&
+            Option.isSome(places)
+          ) {
+            const available = yield* places.value.agentDefault(taskId, first)
+            if (available)
+              return {
+                reached: true,
+                here: available.computerId === coreComputer.computerId,
+                place: {
+                  placeId: available.placeId,
+                  host: { computerId: available.computerId },
+                  source: "chosen",
+                } satisfies TaskPlaceChoice,
+              }
+          }
+          return { reached: true, here: false, place }
+        }
         const link = yield* Effect.serviceOption(PlacesPeerLink)
         if (Option.isNone(link)) return undefined
         const reached = yield* link.value.reaches({
@@ -2964,6 +3022,43 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               },
         ),
       )
+    const confirmedPlace = (result: ChildConfirmation) =>
+      result && typeof result !== "string"
+        ? Effect.fail(
+            new PlacementRefused({
+              refusal: {
+                reason: "nothing_can_run",
+                placeId: null,
+                message: result.refusal,
+              },
+            }),
+          )
+        : Effect.succeed(result)
+    const confirmChildPlace = (taskId: string, spaceId: string) =>
+      Effect.gen(function* () {
+        if (
+          Option.isNone(surfaceSelection) ||
+          !surfaceSelection.value.currentSeat ||
+          Option.isNone(agentChildren)
+        )
+          return null
+        const seat = yield* surfaceSelection.value
+          .currentSeat({ taskId, spaceId })
+          .pipe(Effect.orElseSucceed(() => null))
+        if (!seat || seat.holderComputer.computerId !== coreComputer.computerId)
+          return null
+        return yield* agentChildren.value
+          .confirm(taskId, seat)
+          .pipe(Effect.flatMap(confirmedPlace))
+      })
+    const childWaitStatement =
+      "Waiting for this computer to confirm the child Task’s current seat, permissions and available Place."
+    const childUnavailable = () =>
+      Effect.succeed<WaitForHost>({
+        kind: "wait",
+        hosts: [],
+        ownOfferLapsed: true,
+      })
     const reserveSurface = (input: {
       readonly request: AttemptPlacementRequest
       readonly refused: ReadonlyArray<string>
@@ -2985,7 +3080,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             unreachable: false,
           }),
         )
-        if (input.agent && (yield* hasNoPlace(input.request)))
+        if (
+          !input.request.placement.coLocate &&
+          input.agent &&
+          (yield* hasNoPlace(input.request))
+        )
           return {
             kind: "remote_place" as const,
             place: {
@@ -2995,12 +3094,28 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             } satisfies TaskPlaceChoice,
             down: true,
           }
-        const remotePlace = yield* remoteDefaultPlace({
-          request: input.request,
-          agent: input.agent,
-        })
-        const startHere =
+        const remotePlace = input.request.placement.coLocate
+          ? undefined
+          : yield* remoteDefaultPlace({
+              request: input.request,
+              agent: input.agent,
+            })
+        let startHere: TaskPlaceChoice | undefined =
           remotePlace?.here === true ? remotePlace.place : undefined
+        const colocated = input.request.placement.coLocate === true
+        const childId = input.request.operationRef.taskId
+        if (colocated) {
+          const placeId = yield* confirmChildPlace(
+            childId,
+            input.request.placement.spaceId,
+          )
+          if (!placeId) return yield* childUnavailable()
+          startHere = {
+            placeId,
+            host: { computerId: coreComputer.computerId },
+            source: "chosen",
+          }
+        }
         if (remotePlace?.reached === true && startHere === undefined)
           return {
             kind: "remote_place" as const,
@@ -3041,6 +3156,13 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           }),
           { budgetMillis: 65000 },
         ).pipe(
+          Effect.catchIf(
+            (failure) =>
+              colocated &&
+              "code" in failure &&
+              failure.code === "holder_unavailable",
+            childUnavailable,
+          ),
           Effect.catch((failure) =>
             Option.match(
               decodePlaceRefusal(
@@ -3054,7 +3176,26 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             ),
           ),
         )
-        if (reserved.kind === "wait" && input.agent) {
+        if (colocated && reserved.kind === "reserved") {
+          const selected = reserved.selectedOffer
+          const confirmed =
+            startHere &&
+            Option.isSome(agentChildren) &&
+            selected.targetComputer.computerId === coreComputer.computerId &&
+            startHere.placeId === selected.profile.place.placeId
+              ? yield* agentChildren.value.confirm(
+                  childId,
+                  reserved.taskSeat,
+                  startHere.placeId,
+                )
+              : null
+          if (!startHere || confirmed !== startHere.placeId) {
+            if (selection.release) yield* selection.release(reserved)
+            yield* confirmedPlace(confirmed)
+            return yield* childUnavailable()
+          }
+        }
+        if (reserved.kind === "wait" && input.agent && !colocated) {
           const anyway = yield* agentStartsAnyway(input.request)
           if (anyway !== undefined) return anyway
         }
@@ -3069,35 +3210,20 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       readonly folderMoved: boolean
     }) =>
       Effect.gen(function* () {
-        if (input.kept === input.planned && !input.folderMoved) return true
-        if (
-          input.kept === null ||
-          input.planned === null ||
-          Option.isNone(resourceRuntime)
-        )
-          return false
+        if (input.kept === input.planned && !input.folderMoved)
+          return { holds: true as const }
+        if (input.kept === null || input.planned === null)
+          return { holds: false as const, detail: "null_plan_key" }
+        if (Option.isNone(resourceRuntime))
+          return { holds: false as const, detail: "no_resource_runtime" }
         const moves = folderBaseMovesBetween(input.kept, input.planned)
-        if (Option.isNone(moves)) return false
-        if (
-          moves.value.length > 0 &&
-          (yield* resourceRuntime.value.taskViewsAreCopies(input.taskId))
-        )
-          return false
-        for (const move of moves.value) {
-          const folderId = Schema.decodeUnknownOption(SpaceFolderIdSchema)(
-            move.folderId,
-          )
-          if (Option.isNone(folderId)) return false
-          const changed = yield* resourceRuntime.value
-            .manifestChangedPaths(folderId.value, move.before, move.after)
-            .pipe(Effect.option)
-          if (
-            Option.isNone(changed) ||
-            changed.value.some((path) => path !== SPACE_RULES_PATH)
-          )
-            return false
-        }
-        return true
+        if (Option.isNone(moves))
+          return { holds: false as const, detail: "plan_key_mismatch" }
+        if (moves.value.length === 0 && !input.folderMoved)
+          return { holds: true as const }
+        return (yield* resourceRuntime.value.taskViewsAreCopies(input.taskId))
+          ? { holds: false as const, detail: "copy_view" }
+          : { holds: true as const }
       })
     const showingRunnerRoomWait = <A, E, R>(
       taskId: string,
@@ -3132,8 +3258,6 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       Effect.gen(function* () {
         const task = input.planned.task
         yield* stopBackgroundCompaction(task.taskId)
-        if (Option.isSome(places) && input.pinned === null)
-          yield* places.value.settleMoveBeforeStart(task.taskId)
         if (!placeOpenWhenPlaced.has(input.attemptId))
           placeOpenWhenPlaced.set(
             input.attemptId,
@@ -3174,78 +3298,166 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                 ),
               )
             : undefined
-        if (
-          input.kept !== undefined &&
-          waitedChoice === undefined &&
-          input.refused.length === 0 &&
-          (input.pinned === null ||
-            input.pinned.placeId === input.kept.placeId) &&
-          Option.isSome(placePreparation)
-        ) {
-          const keptDigest = yield* input.digestOf(input.planned.prepared.start)
-          const copyRetired = yield* copyRetiredSince({
-            taskId: task.taskId,
-            at: input.kept.since,
-          }).pipe(
-            Effect.provideService(SqliteGatewayDatabase, sqlite),
-            Effect.mapError(
-              placementFailure(
-                `Attempt ${input.attemptId}'s edit copies could not be read.`,
-              ),
-            ),
-          )
-          const copySwept = Option.isSome(resourceRuntime)
-            ? yield* resourceRuntime.value.takeCopySwept(task.taskId)
-            : false
-          const setupOutdated = yield* keptOutdatedBySetup({
-            spaceId: task.identity.spaceId,
-            placeId: input.kept.placeId,
-            since: input.kept.since,
+        if (input.kept !== undefined) {
+          const keptPlace = input.kept
+          const reused =
+            waitedChoice !== undefined
+              ? ({ kind: "drop", cause: "waited_choice" } as const)
+              : input.refused.length > 0
+                ? ({ kind: "drop", cause: "refused_places" } as const)
+                : input.pinned !== null &&
+                    input.pinned.placeId !== keptPlace.placeId
+                  ? ({ kind: "drop", cause: "pinned_place" } as const)
+                  : Option.isNone(placePreparation)
+                    ? ({ kind: "drop", cause: "no_place_preparation" } as const)
+                    : yield* Effect.gen(function* () {
+                        if (
+                          automaticChild(task.origin) &&
+                          (yield* confirmChildPlace(
+                            task.taskId,
+                            task.identity.spaceId,
+                          )) !== keptPlace.placeId
+                        ) {
+                          yield* wakeHostWaitsAfterALapsedOffer
+                          return {
+                            kind: "waiting" as const,
+                            reason: "host" as const,
+                            hosts: [],
+                            statement: childWaitStatement,
+                          }
+                        }
+                        const preparation = placePreparation.value
+                        const keptDigest = yield* input.digestOf(
+                          input.planned.prepared.start,
+                        )
+                        const copyRetired = yield* copyRetiredSince({
+                          taskId: task.taskId,
+                          at: keptPlace.since,
+                        }).pipe(
+                          Effect.provideService(SqliteGatewayDatabase, sqlite),
+                          Effect.mapError(
+                            placementFailure(
+                              `Attempt ${input.attemptId}'s edit copies could not be read.`,
+                            ),
+                          ),
+                        )
+                        const copySwept = Option.isSome(resourceRuntime)
+                          ? yield* resourceRuntime.value.takeCopySwept(
+                              task.taskId,
+                            )
+                          : false
+                        const setupOutdated = yield* keptOutdatedBySetup({
+                          spaceId: task.identity.spaceId,
+                          placeId: keptPlace.placeId,
+                          since: keptPlace.since,
+                        })
+                        let sameWorkspace = true
+                        if (
+                          (task.executor?.kind ?? "agent") === "agent" &&
+                          !automaticChild(task.origin) &&
+                          Option.isSome(places)
+                        ) {
+                          const preferred = input.pinned
+                            ? {
+                                placeId: input.pinned.placeId,
+                                computerId:
+                                  input.pinned.host?.computerId ??
+                                  coreComputer.computerId,
+                              }
+                            : yield* places.value.agentDefault(task.taskId)
+                          sameWorkspace =
+                            preferred === undefined
+                              ? keptPlace.placeId === UNPLACED_PLACE
+                              : preferred.placeId === keptPlace.placeId &&
+                                preferred.computerId ===
+                                  keptPlace.workspaceComputerId
+                        }
+                        const planHolds =
+                          sameWorkspace &&
+                          keptDigest === keptPlace.digest &&
+                          !copyRetired &&
+                          !copySwept &&
+                          !lateEntries
+                            ? yield* keptPlanHolds({
+                                taskId: task.taskId,
+                                kept: keptPlace.planKey,
+                                planned: input.planned.key,
+                                folderMoved,
+                              })
+                            : undefined
+                        const cause = !sameWorkspace
+                          ? "workspace"
+                          : keptDigest !== keptPlace.digest
+                            ? "digest"
+                            : copyRetired
+                              ? "copy_retired"
+                              : copySwept
+                                ? "copy_swept"
+                                : lateEntries
+                                  ? "late_entries"
+                                  : planHolds !== undefined && !planHolds.holds
+                                    ? "kept_plan"
+                                    : setupOutdated
+                                      ? "setup_outdated"
+                                      : undefined
+                        const detail =
+                          planHolds !== undefined && !planHolds.holds
+                            ? planHolds.detail
+                            : undefined
+                        const current =
+                          cause === undefined
+                            ? yield* preparation
+                                .kept(task.taskId)
+                                .pipe(
+                                  Effect.mapError(
+                                    placementFailure(
+                                      `Attempt ${input.attemptId}'s kept place could not be read.`,
+                                    ),
+                                  ),
+                                )
+                            : null
+                        const taken =
+                          current !== null && (yield* current.promote)
+                        if (current !== null && !taken)
+                          yield* Effect.logInfo(
+                            "The Attempt's kept place was being reclaimed for other work as it started, so it is placed in a fresh environment.",
+                            {
+                              code: "kept_place_reclaimed",
+                              taskId: task.taskId,
+                              attemptId: input.attemptId,
+                            },
+                          )
+                        if (taken) {
+                          return {
+                            kind: "placed" as const,
+                            placeId: keptPlace.placeId,
+                            computerId: coreComputer.computerId,
+                            workspaceComputerId: keptPlace.workspaceComputerId,
+                            reused: true,
+                            digest: keptDigest,
+                            passedOver: [],
+                          }
+                        }
+                        return {
+                          kind: "drop" as const,
+                          cause:
+                            cause ??
+                            (current === null
+                              ? "no_kept_place"
+                              : "kept_place_reclaimed"),
+                          ...(detail === undefined ? {} : { detail }),
+                        }
+                      })
+          if (reused.kind !== "drop") return reused
+          yield* closeHarnessSession(task.taskId, {
+            reason: "place_not_kept",
+            cause: reused.cause,
+            ...("detail" in reused && reused.detail !== undefined
+              ? { detail: reused.detail }
+              : {}),
+            attemptId: input.attemptId,
           })
-          const current =
-            keptDigest === input.kept.digest &&
-            !copyRetired &&
-            !copySwept &&
-            !lateEntries &&
-            (yield* keptPlanHolds({
-              taskId: task.taskId,
-              kept: input.kept.planKey,
-              planned: input.planned.key,
-              folderMoved,
-            })) &&
-            !setupOutdated
-              ? yield* placePreparation.value
-                  .kept(task.taskId)
-                  .pipe(
-                    Effect.mapError(
-                      placementFailure(
-                        `Attempt ${input.attemptId}'s kept place could not be read.`,
-                      ),
-                    ),
-                  )
-              : null
-          const taken = current !== null && (yield* current.promote)
-          if (current !== null && !taken)
-            yield* Effect.logInfo(
-              "The Attempt's kept place was being reclaimed for other work as it started, so it is placed in a fresh environment.",
-              {
-                code: "kept_place_reclaimed",
-                taskId: task.taskId,
-                attemptId: input.attemptId,
-              },
-            )
-          if (taken) {
-            return {
-              kind: "placed" as const,
-              placeId: input.kept.placeId,
-              computerId: coreComputer.computerId,
-              reused: true,
-              digest: keptDigest,
-              passedOver: [],
-            }
-          }
         }
-        if (input.kept !== undefined) yield* closeHarnessSession(task.taskId)
         const requested = yield* placementRequest({
           start: input.planned.prepared.start,
           preparedStart: input.planned.prepared,
@@ -3384,6 +3596,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             kind: "waiting" as const,
             reason,
             hosts: explained.hosts,
+            ...(request.placement.coLocate && !reserved.hosts.length
+              ? { statement: childWaitStatement }
+              : {}),
           }
         }
         if (reserved.kind === "wait_for_owner")
@@ -3451,6 +3666,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           kind: "placed" as const,
           placeId,
           computerId,
+          workspaceComputerId: destination,
           reused: false,
           digest,
           passedOver: reserved.kind === "reserved" ? reserved.passedOver : [],
@@ -4477,9 +4693,13 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       files: ReadonlyArray<MessageFile>,
     ) =>
       Effect.gen(function* () {
-        if (files.length === 0) return true
-        if (Option.isNone(messageFileStore)) return false
+        if (files.length === 0) return "placed" as const
+        if (!(yield* runnerActive(attempt.attemptId)))
+          return "after_turn" as const
+        if (Option.isNone(messageFileStore)) return "unavailable" as const
         const sent = yield* filesForRunner(attempt, files)
+        if (!(yield* runnerActive(attempt.attemptId)))
+          return "after_turn" as const
         if (sent.length > 0)
           yield* copyMessageFilesIntoPlace({
             attemptId: attempt.attemptId,
@@ -4488,13 +4708,21 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             Effect.provideService(Crypto.Crypto, effectCrypto),
             Effect.provideService(MessageFileStore, messageFileStore.value),
           )
-        return true
+        return "placed" as const
       }).pipe(
         Effect.catch((cause) =>
-          Effect.logWarning(
-            "The running Attempt could not receive its message files, so its harness is not steered.",
-            { message: cause.message },
-          ).pipe(Effect.as(false)),
+          Effect.gen(function* () {
+            if (
+              cause instanceof RunnerPlaceInactiveError ||
+              !(yield* runnerActive(attempt.attemptId))
+            )
+              return "after_turn" as const
+            yield* Effect.logWarning(
+              "The running Attempt could not receive its message files, so its harness is not steered.",
+              { message: cause.message },
+            )
+            return "unavailable" as const
+          }),
         ),
       )
     const filesFollowingTurn = (
@@ -4588,25 +4816,27 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       },
     ) =>
       Effect.gen(function* () {
-        const delivery = (yield* filesPlaced(attempt, steer.files))
-          ? yield* steerActiveRunner({
-              attemptId: attempt.attemptId,
-              steerId: steer.steerId,
-              guidance: steer.guidance,
-              byPerson: steer.byPerson,
-              backgroundNotice: steer.backgroundNotice === true,
-              wakeForegroundCommand: steer.wakeForegroundCommand === true,
-              inputRefs: steer.inputRefs,
-              messageFiles: steer.files.map((file) => ({
-                path: messageFilePath(file),
-                name: file.name,
-                mediaType: file.mediaType,
-              })),
-              taken: steerTaken(attempt, steer.taken),
-              refused: steer.refused,
-              untaken: steer.untaken,
-            })
-          : "unavailable"
+        const placed = yield* filesPlaced(attempt, steer.files)
+        const delivery =
+          placed === "placed"
+            ? yield* steerActiveRunner({
+                attemptId: attempt.attemptId,
+                steerId: steer.steerId,
+                guidance: steer.guidance,
+                byPerson: steer.byPerson,
+                backgroundNotice: steer.backgroundNotice === true,
+                wakeForegroundCommand: steer.wakeForegroundCommand === true,
+                inputRefs: steer.inputRefs,
+                messageFiles: steer.files.map((file) => ({
+                  path: messageFilePath(file),
+                  name: file.name,
+                  mediaType: file.mediaType,
+                })),
+                taken: steerTaken(attempt, steer.taken),
+                refused: steer.refused,
+                untaken: steer.untaken,
+              })
+            : placed
         if (delivery === "unavailable") yield* steer.refused
         if (delivery === "after_turn") yield* steer.untaken
       })
@@ -4701,7 +4931,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       Effect.gen(function* () {
         yield* runnerReady(attempt.attemptId)
         for (;;) {
+          if (!(yield* runnerActive(attempt.attemptId))) return
           yield* notesArrived(attempt.taskId)
+          if (!(yield* runnerActive(attempt.attemptId))) return
           const forwarded: Array<SteeredTurn> = []
           for (const row of yield* queuedSteersOf(attempt.attemptId)) {
             if (yield* runnerSteerSent(attempt.attemptId, row.ref)) {
@@ -5344,6 +5576,19 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         return { order }
       })
 
+    const commandTransfer = (
+      task: Pick<TaskView, "executor" | "place" | "origin">,
+    ) => {
+      const key = task.origin.metadata?.taskLabel
+      const parent = task.place?.parentWorkspace
+      if (
+        !parent ||
+        !commandAdoptionKey(key) ||
+        !isCommandChildOf(task, parent)
+      )
+        return undefined
+      return { key, holderTaskId: parent }
+    }
     const pausedStopOf = (task: TaskView) => {
       const settlement = latestOwnAttempt(task)?.settlement
       return settlement?.pausedBy === undefined
@@ -5440,9 +5685,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             taskId: input.taskId,
             reason: input.reason,
             key: input.commandKey,
-            ...(input.attemptId === undefined
-              ? {}
-              : { attemptId: input.attemptId }),
+            stopJobs: input.stopJobs === true,
+            attemptId: input.attemptId,
           }).pipe(
             coreServices,
             Effect.catchTag("ExecutionCoreRefusal", (refusal) =>
@@ -5485,6 +5729,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           (descendant) => descendant.settlement?.lifecycle !== "terminal",
         )
         const paused = open.flatMap((descendant) => {
+          if (commandTransfer(descendant)) return []
           const stop = pausedStopOf(descendant)
           return isStoppedTask(descendant) && stop?.taskId === input.taskId
             ? [{ descendant, stop }]
@@ -5509,11 +5754,73 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         }
       })
 
-    const cancelTaskTree = (input: {
+    type CancelCommand = {
       readonly commandKey: string
       readonly taskId: string
       readonly reason: string
-    }): Effect.Effect<TaskView, TaskShellError, Crypto.Crypto> =>
+    }
+    const reclaimForCommandStop = (task: TaskView, parentId: string) =>
+      Effect.gen(function* () {
+        if (Option.isNone(taskHolders) || Option.isNone(spaceOwners))
+          return false
+        const holders = taskHolders.value
+        if (holders.holdsHere(parentId)) return true
+        if (Option.isSome(yield* heldOnOtherComputer(task.taskId))) return false
+        const parent = yield* taskQueries.getTask(parentId)
+        if (
+          Option.isNone(parent) ||
+          parent.value.identity.personId !== task.identity.personId ||
+          parent.value.identity.spaceId !== task.identity.spaceId ||
+          (latestOwnAttempt(task) ?? latestOwnAttempt(parent.value))?.place
+            ?.host?.computerId !== coreComputer.computerId
+        )
+          return false
+        const owner = yield* spaceOwners.value.loadSpaceOwner(
+          task.identity.spaceId,
+        )
+        const version = yield* holders.claim({ owner, taskId: parentId })
+        return holders.claimVersionHere(parentId) === version
+      }).pipe(Effect.orElseSucceed(() => false))
+    const awaitingAdoptedStops = new Set<string>()
+    const followAdoptedStop = (
+      input: CancelCommand,
+    ): Effect.Effect<void, never, Crypto.Crypto> =>
+      Effect.gen(function* () {
+        if (awaitingAdoptedStops.has(input.taskId)) return
+        awaitingAdoptedStops.add(input.taskId)
+        let delay = 0
+        const follow = Effect.gen(function* () {
+          while (true) {
+            if (delay > 0) yield* Effect.sleep(delay)
+            const result = yield* cancelTaskTree(input, "pending").pipe(
+              Effect.result,
+            )
+            if (
+              result._tag === "Success" &&
+              result.success.settlement?.lifecycle === "terminal"
+            )
+              return
+            const current = yield* taskQueries.getTask(input.taskId)
+            if (
+              Option.isNone(current) ||
+              current.value.settlement?.lifecycle === "terminal"
+            )
+              return
+            delay = Math.min(8000, Math.max(400, delay * 2))
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              awaitingAdoptedStops.delete(input.taskId)
+            }),
+          ),
+        )
+        yield* follow.pipe(Effect.forkIn(serviceScope))
+      })
+    const cancelTaskTree = (
+      input: CancelCommand,
+      phase: "requested" | "pending" = "requested",
+    ): Effect.Effect<TaskView, TaskShellError, Crypto.Crypto> =>
       Effect.gen(function* () {
         const before = yield* taskQueries.getTask(input.taskId)
         if (
@@ -5522,6 +5829,44 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             canceledKeyOf(input.commandKey, input.taskId)
         )
           return before.value
+        if (
+          Option.isSome(before) &&
+          before.value.settlement?.lifecycle !== "terminal"
+        ) {
+          const task = before.value
+          const transfer = commandTransfer(task)
+          if (transfer) {
+            if (task.status === "running") {
+              yield* stopAlone({
+                taskId: task.taskId,
+                key: "stopped-command:" + task.taskId,
+                reason: input.reason,
+              })
+              return yield* currentTask(task.taskId)
+            }
+            const pin = task.place?.list?.[0]
+            const confirmed =
+              pin?.host &&
+              Option.isSome(places) &&
+              (phase !== "pending" ||
+                pin.host.computerId === coreComputer.computerId ||
+                (yield* reclaimForCommandStop(task, transfer.holderTaskId))) &&
+              (yield* places.value.confirmCommandStop({
+                ...transfer,
+                taskId: task.taskId,
+                personId: task.identity.personId,
+                spaceId: task.spaceRef.spaceId,
+                place: {
+                  placeId: pin.placeId,
+                  computerId: pin.host.computerId,
+                },
+              }))
+            if (!confirmed) {
+              yield* followAdoptedStop(input)
+              return task
+            }
+          }
+        }
         const reached = yield* openDescendants(input.taskId).pipe(
           Effect.map((below) => below.map((task) => task.taskId)),
           Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -6157,7 +6502,16 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           ? kept.fields
           : undefined
       })
-    const closeHarnessSession = (taskId: string) =>
+    const closeHarnessSession = (
+      taskId: string,
+      details?: {
+        readonly reason: string
+        readonly cause?: string
+        readonly detail?: string
+        readonly replaces?: string
+        readonly attemptId?: string
+      },
+    ) =>
       Effect.gen(function* () {
         const open = harnessSessionsOpen.get(taskId)
         harnessSessionsOpen.delete(taskId)
@@ -6166,7 +6520,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         if (open === undefined) return
         yield* Effect.logInfo(
           "A Task's harness session was closed; its next turn, or a warm ahead of it, opens a new one.",
-          { code: "harness_session_closed", taskId },
+          {
+            code: "harness_session_closed",
+            taskId,
+            ...details,
+          },
         )
         const listedLate = open.mcpListedLate()
         const closedAt = yield* Clock.currentTimeMillis
@@ -6186,7 +6544,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         Effect.andThen(
           Effect.suspend(() =>
             harnessSessionsOpen.get(input.taskId) === input.session
-              ? closeHarnessSession(input.taskId)
+              ? closeHarnessSession(input.taskId, { reason: "place_closed" })
               : Effect.void,
           ),
         ),
@@ -6288,7 +6646,10 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                           ? "kept"
                           : "mcp"
           if (current !== undefined && replaces === "kept") return current
-          yield* closeHarnessSession(input.taskId)
+          yield* closeHarnessSession(input.taskId, {
+            reason: "session_replaced",
+            replaces,
+          })
           const listedMcp = yield* lateMcpListingOf(input.taskId)
           const { place, closed } =
             current?.place === input.place
@@ -6336,6 +6697,18 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                   .join("\n\n") || undefined,
             },
             place: place.binding,
+            attemptPlace:
+              place.defaultPlace !== null
+                ? offeredPromptPlace(place.defaultPlace.declaration)
+                : place.profile.place === undefined
+                  ? undefined
+                  : {
+                      target: place.profile.place.target,
+                      confinement: place.profile.confinementClass,
+                      cannot: place.profile.place.cannot,
+                      unbound: place.profile.place.unbound,
+                      joined: isJoinedPlaceProvider(place.binding.providerId),
+                    },
             sessionKey: harnessSessionKey(input.taskId, input.digest),
             unreachableServices:
               place.unreachableServices === undefined
@@ -6539,7 +6912,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           if (raced.kind === "stopped") {
             yield* endsWithItsPlace
               ? Fiber.interrupt(compacting).pipe(
-                  Effect.andThen(closeHarnessSession(input.taskId)),
+                  Effect.andThen(
+                    closeHarnessSession(input.taskId, {
+                      reason: "compaction_stopped",
+                    }),
+                  ),
                   Effect.andThen(
                     Option.isSome(placeRuntime)
                       ? placeRuntime.value.close(input.taskId)
@@ -6566,7 +6943,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             (yield* hasUnreadInputs(input.taskId))
           if (answered._tag === "Failure") {
             if (turnTookOver) return abandoned
-            yield* closeHarnessSession(input.taskId)
+            yield* closeHarnessSession(input.taskId, {
+              reason: "compaction_failed",
+            })
             return idleCompactionFailed(
               "message" in answered.failure &&
                 typeof answered.failure.message === "string"
@@ -6575,7 +6954,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             )
           }
           if (Option.isNone(answered.success)) {
-            yield* closeHarnessSession(input.taskId)
+            yield* closeHarnessSession(input.taskId, {
+              reason: "compaction_timed_out",
+            })
             return idleCompactionFailed(
               "The harness did not finish compacting in time, so its session is closed and the next turn opens it again.",
             )
@@ -6586,7 +6967,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             if (turnTookOver) return abandoned
             if (answer.outcome !== "failed")
               return idleCompactionSkipped(answer.outcome)
-            yield* closeHarnessSession(input.taskId)
+            yield* closeHarnessSession(input.taskId, {
+              reason: "compaction_answered_failed",
+            })
             return idleCompactionFailed(answer.reason)
           }
           yield* kernel.withTaskTransaction(
@@ -6626,7 +7009,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           Effect.suspend(() =>
             input.reopened !== undefined &&
             harnessSessionsOpen.get(input.taskId) === input.reopened.session
-              ? closeHarnessSession(input.taskId)
+              ? closeHarnessSession(input.taskId, {
+                  reason: "compaction_reopened_cleanup",
+                })
               : Effect.void,
           ),
         ),
@@ -6719,39 +7104,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               ]
                 .filter((part) => part.trim().length > 0)
                 .join("\n\n")
-        const selected = input.placeId
-        const selectedKey =
-          selected === undefined
-            ? undefined
-            : input.computerId === undefined ||
-                input.computerId === null ||
-                input.computerId === coreComputer.computerId
-              ? selected
-              : placeKey(selected, input.computerId)
-        const inUse =
-          selected === undefined ||
-          selected === UNPLACED_PLACE ||
-          Option.isNone(places)
-            ? undefined
-            : yield* places.value.inUse(input.attempt.taskId)
-        const movedTold = Option.isNone(places)
-          ? undefined
-          : yield* places.value.takeMovedTold(input.attempt.taskId)
-        const elsewhere =
-          inUse !== undefined && inUse !== selectedKey ? inUse : undefined
-        const hostAt = elsewhere?.lastIndexOf("@") ?? -1
-        const placeId =
-          elsewhere === undefined
-            ? selected
-            : hostAt > 0
-              ? elsewhere.slice(0, hostAt)
-              : elsewhere
-        const placeComputer =
-          elsewhere === undefined
-            ? (input.computerId ?? null)
-            : hostAt > 0
-              ? elsewhere.slice(hostAt + 1)
-              : null
+        const placeId = input.placeId
+        const placeComputer = input.computerId ?? null
         const nameOf = (at: string, computerId: string | null | undefined) =>
           Option.isNone(places)
             ? Effect.succeed(at)
@@ -6778,6 +7132,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               ? SPACE_HAS_NO_PLACE_LINE
               : ""
             : turnRunsHereLine({
+                continuing:
+                  input.continuesThread && input.session.harnessOpen(),
                 place: yield* nameOf(placeId, placeComputer),
                 firstNamed:
                   shift?.firstNamed === undefined
@@ -6787,7 +7143,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                         shift.firstNamed.computerId,
                       ),
                 movedFrom:
-                  shift?.movedFrom === undefined || movedTold !== undefined
+                  shift?.movedFrom === undefined
                     ? undefined
                     : yield* nameOf(
                         shift.movedFrom.placeId,
@@ -6800,10 +7156,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                         () => coreComputer.computerId,
                       )
                     : yield* pairedComputerName(pairings, placeComputer),
-                target:
-                  elsewhere === undefined
-                    ? input.session.placeTarget
-                    : undefined,
+                target: input.session.placeTarget,
                 harnessTarget: hostPlaceTarget(),
                 gone:
                   (placeComputer === null ||
@@ -6818,13 +7171,19 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         const detached = Option.isNone(places)
           ? []
           : yield* places.value.takeDetachedTold(input.attempt.taskId)
+        const receipts = yield* jobReceiptsForTurn({
+          taskId: input.task.taskId,
+          spaceId: input.task.spaceRef.spaceId,
+          personId: input.task.identity.personId,
+        }).pipe(
+          Effect.provideService(SqliteGatewayDatabase, sqlite),
+          Effect.orElseSucceed(
+            () =>
+              "Previous job receipts could not be checked. Reconcile existing effects before starting a command again.",
+          ),
+        )
         const placed = (text: string) =>
-          [
-            text,
-            runsHere,
-            ...(movedTold === undefined ? [] : [movedTold]),
-            ...detached,
-          ]
+          [text, runsHere, receipts, ...detached]
             .filter((part) => part.trim().length > 0)
             .join("\n\n")
         return {
@@ -7195,12 +7554,12 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     }) =>
       Effect.gen(function* () {
         const attempt = input.turn.attempt
-        const placeHost = Option.isNone(places)
-          ? undefined
-          : yield* places.value.placeHostInUse(input.task.taskId)
+        const placed = ranIn.get(attempt.attemptId)
         yield* recordRanIn(
           attempt.attemptId,
-          placeHost === undefined ? undefined : { placeHost },
+          placed && placed.workspaceComputerId !== placed.place.host?.computerId
+            ? { placeHost: { computerId: placed.workspaceComputerId } }
+            : undefined,
         ).pipe(
           Effect.provideService(SqliteGatewayDatabase, sqlite),
           Effect.andThen(input.turn.opened),
@@ -7677,24 +8036,33 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           )
         }),
       )
-    const closeEndedTriggerWaits = (attempt: AttemptRow, task: TaskView) =>
+    const isWaitingAttempt = (
+      prior: TaskAttemptRef,
+      excludeAttemptId: string,
+    ) =>
+      prior.execution.attemptRef.attemptId !== excludeAttemptId &&
+      prior.status === "waiting" &&
+      prior.settlement?.lifecycle === "waiting"
+    const closeEndedTriggerWaits = (input: {
+      readonly task: TaskView
+      readonly excludeAttemptId: string
+      readonly at: string
+    }) =>
       Effect.gen(function* () {
-        const waited = task.attempts.filter(
+        const waited = input.task.attempts.filter(
           (prior) =>
-            prior.execution.attemptRef.attemptId !== attempt.attemptId &&
-            prior.status === "waiting" &&
-            prior.settlement?.lifecycle === "waiting" &&
+            isWaitingAttempt(prior, input.excludeAttemptId) &&
+            prior.settlement !== null &&
             waitsOnTriggers(prior.settlement),
         )
         if (waited.length === 0) return
-        const heard = yield* recordedTriggerEvents(task).pipe(
+        const heard = yield* recordedTriggerEvents(input.task).pipe(
           Effect.provideService(SqliteGatewayDatabase, sqlite),
         )
         for (const ended of waited) {
           if (ended.settlement === null) continue
-          const at = nowIso()
           yield* kernel.recordAttemptEnded({
-            taskId: attempt.taskId,
+            taskId: input.task.taskId,
             attemptId: ended.execution.attemptRef.attemptId,
             condition: null,
             settlement: waitEndedSettlement({
@@ -7704,25 +8072,28 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                 heard,
               }),
               sequence: ended.sequence + 1,
-              at,
+              at: input.at,
             }),
-            recordedAt: at,
+            recordedAt: input.at,
           })
         }
       })
-    const closeEndedWaits = (attempt: AttemptRow, task: TaskView) =>
+    const closeEndedWaits = (input: {
+      readonly task: TaskView
+      readonly excludeAttemptId: string
+      readonly at: string
+    }) =>
       Effect.gen(function* () {
-        yield* closeEndedTriggerWaits(attempt, task)
-        const waited = task.attempts.filter(
+        yield* closeEndedTriggerWaits(input)
+        const waited = input.task.attempts.filter(
           (prior) =>
-            prior.execution.attemptRef.attemptId !== attempt.attemptId &&
-            prior.status === "waiting" &&
-            prior.settlement?.lifecycle === "waiting" &&
+            isWaitingAttempt(prior, input.excludeAttemptId) &&
+            prior.settlement !== null &&
             prior.settlement.continuation === null,
         )
         if (waited.length === 0) return
         const asked = new Map<string, Array<EndedWait>>()
-        for (const dependency of task.dependsOn) {
+        for (const dependency of input.task.dependsOn) {
           const upstream = yield* taskQueries.getTask(dependency.taskId)
           const wait = Option.isNone(upstream)
             ? undefined
@@ -7737,18 +8108,17 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           const attemptId = ended.execution.attemptRef.attemptId
           const closing = endedWaitClosing(asked.get(attemptId) ?? [])
           if (closing === undefined || ended.settlement === null) continue
-          const at = nowIso()
           yield* kernel.recordAttemptEnded({
-            taskId: attempt.taskId,
+            taskId: input.task.taskId,
             attemptId,
             condition: null,
             settlement: waitEndedSettlement({
               waiting: ended.settlement,
               closing,
               sequence: ended.sequence + 1,
-              at,
+              at: input.at,
             }),
-            recordedAt: at,
+            recordedAt: input.at,
           })
         }
       }).pipe(
@@ -7758,11 +8128,54 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             : Effect.logWarning(
                 "An Attempt that ended waiting for what it asked still reads waiting; its Task carries on.",
                 {
-                  taskId: attempt.taskId,
-                  attemptId: attempt.attemptId,
+                  taskId: input.task.taskId,
+                  attemptId: input.excludeAttemptId,
                   cause: Cause.pretty(cause),
                 },
               ),
+        ),
+      )
+    const closeEndedWaitsForTaskId = (input: {
+      readonly taskId: string
+      readonly excludeAttemptId: string
+      readonly at: string
+    }) =>
+      Effect.gen(function* () {
+        const task = yield* taskQueries.getTask(input.taskId)
+        if (Option.isNone(task)) return
+        if (
+          !task.value.attempts.some(
+            (prior) =>
+              isWaitingAttempt(prior, input.excludeAttemptId) &&
+              prior.settlement !== null &&
+              (waitsOnTriggers(prior.settlement) ||
+                prior.settlement.continuation === null),
+          )
+        )
+          return
+        yield* closeEndedWaits({
+          task: task.value,
+          excludeAttemptId: input.excludeAttemptId,
+          at: input.at,
+        })
+      }).pipe(
+        Effect.provideService(SqliteGatewayDatabase, sqlite),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause)
+            : Effect.logWarning(
+                "An Attempt that ended waiting for what it asked still reads waiting; its Task carries on.",
+                {
+                  taskId: input.taskId,
+                  attemptId: input.excludeAttemptId,
+                  cause: Cause.pretty(cause),
+                },
+              ),
+        ),
+        Effect.mapError(
+          coreTaskError(
+            "An Attempt that ended waiting for what it asked could not be closed.",
+          ),
         ),
       )
     const runCoreTurn = (turn: ExecutorTurn, resumed: ResumedSession | null) =>
@@ -7796,7 +8209,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           } satisfies TurnResult
         }
         if (resumed === null)
-          yield* closeEndedWaits(attempt, harness.planned.task)
+          yield* closeEndedWaits({
+            task: harness.planned.task,
+            excludeAttemptId: attempt.attemptId,
+            at: attempt.startedAt,
+          })
         const wakes = yield* Queue.sliding<void>(1)
         steerWakes.set(attempt.attemptId, wakes)
         const steering = yield* steerRows(attempt, wakes).pipe(
@@ -7901,7 +8318,10 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           !sessionGoneRestarts.has(attempt.taskId)
         ) {
           sessionGoneRestarts.set(attempt.taskId, now)
-          yield* closeHarnessSession(attempt.taskId)
+          yield* closeHarnessSession(attempt.taskId, {
+            reason: "harness_session_gone",
+            attemptId: attempt.attemptId,
+          })
           const reason = finished.value.summary
           yield* Effect.logWarning(reason, {
             code: "harness_session_gone",
@@ -7924,7 +8344,10 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           ? gaveUpItsSession(finished.value)
           : undefined
         if (sessionGivenUp !== undefined)
-          yield* closeHarnessSession(attempt.taskId)
+          yield* closeHarnessSession(attempt.taskId, {
+            reason: "harness_session_given_up",
+            attemptId: attempt.attemptId,
+          })
         if (
           sessionGivenUp === "takes_again" &&
           !sessionRestarts.has(attempt.taskId)
@@ -7975,7 +8398,10 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             attemptId: attempt.attemptId,
           })
           yield* noteStartedAgain(attempt, harness.planned.task)
-          yield* closeHarnessSession(attempt.taskId)
+          yield* closeHarnessSession(attempt.taskId, {
+            reason: "mcp_tools_learned",
+            attemptId: attempt.attemptId,
+          })
           if (Option.isSome(placeRuntime))
             yield* placeRuntime.value.close(attempt.taskId)
           const startAgain: TurnResult = {
@@ -8382,6 +8808,15 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           effort: planned.plan.effort,
           speed: planned.plan.speed,
           promptRef: planned.plan.promptRef,
+          ...(planned.prepared.placeSections.length === 0
+            ? {}
+            : {
+                placeSections: planned.prepared.placeSections.map((section) => [
+                  section.contribution.contributionId,
+                  section.contribution.version,
+                  section.hasMatchingPlaceInSpace,
+                ]),
+              }),
           taskInstructions: planned.task.instructions ?? null,
           tools: planned.plan.grant.tools,
           folders: planned.plan.grant.folders,
@@ -8517,6 +8952,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         kept.set(taskId, {
           digest,
           placeId: place.selection.placeId,
+          workspaceComputerId:
+            place.defaultPlace?.computer ?? coreComputer.computerId,
           planKey: planned.key,
           processes,
           since:
@@ -8688,6 +9125,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       {
         readonly attempt: AttemptRow
         readonly place: TaskPlaceChoice
+        readonly workspaceComputerId: string
         readonly planned: PlannedStart | null
       }
     >()
@@ -8715,6 +9153,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       readonly attempt: AttemptRow
       readonly placeId: string
       readonly computerId: string
+      readonly workspaceComputerId: string
       readonly shownWaiting: boolean
       readonly owedView: PlannedStart | null
     }) =>
@@ -8727,6 +9166,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         }
         ranIn.set(input.attempt.attemptId, {
           attempt: input.attempt,
+          workspaceComputerId: input.workspaceComputerId,
           place: {
             placeId: input.placeId,
             host: { computerId: input.computerId },
@@ -8761,12 +9201,15 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                   place: placement.place,
                   ...(ranOn === undefined ? {} : { ranOn }),
                 })
-              else
+              else {
+                const { placeHost: _was, ...recorded } =
+                  yield* recordedAttemptOf(placement.attempt)
                 yield* kernel.recordAttempt({
-                  ...(yield* recordedAttemptOf(placement.attempt)),
+                  ...recorded,
                   place: placement.place,
                   ...ranOn,
                 })
+              }
             }),
           ).pipe(
             Effect.catchCause((cause) =>
@@ -9121,6 +9564,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             attempt,
             placeId: placed.placeId,
             computerId: placed.computerId,
+            workspaceComputerId: placed.workspaceComputerId,
             shownWaiting: !placement.fromCommit,
             owedView: deferred ? planned : null,
           })
@@ -9138,6 +9582,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           kept.set(attempt.taskId, {
             digest: placed.digest,
             placeId: placed.placeId,
+            workspaceComputerId: placed.workspaceComputerId,
             planKey: planned.key,
             processes,
             since:
@@ -9461,7 +9906,9 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                 : Effect.void
             const taskId = instanceId.replace(/^task-place:/u, "")
             kept.delete(taskId)
-            return letGo(closeHarnessSession(taskId)).pipe(
+            return letGo(
+              closeHarnessSession(taskId, { reason: "instance_released" }),
+            ).pipe(
               Effect.andThen(
                 Option.isSome(placeRuntime)
                   ? letGo(placeRuntime.value.close(taskId))
@@ -9894,6 +10341,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                   detached: childSpared,
                   crashed: heldByCrash(child.value),
                   done: isDoneTask(child.value),
+                  adoptedCommand:
+                    commandTransfer(child.value)?.holderTaskId === parentTaskId,
                   inParentWorkspace:
                     child.value.place?.parentWorkspace === parentTaskId,
                 })
@@ -9951,6 +10400,17 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           (yield* taskHolders.value.bornHere(taskId))
         )
           return true
+        if (
+          Option.isNone(taskHolders) ||
+          !taskHolders.value.holdsHere(taskId)
+        ) {
+          const row = yield* holdRow(taskId)
+          if (row && row.parentId !== null) {
+            const current = yield* taskQueries.getTaskRecord(taskId)
+            if (Option.isSome(current) && automaticChild(current.value.origin))
+              return true
+          }
+        }
         if (yield* startsRefusedHere(taskId)) return true
         return Option.isSome(yield* heldOnOtherComputer(taskId))
       }).pipe(
@@ -10027,8 +10487,51 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             yield* letGoOfUnusedRunner(ended.taskId)
             return yield* taskClosedRefusal(ended.taskId)
           }
+          if (
+            ended.outcome === "canceled" &&
+            Option.isSome(taskJobs) &&
+            Option.isSome(taskHolders) &&
+            taskHolders.value.holdsHere(ended.taskId)
+          )
+            yield* taskJobs.value.control({
+              mode: "cancel",
+              taskId: ended.taskId,
+            })
+          if (
+            ended.outcome === "stopped" &&
+            (ended.by.taskId !== ended.taskId ||
+              ended.by.key === "stopped-command:" + ended.taskId) &&
+            commandTransfer(task.value)
+          ) {
+            const intent = {
+              taskId: ended.taskId,
+              commandKey: "stopped-command:" + ended.taskId,
+              reason: ended.reason,
+            }
+            yield* recordTaskCancellationIntent({
+              ...intent,
+              task: task.value,
+              requestedAt: ended.at,
+            })
+            const outside = withoutSqliteTransaction(
+              yield* Effect.context<Crypto.Crypto>(),
+              sqlite,
+            )
+            yield* afterSqliteTransactionCommit(
+              followAdoptedStop(intent).pipe(Effect.provide(outside)),
+              sqlite,
+              intent.commandKey,
+            )
+            if (ended.attempt === null) return yield* Effect.void
+          }
           if (ended.attempt === null)
             return yield* endedWithoutAttempt(ended, task.value)
+          if (ended.stopJobs && Option.isSome(taskJobs))
+            yield* taskJobs.value.control({
+              mode: "cancel",
+              taskId: ended.taskId,
+              attemptId: ended.attempt.attemptId,
+            })
           if (
             (ended.outcome === "stopped" || ended.outcome === "canceled") &&
             Option.isSome(places)
@@ -10062,6 +10565,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       decide: releasePorts.decide,
       released: releasePorts.released,
       recordStarted: releasePorts.recordStarted,
+      closeEndedWaits: closeEndedWaitsForTaskId,
       admits: releasePorts.admits,
       afterRelease: (released) =>
         releaseAfter(released).pipe(
@@ -10161,6 +10665,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           .attemptToolCalls({
             taskId: attempt.taskId,
             attemptId: attempt.attemptId,
+            inFlightOnly: true,
           })
           .pipe(
             Effect.flatMap((calls) =>
@@ -11090,7 +11595,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             yield* releaseSurfaceReservation(attemptId)
         for (const taskId of taken) {
           if (lost !== undefined && claimHere(taskId) !== undefined) continue
-          yield* closeHarnessSession(taskId)
+          yield* closeHarnessSession(taskId, { reason: why.code })
           if (Option.isSome(placeRuntime))
             yield* placeRuntime.value.close(taskId)
           yield* hostedRunner.releaseKept(taskId)
@@ -11133,7 +11638,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           if (Option.isNone(over)) yield* Fiber.interrupt(turn)
         }
         for (const taskId of erased) {
-          yield* closeHarnessSession(taskId)
+          yield* closeHarnessSession(taskId, { reason: "task_erased" })
           if (Option.isSome(placeRuntime))
             yield* placeRuntime.value.close(taskId)
           yield* hostedRunner.releaseKept(taskId)
@@ -11234,7 +11739,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       yield* places.value.tellJobsWith(
         placeJobNotices(service, schedulerConstructionContext),
       )
-    if (Option.isSome(handles))
+    if (Option.isSome(handles)) {
       yield* handles.value.setTurnDelivery((notice) =>
         Effect.gen(function* () {
           const at = new Date(yield* Clock.currentTimeMillis).toISOString()
@@ -11266,6 +11771,21 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           Effect.catchCause(() => Effect.succeed(false)),
         ),
       )
+      yield* handles.value.setTaskRelease((taskId) =>
+        service.release({ taskIds: [taskId] }).pipe(
+          Effect.provide(schedulerConstructionContext),
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 2 }),
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "The Task could not advance after its blocking handle ended.",
+              { taskId, cause },
+            ),
+          ),
+          Effect.forkIn(serviceScope),
+          Effect.asVoid,
+        ),
+      )
+    }
     yield* Deferred.succeed(
       yield* LocalPlacesKeptNotices,
       placeJobNotices(service, schedulerConstructionContext),

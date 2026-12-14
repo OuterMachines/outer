@@ -1,3 +1,4 @@
+import type { ProgramToolContract } from "@outer/services/execution-surface/runtime"
 /* oxlint-disable typescript-eslint/no-unsafe-type-assertion, outer-anti-slop/require-safety-comment-for-type-assertion -- SAFETY: this host-owned registry is the admission and adaptation boundary for decoded tool inventories, Processor declarations, and execution-surface callables. */
 import type {
   ProcessorHarnessToolDefinition,
@@ -7,15 +8,18 @@ import type {
   ProcessorToolInvocationContext,
   RuntimeToolBridge,
 } from "@outer/processor"
-import { harnessCodeModePort } from "@outer/invocation-runtime/host/harness-code-mode-port"
+import {
+  outerTaskToolAddress,
+  OuterTaskToolNames,
+} from "@outer/gate/contracts/task-tools"
 import { runToolCallOnce } from "@outer/invocation-runtime/host/tool-run-once"
 import { toolResultText } from "@outer/utils/tool-result-text"
-import { buildMcpToolName, stableToolNameHash } from "@outer/tools/mcp-proxy"
+import { stableToolNameHash } from "@outer/tools/mcp-proxy"
 import type { PublishedCallable } from "@outer/services/tool"
-import type {
-  LlmHost,
-  ProgramPlaceHost,
-} from "@outer/services/execution-surface/runtime"
+import {
+  StoredToolFileSchema,
+  TASK_FILE_IMAGE_PART,
+} from "@outer/gate/contracts/task-files"
 import { Option, Predicate, Schema } from "effect"
 import type { SandboxRunInput } from "../types/index.js"
 import type { AttemptToolDefinition } from "./invocation-session.js"
@@ -28,7 +32,6 @@ import {
   hookedToolExecute,
   type ToolCallHook,
 } from "@outer/invocation-runtime/host/tool-call-hooks"
-import type { ThreadPromptContext } from "../types/index.js"
 
 type HostRegisteredToolDefinition =
   | ProcessorToolDefinition
@@ -77,6 +80,7 @@ const MODEL_TOOL_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/
 const MODEL_TOOL_NAME_MAX_LENGTH = 64
 
 export interface HostToolInventoryEntry {
+  readonly program?: ProgramToolContract
   tool: HostRegisteredToolDefinition
   descriptor: ProcessorToolDescriptor
   policyEnabled: boolean
@@ -149,6 +153,24 @@ function createToolDescriptor(input: {
   return descriptor
 }
 
+const storedFilePart = Schema.toJsonSchemaDocument(StoredToolFileSchema).schema
+const isDefinitionMap = Schema.is(HostRecordSchema)
+
+function programOutputSchema(callable: PublishedCallable) {
+  const output = callable.outputSchema
+  if (
+    callable.address !== outerTaskToolAddress(OuterTaskToolNames.taskFiles) ||
+    output === undefined ||
+    !isDefinitionMap(output.$defs) ||
+    !Object.hasOwn(output.$defs, TASK_FILE_IMAGE_PART)
+  )
+    return output
+  return {
+    ...output,
+    $defs: { ...output.$defs, [TASK_FILE_IMAGE_PART]: storedFilePart },
+  }
+}
+
 function callableBundleId(callable: PublishedCallable): string | undefined {
   const publisher = callable.provenance.publisher
   return publisher.kind === "bundle" ? publisher.bundleId : undefined
@@ -170,18 +192,36 @@ function callableDynamicSourceId(
   return publisher.kind === "dynamic_source" ? publisher.sourceId : undefined
 }
 
-function mcpCallableAddress(input: {
-  readonly publishedCallables?: readonly PublishedCallable[]
-  readonly serverId: string
-  readonly tool: HostRegisteredToolDefinition
-  readonly mcpToolName: string | undefined
-}): string | undefined {
-  return input.publishedCallables?.find(
-    (callable) =>
-      callableDynamicSourceId(callable) === input.serverId &&
-      buildMcpToolName(input.serverId, callable.name) ===
-        (input.mcpToolName ?? input.tool.name),
-  )?.address
+const structuredResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    anyOf: Schema.NonEmptyArray(Schema.Unknown),
+  }),
+)
+const successfulResponse = Schema.decodeUnknownOption(
+  Schema.Struct({
+    properties: Schema.Struct({
+      details: Schema.Struct({
+        properties: Schema.Struct({ structuredContent: HostRecordSchema }),
+      }),
+    }),
+  }),
+)
+function mcpProgram(
+  method: string,
+  callable?: PublishedCallable,
+): ProgramToolContract {
+  const schema = structuredResult(callable?.outputSchema)
+  const success = Option.flatMap(schema, ({ anyOf }) =>
+    successfulResponse(anyOf[0]),
+  )
+  if (Option.isNone(success)) return { method }
+  return {
+    method,
+    result: {
+      field: "structuredContent",
+      schema: success.value.properties.details.properties.structuredContent,
+    },
+  }
 }
 
 function publishedCallableForTool(input: {
@@ -347,7 +387,7 @@ function createHostCallableTool(
           : await invoke()
       if ("refused" in reply)
         return spaceIntentToolResult({
-          payload: { error: { message: reply.refused } },
+          payload: { error: { message: reply.refused, refused: true } },
           isError: true,
         })
       if (!reply.result.ok) {
@@ -366,9 +406,25 @@ function createHostCallableTool(
         })
       }
       const payload = reply.result.data ?? { status: "success" }
-      return reply.isError
-        ? spaceIntentToolResult({ payload, isError: true })
-        : spaceIntentToolResult({ payload })
+      if (reply.isError)
+        return spaceIntentToolResult({
+          payload:
+            typeof payload === "object" &&
+            payload !== null &&
+            !Array.isArray(payload)
+              ? { ...payload, refused: true }
+              : {
+                  error: {
+                    message:
+                      typeof payload === "string"
+                        ? payload
+                        : JSON.stringify(payload),
+                    refused: true,
+                  },
+                },
+          isError: true,
+        })
+      return spaceIntentToolResult({ payload })
     },
   }
   if (callable.displayName) tool.displayName = callable.displayName
@@ -443,6 +499,7 @@ export function buildHostToolInventory(input: {
     serverId: string
     tool: HostRegisteredToolDefinition
     mcpToolName?: string
+    method?: string
   }>
 }): HostToolInventoryEntry[] {
   const allowedToolIds = Array.isArray(input.allowedToolIds)
@@ -452,6 +509,15 @@ export function buildHostToolInventory(input: {
     : undefined
   const toolTools = input.toolTools ?? []
   const mcpTools = input.mcpTools ?? []
+  const published = new Map<string, Map<string, PublishedCallable>>()
+  for (const callable of input.publishedCallables ?? []) {
+    const source = callableDynamicSourceId(callable)
+    if (!source) continue
+    const methods =
+      published.get(source) ?? new Map<string, PublishedCallable>()
+    methods.set(callable.name, callable)
+    published.set(source, methods)
+  }
   const allowedToolPackageTools = allowedToolIds
     ? toolTools.filter((entry) =>
         allowedToolIds.has(`${entry.toolPackageId}.${entry.toolName}`),
@@ -509,6 +575,16 @@ export function buildHostToolInventory(input: {
       }),
     ),
     ...hostCallableToolEntries.map(({ callable, tool }) => ({
+      program: {
+        method: callable.name,
+        result: {
+          field:
+            callable.provenance.publisher.kind === "dynamic_source"
+              ? ("callable" as const)
+              : ("details" as const),
+          schema: programOutputSchema(callable),
+        },
+      },
       tool,
       descriptor: createToolDescriptor({
         tool,
@@ -518,22 +594,21 @@ export function buildHostToolInventory(input: {
       }),
       policyEnabled: policyEnabledNonProcessorCustomNames.has(tool.name),
     })),
-    ...mcpTools.map(({ serverId, tool, mcpToolName }) => ({
-      tool,
-      descriptor: createToolDescriptor({
+    ...mcpTools.map(({ serverId, tool, method }) => {
+      const callable = method ? published.get(serverId)?.get(method) : undefined
+      return {
         tool,
-        source: "mcp" as const,
-        enabled: policyEnabledMcpNames.has(tool.name),
-        callableAddress: mcpCallableAddress({
-          publishedCallables: input.publishedCallables,
-          serverId,
+        program: mcpProgram(method ?? tool.name, callable),
+        descriptor: createToolDescriptor({
           tool,
-          mcpToolName,
+          source: "mcp" as const,
+          enabled: policyEnabledMcpNames.has(tool.name),
+          ...(callable && { callableAddress: callable.address }),
+          serviceId: serverId,
         }),
-        serviceId: serverId,
-      }),
-      policyEnabled: policyEnabledMcpNames.has(tool.name),
-    })),
+        policyEnabled: policyEnabledMcpNames.has(tool.name),
+      }
+    }),
   ]
 }
 
@@ -642,10 +717,6 @@ export function adaptEnabledToolsForSession(
 export function harnessToolPort(input: {
   readonly toolInventory: ReadonlyArray<HostToolInventoryEntry>
   readonly tools: ReadonlyArray<AttemptToolDefinition>
-  readonly threadPrompt: ThreadPromptContext | undefined
-  readonly operations: ReadonlyArray<string>
-  readonly llmHost: LlmHost
-  readonly place?: ProgramPlaceHost
 }) {
   const exposures = new Map(
     input.toolInventory.flatMap((entry) =>
@@ -654,14 +725,8 @@ export function harnessToolPort(input: {
         : [[entry.descriptor.name, entry.descriptor.exposure] as const],
     ),
   )
-  return harnessCodeModePort({
-    tools: input.tools.map((tool): ProcessorHarnessToolDefinition => {
-      const exposure = exposures.get(tool.name)
-      return exposure === undefined ? tool : { ...tool, exposure }
-    }),
-    commit: input.threadPrompt?.processorExecutionCommit,
-    operations: input.operations,
-    llmHost: input.llmHost,
-    place: input.place,
+  return input.tools.map((tool): ProcessorHarnessToolDefinition => {
+    const exposure = exposures.get(tool.name)
+    return exposure === undefined ? tool : { ...tool, exposure }
   })
 }

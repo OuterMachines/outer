@@ -28,7 +28,10 @@ import {
 import { arrivalsUnmerged } from "#outer/folders/branches/unmerged"
 import { dropArrivalsOfFolder } from "#outer/folders/branches/arrivals"
 import { dropLandingsOfFolder } from "#outer/folders/branches/landings"
-import { processCopyOnEditLocks } from "#outer/folders/copy-on-edit/first-edit"
+import {
+  COPY_EDIT_LOCK_WITHIN,
+  processCopyOnEditLocks,
+} from "#outer/folders/copy-on-edit/first-edit"
 import type {
   DroppedBranch,
   MergedFolder,
@@ -58,6 +61,7 @@ import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 
 const MOVED_TRIES = 3
 const MOVED_RETRY = Duration.millis(150)
+const DROP_BRANCH_SUMMARY_WITHIN = Duration.seconds(20)
 
 const decodeFolderId = Schema.decodeUnknownSync(SpaceFolderIdSchema)
 const decodeVersionId = Schema.decodeUnknownSync(SpaceFolderVersionIdSchema)
@@ -903,7 +907,7 @@ export const makeTaskMerges = (asking: {
         if (found.length === 0)
           return yield* new FolderMergeRefused({
             code: "not_waiting",
-            message: `no_version: you have no ${name} of ${input.folderIds === undefined ? "any Folder" : "that Folder"}; task_files versions lists your versions.`,
+            message: `no_version: you have no ${name} of ${input.folderIds === undefined ? "any Folder" : "that Folder"}; tools.files.task action versions lists your versions.`,
           })
         const missing = (input.folderIds ?? []).filter(
           (folderId) => !found.some((row) => row.folderId === folderId),
@@ -911,7 +915,7 @@ export const makeTaskMerges = (asking: {
         if (missing.length > 0)
           return yield* new FolderMergeRefused({
             code: "not_waiting",
-            message: `no_version: ${name} holds no version of that Folder; task_files versions lists your versions.`,
+            message: `no_version: ${name} holds no version of that Folder; tools.files.task action versions lists your versions.`,
             named: { folderId: missing[0] ?? "", paths: [""] },
           })
         return found
@@ -1104,18 +1108,24 @@ export const makeTaskMerges = (asking: {
     const dropBranch = (input: {
       readonly taskId: string
       readonly folderIds: ReadonlyArray<string> | undefined
+      readonly summarize?: boolean | undefined
     }): Effect.Effect<ReadonlyArray<DroppedBranch>, FolderMergeRefused> =>
       Effect.gen(function* () {
         const task = yield* taskOf(input.taskId)
         const here = (yield* local.current()).computerId
-        const uses = (yield* stored(liveUsesOf(input.taskId))).filter(
-          (use) =>
-            use.computerId === here &&
-            (use.scope === "task" || use.scope === "held"),
+        const localCopies = stored(liveUsesOf(input.taskId)).pipe(
+          Effect.map((uses) =>
+            uses.filter(
+              (use) =>
+                use.computerId === here &&
+                (use.scope === "task" || use.scope === "held"),
+            ),
+          ),
         )
-        const held = [...new Set(uses.map((use) => use.folderId))]
-        const folderIds = input.folderIds ?? held
-        const without = folderIds.find((folderId) => !held.includes(folderId))
+        const uses = yield* localCopies
+        const held = new Set(uses.map((use) => use.folderId))
+        const folderIds = [...new Set(input.folderIds ?? held)]
+        const without = folderIds.find((folderId) => !held.has(folderId))
         if (without !== undefined)
           return yield* new FolderMergeRefused({
             code: "not_waiting",
@@ -1124,21 +1134,21 @@ export const makeTaskMerges = (asking: {
           })
         const waiting = yield* waitingOf(input.taskId)
         const dropped: Array<DroppedBranch> = []
+        const summarize = input.summarize !== false
         for (const folderId of folderIds) {
-          yield* processCopyOnEditLocks.oneAtATime(
-            [input.taskId, folderId].join("\u0000"),
-            Effect.gen(function* () {
-              const sealed = yield* runtime
-                .versionOfBranch({
-                  taskId: input.taskId,
-                  folderId: decodeFolderId(folderId),
-                  title: redactCredentialTextForModel(
-                    task.title ?? `Dropped for ${input.taskId}`,
-                  ),
-                })
-                .pipe(Effect.orElseSucceed(() => null))
-              const changed =
-                sealed === null || sealed.sealedVersionId === null
+          const changed: ReadonlyArray<string> = !summarize
+            ? []
+            : yield* Effect.gen(function* () {
+                const sealed = yield* runtime
+                  .versionOfBranch({
+                    taskId: input.taskId,
+                    folderId: decodeFolderId(folderId),
+                    title: redactCredentialTextForModel(
+                      task.title ?? `Dropped for ${input.taskId}`,
+                    ),
+                  })
+                  .pipe(Effect.orElseSucceed(() => null))
+                return sealed === null || sealed.sealedVersionId === null
                   ? []
                   : yield* changedBetween(
                       folderId,
@@ -1148,15 +1158,49 @@ export const makeTaskMerges = (asking: {
                       Effect.map((paths) => [...(paths ?? [])].toSorted()),
                       Effect.orElseSucceed((): ReadonlyArray<string> => []),
                     )
+              }).pipe(
+                Effect.timeoutOption(DROP_BRANCH_SUMMARY_WITHIN),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () =>
+                      Effect.logWarning(
+                        "Summarizing a Task's branch before dropping it took too long, so the branch is dropped without listing its changed paths.",
+                        {
+                          taskId: input.taskId,
+                          folderId,
+                          waitedMs: Duration.toMillis(
+                            DROP_BRANCH_SUMMARY_WITHIN,
+                          ),
+                        },
+                      ).pipe(Effect.as<ReadonlyArray<string>>([])),
+                    onSome: Effect.succeed,
+                  }),
+                ),
+              )
+          const retired = yield* processCopyOnEditLocks.oneAtATimeWithin(
+            [input.taskId, folderId].join("\u0000"),
+            COPY_EDIT_LOCK_WITHIN,
+            Effect.gen(function* () {
+              const copyIds = uses
+                .filter((use) => use.folderId === folderId)
+                .map((use) => use.copyId)
+              const active = (yield* localCopies).filter(
+                (use) => use.folderId === folderId,
+              )
+              if (
+                active.length !== copyIds.length ||
+                active.some((use) => !copyIds.includes(use.copyId))
+              )
+                return yield* new FolderMergeRefused({
+                  code: "busy",
+                  message:
+                    "This Folder's branch changed while waiting to drop it. Check the branch before trying again.",
+                  named: { folderId, paths: [""] },
+                })
               const at = yield* now
               yield* stored(
                 retireCopies({
-                  where: {
-                    kind: "copies",
-                    copyIds: uses
-                      .filter((use) => use.folderId === folderId)
-                      .map((use) => use.copyId),
-                  },
+                  where: { kind: "copies", copyIds },
                   at,
                 }),
               )
@@ -1177,8 +1221,25 @@ export const makeTaskMerges = (asking: {
                   .toSorted((left, right) => right - left)
                   .map(branchVersionName),
               })
+              return yield* Effect.void
             }),
           )
+          if (Option.isNone(retired)) {
+            yield* Effect.logWarning(
+              "Dropping a Task's branch waited too long for another change to that copy to finish.",
+              {
+                taskId: input.taskId,
+                folderId,
+                waitedMs: Duration.toMillis(COPY_EDIT_LOCK_WITHIN),
+              },
+            )
+            return yield* new FolderMergeRefused({
+              code: "busy",
+              message:
+                "Another change to this Task's copy is still running, so its branch could not be dropped right now. Try again in a moment.",
+              named: { folderId, paths: [""] },
+            })
+          }
         }
         yield* runtime.sweepRetiredCopies
         return dropped

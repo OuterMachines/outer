@@ -22,7 +22,13 @@ import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import type { RunnerHarnessToolAuthority } from "@outer/invocation-runtime-protocol"
-import type { ExecutorOwnFile, ExecutorPorts } from "@outer/processor/executor"
+import type {
+  ExecutorDefinition,
+  ExecutorOwnFile,
+  ExecutorPorts,
+} from "@outer/processor/executor"
+import type { ProcessorToolDefinition } from "@outer/processor"
+import type { HostToolInventoryEntry } from "#runner-host/tool-runtime"
 import {
   type ProcessorHarnessCallRuntime,
   type ProcessorHarnessNativeToolDecision,
@@ -33,7 +39,9 @@ import {
 } from "@outer/processor/harness-runtime"
 import {
   assertHarnessToolInvocationAllowed,
+  harnessNativeToolAddress,
   HarnessToolCapabilityManifestSchema,
+  type HarnessToolCapability,
 } from "@outer/services/processor"
 import {
   hookInputOf,
@@ -361,16 +369,16 @@ function folderPathsSentence(
       : ` This Task's Folders are at these paths: ${known.join(", ")}.`,
     unknown.length === 0
       ? ""
-      : ` ${unknown.join(", ")} ${unknown.length === 1 ? "has" : "have"} no path here until task_files checkout puts ${unknown.length === 1 ? "it" : "them"} here, and its answer names where.`,
+      : ` ${unknown.join(", ")} ${unknown.length === 1 ? "has" : "have"} no path here until checkout puts ${unknown.length === 1 ? "it" : "them"} here, and its answer names where.`,
   ].join("")
 }
 
 function accountFilesSentence(folderName: string) {
-  return `Your person's account files: task_files reads them at ${ACCOUNT_COPY_DIRECTORY}/; after a checkout they are in ${ACCOUNT_COPY_DIRECTORY}/ in ${folderName}/, and editing one there asks your person for that change when this Task's work lands.`
+  return `Read account files with the Task file tool at ${ACCOUNT_COPY_DIRECTORY}/ (${folderName}/${ACCOUNT_COPY_DIRECTORY}/ after checkout). Edits request approval on merge.`
 }
 
 function accountFilesGoneSentence(folderName: string) {
-  return `Your person's account files: once ${folderName}/ is checked out they are in ${ACCOUNT_COPY_DIRECTORY}/ in it, and editing one there asks your person for that change when this Task's work lands.`
+  return `Account files: ${folderName}/${ACCOUNT_COPY_DIRECTORY}/ after checkout; edits request approval on merge.`
 }
 
 export function accountFilesInstruction(
@@ -390,7 +398,7 @@ export function accountFilesInstruction(
 }
 
 function foldersInTaskFolder(named: string) {
-  return `This Task's Folders are ${named} in your Task folder, where your tools start.`
+  return `Task Folders: ${named} (in cwd).`
 }
 
 export function placeFoldersInstruction(
@@ -417,9 +425,7 @@ export function foldersInstruction(
     .join(", ")
   if (directory.mounts.every((mount) => mount.placement === "on_disk"))
     return [foldersInTaskFolder(named)]
-  return [
-    `This Task's Folders are ${named}; your turn's message names where each is.`,
-  ]
+  return [`Task Folders: ${named} (see turn message for paths).`]
 }
 
 export function messageFilesInstruction(
@@ -429,12 +435,12 @@ export function messageFilesInstruction(
   return taskFolder === undefined
     ? []
     : [
-        `Files sent with this Task's messages are in ${MESSAGE_FILES_DIRECTORY}/, read with task_files until checkout.`,
+        `Message files are in ${MESSAGE_FILES_DIRECTORY}/. Before checkout, read them with the Task file tool.`,
       ]
 }
 
 const CHECKOUT_NOTE =
-  "The Folders this Task may edit reach this place only once task_files checkout puts them here, as a working copy of the Task's own branch of the Space's folder; until then the folder your tools start in holds none of them, and task_files read, list and search show them without it. Only your branch merges, so don't copy a Folder elsewhere to work on it."
+  "Use the Task file tool to read, list and search Folders before checkout. Check out just the Folders you need to work on this Task's branch here. Only changes on that branch merge into the Space."
 
 function within(folder: string, path: string) {
   return path === folder || path.startsWith(`${folder}/`)
@@ -558,7 +564,7 @@ function taskFolderSentences(input: {
   const access =
     withTask.access === "read_only"
       ? `You run read-only: nothing you run can write any file, there or anywhere else, but your own ${TASK_TEMPORARY_FOLDER} folder${temporary === undefined ? "" : `, ${temporary}`}.`
-      : "You may change its files; while that Task is still running, message it with send_message before you do."
+      : "You may change its files. If that Task is running, message it first with tools.tasks.sendMessage."
   const where =
     withTask.folder === undefined
       ? "this computer keeps no folder of it now: a Task's folder is removed when it settles, and its edits reach the Space folder when they are merged."
@@ -817,7 +823,7 @@ export function folderInstructionsAfterCompaction(
 }
 
 const HANDED_FOLDER_INSTRUCTIONS_HEADING =
-  "task_files checkout brought these AGENTS.md files: each holds instructions for the Folder it is in, named by its path from that Folder's name, and applies to work in its own Folder."
+  "Checkout returned these AGENTS.md files. Each path starts with the Folder name. Follow its instructions when working in that Folder."
 
 export function folderInstructionsToHand(
   told: FolderInstructionsTold,
@@ -1162,7 +1168,6 @@ function makeHarnessNativeToolAuthorizer(input: {
   readonly folders?: ReadonlyArray<HarnessFolderView>
   readonly sourceSpace: string
   readonly workspaceDirectory?: string
-  readonly ownCodeMode: boolean
   readonly approval: HarnessApproval
   readonly commandSandbox: WorkspaceWriteCommandSandbox
 }) {
@@ -1388,7 +1393,19 @@ function makeHarnessNativeToolAuthorizer(input: {
           message: `A plugin's tool-call hook must see this ${toolName} call's result, and the ${input.harnessId} harness cannot hand a changed result back, so the call was refused.`,
         })
       const args = hooked.changed ? hooked.input : given
-      if (decoded.value.place !== undefined) {
+      const place = decoded.value.placeId
+      if (place !== undefined || decoded.value.place !== undefined) {
+        if (place !== undefined) {
+          const decision = yield* authorizeInPlace({
+            place,
+            toolName,
+            toolCallId,
+            args,
+            annotations,
+            request: decoded.value,
+          })
+          if (decision.decision !== "allow") return decision
+        }
         if (hooked.afterHooks && toolCallId !== undefined)
           hookedResults.set(toolCallId, { toolName, input: hooked.input })
         return {
@@ -1398,16 +1415,6 @@ function makeHarnessNativeToolAuthorizer(input: {
           ...(hooked.changed ? { changedArguments: hooked.input } : {}),
         }
       }
-      const place = decoded.value.placeId
-      if (place !== undefined)
-        return yield* authorizeInPlace({
-          place,
-          toolName,
-          toolCallId,
-          args,
-          annotations,
-          request: decoded.value,
-        })
       if (toolCallId !== undefined) {
         const intent = yield* Effect.tryPromise(() =>
           input.recordToolIntent({ toolCallId, toolName, phase: "intent" }),
@@ -1490,10 +1497,9 @@ function makeHarnessNativeToolAuthorizer(input: {
       }
       const withoutAsking =
         command === undefined &&
-        ((input.ownCodeMode && tool.value.codeMode === true) ||
-          (callHints
-            ? !toolCallNeedsApproval(annotations)
-            : readOnlyTool(annotations)) ||
+        ((callHints
+          ? !toolCallNeedsApproval(annotations)
+          : readOnlyTool(annotations)) ||
           allTargetsInsideWorkspace)
       if (!withoutAsking) {
         const authorization = yield* Effect.tryPromise({
@@ -1621,6 +1627,123 @@ function makeHarnessNativeToolAuthorizer(input: {
       return changedResult
     }).pipe(Effect.runPromise)
   return { authorize, recordResult, hookResult }
+}
+
+const workspaceObject = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.Unknown),
+)
+
+function workspaceSchema(jsonSchema: HarnessToolCapability["inputSchema"]) {
+  return {
+    jsonSchema,
+    parse(input: Parameters<typeof workspaceObject>[0]) {
+      return Option.match(workspaceObject(input), {
+        onNone: () => ({
+          success: false as const,
+          issues: ["Expected an object."],
+        }),
+        onSome: (data) => ({ success: true as const, data }),
+      })
+    },
+  }
+}
+
+const workspaceResult = {
+  type: "object",
+  properties: {
+    content: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          type: { type: "string" },
+          text: { type: "string" },
+          mimeType: { type: "string" },
+          data: { type: "string" },
+        },
+        required: ["type"],
+      },
+    },
+    details: { type: "object" },
+  },
+  required: ["content"],
+}
+
+export function workspaceToolsFor(input: {
+  readonly workspace: ExecutorDefinition["workspace"]
+  readonly settings: ProcessorHarnessSettings
+  readonly authority: RunnerHarnessToolAuthority | undefined
+  readonly active: () =>
+    | {
+        handle: unknown
+        authority: RunnerHarnessToolAuthority | undefined
+        settings: ProcessorHarnessSettings
+      }
+    | undefined
+}): HostToolInventoryEntry[] {
+  const { workspace, authority } = input
+  if (!workspace || !authority) return []
+  const manifest = Schema.decodeUnknownOption(
+    HarnessToolCapabilityManifestSchema,
+  )(authority.manifest)
+  if (Option.isNone(manifest)) return []
+  const entries: HostToolInventoryEntry[] = []
+  for (const [method, name] of Object.entries(workspace.methods)) {
+    const tool = manifest.value.tools.find(
+      (candidate) => candidate.name === name,
+    )
+    if (
+      !tool ||
+      !authority.tools.includes(name) ||
+      workspace.enabled?.(name, input.settings) === false
+    )
+      continue
+    const callableAddress = harnessNativeToolAddress({
+      harnessId: manifest.value.harnessId,
+      toolName: name,
+    })
+    entries.push({
+      program: { workspace: true, method },
+      descriptor: {
+        source: "processor",
+        enabled: true,
+        exposure: "code_mode",
+        name,
+        toolName: name,
+        description: tool.description,
+        callableAddress,
+      },
+      policyEnabled: true,
+      tool: {
+        kind: "outer_processor_tool",
+        name,
+        description: tool.description,
+        inputSchema: workspaceSchema(tool.inputSchema),
+        outputSchema: workspaceSchema(tool.outputSchema ?? workspaceResult),
+        effects: tool.annotations.readOnlyHint ? "read_only" : "mutating",
+        async execute(args, context) {
+          const active = input.active()
+          if (
+            !context.parentToolCallId ||
+            !active ||
+            !nativeHarnessTools(active).includes(name) ||
+            workspace.enabled?.(name, active.settings) === false
+          )
+            throw new Error(
+              "This Task cannot use " + name + " in its current workspace.",
+            )
+          return workspace.invoke(active.handle, {
+            name,
+            toolCallId: context.toolCallId,
+            parentToolCallId: context.parentToolCallId,
+            signal: context.abort,
+            arguments: args,
+          })
+        },
+      } satisfies ProcessorToolDefinition,
+    })
+  }
+  return entries
 }
 
 export function nativeHarnessTools(input: {

@@ -24,7 +24,17 @@ import {
 import type { AccountSettingsError } from "#outer/users/account-settings"
 import { syncSpacesToAgents } from "#outer/spaces/space-agents"
 
-function settingsRefusal(
+export const refreshSpaceAgents = (personId: string) =>
+  syncSpacesToAgents(personId).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Spaces could not follow an agent change.", {
+        cause,
+      }),
+    ),
+    Effect.forkDetach,
+  )
+
+export function settingsRefusal(
   context: GatewayRouteContext,
   error: AccountSettingsError,
 ) {
@@ -101,14 +111,7 @@ function changeAccountSettings(input: GatewayRouteInput) {
       Effect.tap((result) =>
         result.applied &&
         change.value.files.some((file) => file.path === ACCOUNT_SETTINGS_FILE)
-          ? syncSpacesToAgents(personId).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Spaces could not follow an agent change.", {
-                  cause,
-                }),
-              ),
-              Effect.forkDetach,
-            )
+          ? refreshSpaceAgents(personId)
           : Effect.void,
       ),
       Effect.map((result) => ok(request, options, result)),

@@ -1,15 +1,12 @@
 import { useAction, useResource } from "@outer/constellation/react-dom"
 import type { OuterName } from "@outer/gate/contracts/addresses"
 import {
-  Button,
   EmptyState,
-  Icon,
   PluginAccountsConsentDialog,
   RootRow,
   RootRowsLoading,
-  SearchField,
   SettingsGroup,
-  SettingsPanelFloat,
+  SettingsPanelSearch,
   Stack,
   ToggleListDialog,
 } from "@outer/ui-react"
@@ -106,50 +103,44 @@ export function SpaceAppsList({
   const consenting = apps.find((app) => app.id === asking[0])
   return (
     <Stack gap="relaxed">
+      <SettingsPanelSearch
+        label="Filter plugins"
+        value={filter}
+        onValueChange={setFilter}
+        action={{
+          icon: "edit",
+          label: "Edit plugins",
+          onPress: () => setEditing(true),
+        }}
+      />
       {enabled.length === 0 ? (
         <EmptyState
           icon="store"
           title="No plugins yet"
           description="Plugins you add to this space will appear here."
         />
+      ) : shown.length === 0 ? (
+        <EmptyState
+          icon="store"
+          title="No plugins match"
+          description="Try another name or description."
+        />
       ) : (
-        <>
-          <SearchField
-            presentation="glass"
-            label="Filter plugins"
-            value={filter}
-            onValueChange={setFilter}
-          />
-          {shown.length === 0 ? (
-            <EmptyState
+        <SettingsGroup label="Plugins" plain>
+          {shown.map((app) => (
+            <RootRow
+              key={app.id}
+              title={app.name}
+              detail={app.description}
+              elapsed={app.default ? "Default" : "Added"}
               icon="store"
-              title="No plugins match"
-              description="Try another name or description."
+              image={app.image ?? "outer"}
+              iconColor={app.image === undefined ? color : undefined}
+              onPress={() => setEditing(true)}
             />
-          ) : (
-            <SettingsGroup label="Plugins" plain>
-              {shown.map((app) => (
-                <RootRow
-                  key={app.id}
-                  title={app.name}
-                  detail={app.description}
-                  elapsed={app.default ? "Default" : "Added"}
-                  icon="store"
-                  image={app.image ?? "outer"}
-                  iconColor={app.image === undefined ? color : undefined}
-                  onPress={() => setEditing(true)}
-                />
-              ))}
-            </SettingsGroup>
-          )}
-        </>
+          ))}
+        </SettingsGroup>
       )}
-      <SettingsPanelFloat>
-        <Button variant="native" onPress={() => setEditing(true)}>
-          <Icon name="edit" size={14} tone="inherit" />
-          Edit plugins
-        </Button>
-      </SettingsPanelFloat>
       <ToggleListDialog
         open={editing}
         title="Plugins"

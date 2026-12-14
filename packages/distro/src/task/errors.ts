@@ -3,6 +3,16 @@ import type { PlaceCheckRefusal } from "@outer/gate/contracts/place"
 import type { TaskBusyRefusalCode } from "@outer/gate/contracts/task-intake"
 import { Cause, Data, Option, Schema } from "effect"
 
+export class TaskVerbRejection extends Data.TaggedError("TaskVerbRejection")<{
+  readonly reason:
+    | "invalid_arguments"
+    | "processes_running"
+    | "nothing_merged"
+    | "refused"
+  readonly message: string
+  readonly explanation: string
+}> {}
+
 type SchedulerErrorFields = {
   readonly message: string
   readonly module?: string

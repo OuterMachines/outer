@@ -38,6 +38,7 @@ import {
   queueObjectWrite,
 } from "#outer/lead/lead-record-sender"
 import { outerLeadObjects } from "#outer/lead/lead-schema"
+import { resourceRulesMarker } from "#outer/spaces/resource-rules-marker"
 
 export type FolderHeadInput = {
   readonly folderId: string
@@ -51,10 +52,11 @@ type FolderHeadRecord = {
 }
 
 type FolderHeadContent = {
+  readonly rulesVersion?: string | undefined
   readonly base: string | null
   readonly parentVersionId: string | null
   readonly content?: ReadonlyArray<string>
-  readonly opaqueContent?: ReadonlyArray<string>
+  readonly opaqueContent?: ReadonlyArray<string> | undefined
 }
 
 const HEAD_FOLLOW_BOUND = Duration.seconds(5)
@@ -318,6 +320,15 @@ export const folderHeadsLayer = Layer.effect(
             : {}),
         })
       })
+    const headValue = (input: FolderHeadRecord & FolderHeadContent) =>
+      Effect.gen(function* () {
+        const marker = input.rulesVersion
+          ? yield* resourceRulesMarker(database, input.rulesVersion).pipe(
+              Effect.mapError(unreachable),
+            )
+          : {}
+        return { entry: input.entry, kind: input.kind, ...marker }
+      })
     const advance = (
       input: FolderHeadInput & FolderHeadRecord & FolderHeadContent,
     ) =>
@@ -330,7 +341,7 @@ export const folderHeadsLayer = Layer.effect(
             owner,
             key: leadFolderHeadKey(input.folderId),
             expected: input.base,
-            value: { entry: input.entry, kind: input.kind },
+            value: yield* headValue(input),
             content: [...allContentOf(input)],
             writtenAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
           })
@@ -355,23 +366,19 @@ export const folderHeadsLayer = Layer.effect(
       Effect.gen(function* () {
         const owner = ownerOf(input.ownerPrincipal)
         const allContent = allContentOf(input)
-        const queued = queueObjectWrite(
-          { sender, signer, author: clients.computer },
-          allContent.length === 0
-            ? {
+        const queued = headValue(input).pipe(
+          Effect.flatMap((value) =>
+            queueObjectWrite(
+              { sender, signer, author: clients.computer },
+              {
                 owner,
                 key: leadFolderHeadKey(input.folderId),
                 base: input.base,
-                value: { entry: input.entry, kind: input.kind },
-              }
-            : {
-                owner,
-                key: leadFolderHeadKey(input.folderId),
-                base: input.base,
-                value: { entry: input.entry, kind: input.kind },
+                value,
                 content: allContent,
               },
-        ).pipe(
+            ),
+          ),
           Effect.catch((failed) =>
             Effect.logWarning(
               "A Folder's head could not be queued for its lead, so it stays behind the Folder's newest record until the next change.",

@@ -59,7 +59,7 @@ function builtInCommandStat(command: string): FsStat {
 }
 
 export type VirtualShellPlace = Pick<CoreToolPlace, "exec" | "writeStdin"> & {
-  readonly readFolderFile: (path: string) => Promise<string>
+  readonly readFolderFileBytes: (path: string) => Promise<Uint8Array>
   readonly finish: (beforeWrite: () => Promise<void>) => Promise<void>
   readonly readOnly: (request: {
     readonly command: string
@@ -396,9 +396,9 @@ export function createVirtualShellPlace(input: {
     writeStdin: async () => {
       throw new Error("The virtual sandbox keeps no running command.")
     },
-    readFolderFile: async (path) => {
+    readFolderFileBytes: async (path) => {
       await folder.open()
-      return folder.fs.readFile(virtualPath(path))
+      return folder.fs.readFileBuffer(virtualPath(path))
     },
     finish: folder.finish,
   }

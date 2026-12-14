@@ -56,7 +56,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "before-task" },
+        "taskId": {
+          "$binding": "before-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -94,10 +96,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "before-skill-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "before-skill-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -116,7 +122,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "before-task" },
+        "taskId": {
+          "$binding": "before-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -269,7 +277,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "after-task" },
+        "taskId": {
+          "$binding": "after-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"
@@ -307,10 +317,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "after-skill-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "after-skill-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -329,7 +343,9 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "after-task" },
+        "taskId": {
+          "$binding": "after-task"
+        },
         "match": {
           "$binding": "harness",
           "pointer": "/turn"

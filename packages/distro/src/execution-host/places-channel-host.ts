@@ -66,6 +66,12 @@ const decodeHead = Schema.decodeUnknownOption(
 
 const CALLER_CLOCK_SLACK_MILLIS = 2_000
 const HELLO_TRANSIT_TRUSTED_MILLIS = 1_000
+const decodeReplication = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.Literals(["volume-piece.request"]),
+    body: Schema.Struct({ operationId: Schema.String }),
+  }),
+)
 const decodeHeld = Schema.decodeUnknownOption(
   Schema.Struct({
     body: Schema.Struct({
@@ -281,7 +287,13 @@ const serveCalls = (input: {
               }
               yield* input.channel.send(jsonFrame({ id, taken: true }))
               const answer = yield* answerCall({ ...input, frame, id, name })
-              yield* input.channel.send(jsonFrame(answer))
+              const background =
+                name === "volume-piece.request" &&
+                Option.isSome(Option.flatMap(json, decodeReplication))
+              yield* input.channel.send(
+                jsonFrame(answer),
+                background ? "background" : undefined,
+              )
             }),
           )
           .pipe(

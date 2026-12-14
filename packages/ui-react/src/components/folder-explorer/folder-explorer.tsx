@@ -9,14 +9,16 @@ import {
   PopupMenu,
   type PopupMenuItem,
 } from "#components/popup-menu/popup-menu"
-import { SearchField } from "#components/search-field/search-field"
+import {
+  SettingsPanelSearch,
+  type SettingsPanelSearchAction,
+} from "#components/settings-panel/settings-panel"
 import { type UiIconName } from "#icons/types"
 
 const INTERNAL_DRAG_TYPE = "application/x-outer-folder-explorer-entry"
 
 export type FolderExplorerTileTone =
   | "default"
-  | "accent"
   | "positive"
   | "attention"
   | "info"
@@ -60,8 +62,6 @@ const carriesInternalEntry = (event: DragEvent) =>
 
 const tileToneStyle = (tone: FolderExplorerTileTone | undefined) => {
   switch (tone) {
-    case "accent":
-      return s0.tileAccent
     case "positive":
       return s0.tilePositive
     case "attention":
@@ -81,6 +81,7 @@ export function FolderExplorer({
   query,
   onQueryChange,
   searchLabel = "Filter files and folders",
+  searchAction,
   showSearch = true,
   headerActions,
   readOnlyNote,
@@ -102,6 +103,7 @@ export function FolderExplorer({
   readonly query: string
   readonly onQueryChange: (value: string) => void
   readonly searchLabel?: string
+  readonly searchAction?: SettingsPanelSearchAction
   readonly showSearch?: boolean
   readonly headerActions?: ReactNode
   readonly readOnlyNote?: string | undefined
@@ -206,7 +208,7 @@ export function FolderExplorer({
       }}
     >
       <div {...stylex.props(s0.inlineEditorMain)}>
-        <span {...stylex.props(s0.tile, s0.tileAccent)} aria-hidden="true">
+        <span {...stylex.props(s0.tile)} aria-hidden="true">
           <Icon name={editor.icon} size={14} tone="inherit" />
         </span>
         <input
@@ -567,11 +569,11 @@ export function FolderExplorer({
       ) : null}
 
       {showSearch ? (
-        <SearchField
-          presentation="glass"
+        <SettingsPanelSearch
           label={searchLabel}
           value={query}
           onValueChange={onQueryChange}
+          action={searchAction}
         />
       ) : null}
 

@@ -301,6 +301,8 @@ export function placeToolOfServer(input: {
   readonly name: string
   readonly serverId: string
 }) {
+  if ("serverId" in input.server)
+    return input.server.serverId === input.serverId ? input.name : undefined
   const segments = placeToolSegments(input.server, input.name)
   const index = segments.findLastIndex(
     (segment) =>
@@ -353,13 +355,25 @@ export function placeToolSpecOf(input: {
     }
   | { readonly kind: "refused"; readonly message: string } {
   const segments = placeToolSegments(input.server, input.name)
+  const exact = "serverId" in input.server ? input.server.serverId : undefined
   const named = (candidate: { readonly serverId: string }) =>
-    segments.findLastIndex(
-      (segment) =>
-        segment === candidate.serverId ||
-        segment === pathSegment(candidate.serverId),
-    )
-  const execution = input.executions.find((candidate) => named(candidate) >= 0)
+    exact !== undefined
+      ? candidate.serverId === exact
+        ? 0
+        : -1
+      : segments.findLastIndex(
+          (segment) =>
+            segment === candidate.serverId ||
+            segment === pathSegment(candidate.serverId),
+        )
+  const matches = input.executions.filter((candidate) => named(candidate) >= 0)
+  if (matches.length > 1)
+    return {
+      kind: "refused",
+      message:
+        "This name matches more than one tool server. Call the exact tool from the current catalog.",
+    }
+  const execution = matches[0]
   const notHere =
     execution === undefined
       ? input.unavailable?.find((candidate) => named(candidate) >= 0)
@@ -379,14 +393,26 @@ export function placeToolSpecOf(input: {
     input.learned.find((known) => known.serverId === execution.serverId)
       ?.tools ?? []
   const prefixed = `mcp_${pathSegment(execution.serverId)}_`
+  const methods = tools.filter((tool) =>
+    exact !== undefined
+      ? tool.name === rest
+      : placeToolNameIs({
+          called: rest,
+          tool: tool.name,
+          serverId: execution.serverId,
+        }),
+  )
+  if (methods.length > 1)
+    return {
+      kind: "refused",
+      message:
+        "This name matches more than one method. Call the exact tool from the current catalog.",
+    }
   const name =
-    tools.find((tool) =>
-      placeToolNameIs({
-        called: rest,
-        tool: tool.name,
-        serverId: execution.serverId,
-      }),
-    )?.name ?? (rest.startsWith(prefixed) ? rest.slice(prefixed.length) : rest)
+    methods[0]?.name ??
+    (exact === undefined && rest.startsWith(prefixed)
+      ? rest.slice(prefixed.length)
+      : rest)
   if (!("command" in execution))
     return { kind: "plugin", name, server: execution }
   return {

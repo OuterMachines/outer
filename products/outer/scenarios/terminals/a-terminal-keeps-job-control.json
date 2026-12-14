@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[jjc]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'jc' })); store('jc', id(out[0])); await call('started', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"sleep 30 &\", keys: ['Enter'] })); await call('listed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); await call('killed', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"kill %1\", keys: ['Enter'] })); await call('relisted', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'jc' })); store('jc', id(out[0])); await call('started', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"sleep 30 &\", keys: ['Enter'] })); await call('listed', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); await call('killed', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"kill %1\", keys: ['Enter'] })); await call('relisted', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -169,9 +170,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('slept', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"sleep 30\", keys: ['Enter'] })); await call('stopped', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), keys: ['C-z'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('slept', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"sleep 30\", keys: ['Enter'] })); await call('stopped', () => tools.terminals.terminal_send({ terminal: load('jc'), keys: ['C-z'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -288,9 +290,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('bged', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"bg\", keys: ['Enter'] })); await call('jobs', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('bged', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"bg\", keys: ['Enter'] })); await call('jobs', () => tools.terminals.terminal_send({ terminal: load('jc'), text: \"jobs\", keys: ['Enter'] })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

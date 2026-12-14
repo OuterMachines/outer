@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "messages",
-    "shows": "A Task's child speaks in its own thread, which hangs off the turn its parent was handling with a reply count that leaves out the brief the parent handed it, and none of it lands in the parent's conversation; the person's reply in the thread steers the child; once the child settles itself with update_task settle its thread is resolved and a reply is refused as thread_resolved; reopening starts one keyed continuation in the same thread that carries the child's conversation, the settled child stays settled, and later replies go to the continuation, which settles itself the same way",
+    "shows": "A child Task's messages stay in the thread linked to its parent's turn. The count omits the parent's brief. Replies in the thread steer the child until it settles through tools.tasks.update. A later reply is refused as thread_resolved. Reopening starts one keyed continuation in that same thread with the existing conversation. The original child stays settled while the continuation takes later replies and settles itself.",
     "step": "threads"
   },
   "requires": ["space", "harness"],
@@ -101,22 +101,29 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "nodes": [
-                {
-                  "key": "tj-child",
-                  "goal": {
-                    "statement": "Thread child work for the probe.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "tj-child",
+                    "goal": {
+                      "statement": "Thread child work for the probe.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -163,9 +170,16 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Nice idea, starting on it."
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Nice idea, starting on it."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -187,7 +201,11 @@
         "match": {
           "messageIncludes": [
             "Start the thread probe work.",
-            "Sent the message"
+            "\"kind\": \"message_sent\"",
+            "\"replayed\": false",
+            {
+              "$binding": "tj-root"
+            }
           ],
           "toolName": {
             "$binding": "harness",
@@ -202,6 +220,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "tj-root"
+            }
           }
         }
       ]
@@ -302,9 +346,16 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Child found something in its thread."
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Child found something in its thread."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -326,7 +377,12 @@
         "match": {
           "messageIncludes": [
             "Thread child work for the probe.",
-            "Sent the message"
+            "\"kind\": \"message_sent\"",
+            "\"replayed\": false",
+            {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
           ],
           "toolName": {
             "$binding": "harness",
@@ -341,6 +397,33 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
           }
         }
       ]
@@ -543,10 +626,19 @@
         "requestId": {
           "$binding": "tj-child-after-speaking"
         },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/native/readB/actions"
-        }
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "temporary/tj-child-working.txt",
+                "content": "tj-child-in-progress"
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [
         {
@@ -569,7 +661,8 @@
             "pointer": "/turn/toolName"
           }
         },
-        "timeoutMs": 20000
+        "timeoutMs": 20000,
+        "taskId": { "$binding": "tj-children", "pointer": "/0/taskId" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -580,6 +673,17 @@
           }
         }
       ]
+    },
+    {
+      "id": "tj-child-marker",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "tj-children", "pointer": "/0/taskId" },
+        "path": "temporary/tj-child-working.txt",
+        "equals": "tj-child-in-progress"
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
     },
     {
       "id": "tj-child-same-attempt",
@@ -606,22 +710,47 @@
       "id": "tj-child-asks-to-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "tj-child-hears-reply" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "tj-child-hears-reply"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "tj-child-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "tj-children", "pointer": "/0/taskId" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "tj-children",
+          "pointer": "/0/taskId"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "tj-child-finishes",
@@ -694,22 +823,46 @@
       "id": "tj-parent-asks-to-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "tj-parent-woken" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "tj-parent-woken"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "tj-parent-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "tj-root" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "tj-root"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "tj-parent-done",
@@ -729,6 +882,61 @@
           "pointer": "/responded",
           "expect": {
             "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-index-before-reopen",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.snapshot",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "tj-root"
+                }
+              }
+            },
+            "window": {
+              "rows": 50,
+              "started": 20,
+              "tasks": {
+                "waiting-on-you": 20,
+                "working": 20,
+                "scheduled": 20,
+                "idle": 20,
+                "completed": 20
+              }
+            }
+          }
+        },
+        "select": "/data/index"
+      },
+      "assert": [
+        {
+          "pointer": "/groups/4/key",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/groups/4/tasks/*/taskId",
+          "expect": {
+            "contains": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/running/count",
+          "expect": {
+            "equals": 0
           }
         }
       ]
@@ -782,6 +990,7 @@
           "body": {
             "text": "Please continue the probe with more.",
             "key": "tj-reopen",
+            "clientMessageId": "tj-reopen-client-1",
             "reopen": true
           }
         },
@@ -811,6 +1020,7 @@
           "body": {
             "text": "Please continue the probe with more.",
             "key": "tj-reopen",
+            "clientMessageId": "tj-reopen-client-1",
             "reopen": true
           }
         },
@@ -902,6 +1112,305 @@
       ]
     },
     {
+      "id": "tj-reopen-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/tasks",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/tasks/0",
+          "expect": {
+            "equals": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/tasks/1",
+          "expect": {
+            "equals": {
+              "$binding": "tj-reopen"
+            }
+          }
+        },
+        {
+          "pointer": "/resolved",
+          "expect": {
+            "equals": false
+          }
+        },
+        {
+          "pointer": "/items/*/turn/submission/metadata/clientMessageId",
+          "expect": {
+            "contains": "tj-reopen-client-1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-index-while-reopened",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.snapshot",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "tj-root"
+                }
+              }
+            },
+            "window": {
+              "rows": 50,
+              "started": 20,
+              "tasks": {
+                "waiting-on-you": 20,
+                "working": 20,
+                "scheduled": 20,
+                "idle": 20,
+                "completed": 20
+              }
+            }
+          }
+        },
+        "select": "/data/index"
+      },
+      "assert": [
+        {
+          "pointer": "/groups/1/key",
+          "expect": {
+            "equals": "working"
+          }
+        },
+        {
+          "pointer": "/groups/1/tasks/*/taskId",
+          "expect": {
+            "contains": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/groups/4/key",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/groups/4/tasks/*/taskId",
+          "expect": {
+            "noneEquals": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/running/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-continuation-plain-reply",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tj-continuation-request"
+        },
+        "actions": [
+          {
+            "say": "Plain continuation reply without send_message."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-continuation-plain-done",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tj-reopen"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "done"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-plain-reply-transcript",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/tasks",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/tasks/0",
+          "expect": {
+            "equals": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/tasks/1",
+          "expect": {
+            "equals": {
+              "$binding": "tj-reopen"
+            }
+          }
+        },
+        {
+          "pointer": "/resolved",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-index-after-plain-reply",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.snapshot",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "tj-root"
+                }
+              }
+            },
+            "window": {
+              "rows": 50,
+              "started": 20,
+              "tasks": {
+                "waiting-on-you": 20,
+                "working": 20,
+                "scheduled": 20,
+                "idle": 20,
+                "completed": 20
+              }
+            }
+          }
+        },
+        "select": "/data/index"
+      },
+      "assert": [
+        {
+          "pointer": "/groups/0/key",
+          "expect": {
+            "equals": "waiting-on-you"
+          }
+        },
+        {
+          "pointer": "/groups/0/tasks/*/taskId",
+          "expect": {
+            "contains": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/groups/4/key",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/groups/4/tasks/*/taskId",
+          "expect": {
+            "noneEquals": {
+              "$binding": "tj-children",
+              "pointer": "/0/taskId"
+            }
+          }
+        },
+        {
+          "pointer": "/running/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
       "id": "tj-reply-after-reopen",
       "operation": "api.invoke",
       "input": {
@@ -932,27 +1441,6 @@
       ]
     },
     {
-      "id": "tj-continuation-works-on",
-      "operation": "model.respond",
-      "input": {
-        "requestId": {
-          "$binding": "tj-continuation-request"
-        },
-        "actions": {
-          "$binding": "harness",
-          "pointer": "/native/readB/actions"
-        }
-      },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
-    },
-    {
       "id": "tj-continuation-hears-reply",
       "operation": "wait",
       "input": {
@@ -964,7 +1452,8 @@
             "pointer": "/turn/toolName"
           }
         },
-        "timeoutMs": 20000
+        "timeoutMs": 20000,
+        "taskId": { "$binding": "tj-reopen" }
       },
       "retain": "/0/requestId",
       "assert": [
@@ -977,7 +1466,7 @@
       ]
     },
     {
-      "id": "tj-continuation-speaks",
+      "id": "tj-continuation-works-on",
       "operation": "model.respond",
       "input": {
         "requestId": {
@@ -985,9 +1474,85 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "text": "Continuation says more in the same thread."
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": {
+                "path": "temporary/tj-continuation-working.txt",
+                "content": "tj-continuation-in-progress"
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-continuation-after-write",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "And one detail for the continuation.",
+            "temporary/tj-continuation-working.txt"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": { "$binding": "tj-reopen" }
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tj-continuation-marker",
+      "operation": "verify.effect",
+      "input": {
+        "kind": "file",
+        "taskId": { "$binding": "tj-reopen" },
+        "path": "temporary/tj-continuation-working.txt",
+        "equals": "tj-continuation-in-progress"
+      },
+      "assert": [{ "pointer": "/status", "expect": { "equals": "passed" } }]
+    },
+    {
+      "id": "tj-continuation-speaks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tj-continuation-after-write"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Continuation says more in the same thread."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1009,7 +1574,11 @@
         "match": {
           "messageIncludes": [
             "Please continue the probe with more.",
-            "Sent the message"
+            "\"kind\": \"message_sent\"",
+            "\"replayed\": false",
+            {
+              "$binding": "tj-reopen"
+            }
           ],
           "toolName": {
             "$binding": "harness",
@@ -1025,6 +1594,32 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "tj-reopen"
+            }
+          }
         }
       ]
     },
@@ -1032,22 +1627,46 @@
       "id": "tj-continuation-asks-to-settle",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "tj-continuation-after-speaking" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "requestId": {
+          "$binding": "tj-continuation-after-speaking"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "tj-continuation-after-settle",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "tj-reopen" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "taskId": {
+          "$binding": "tj-reopen"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
     },
     {
       "id": "tj-continuation-done",

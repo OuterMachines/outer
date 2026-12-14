@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "core",
-    "shows": "A parent makes two children in one create_task call, the second waiting on the first; when the first child's turn ends it settles by itself, because a Task other than its parent waits on it, and the second child starts told the first succeeded; when the second ends done, the parent is woken with both",
+    "shows": "A parent makes two children in one tools.tasks.create call, the second waiting on the first; when the first child's turn ends it settles by itself, because a Task other than its parent waits on it, and the second child starts told the first succeeded; when the second ends done, the parent is woken with both",
     "owner": "guard for D1.1: an agent-made graph stalled at its first edge, because the child a sibling waited on ended done for its parent to settle while the parent still waited on the sibling"
   },
   "requires": ["space", "harness"],
@@ -61,35 +61,39 @@
         "requestId": { "$binding": "graph-parent-request" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "first-part",
-                  "goal": {
-                    "statement": "Make the first part of the graph.",
-                    "details": null
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "first-part",
+                    "goal": {
+                      "statement": "Make the first part of the graph.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
                   },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                },
-                {
-                  "key": "second-part",
-                  "goal": {
-                    "statement": "Make the second part of the graph after the first.",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed",
-                  "dependsOn": ["first-part"]
-                }
-              ]
+                  {
+                    "key": "second-part",
+                    "goal": {
+                      "statement": "Make the second part of the graph after the first.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed",
+                    "dependsOn": ["first-part"]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -1,4 +1,5 @@
 import {
+  gatewayTraceSettings,
   makeHostProcessEnvironment,
   projectHostProcessEnvironment,
 } from "@outer/process-environment/host"
@@ -198,7 +199,7 @@ const program = Effect.scoped(
               gatewayArgument
                 ? [path.resolve(workspaceRoot, gatewayArgument)]
                 : ["--conditions=development", runtimeEntry, "run-gateway"],
-              gatewayEnvironment,
+              { ...gatewayEnvironment, ...gatewayTraceSettings(process.env) },
             ),
           )
           const restartApproved = yield* Deferred.make<void>()

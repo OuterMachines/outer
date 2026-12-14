@@ -7,8 +7,8 @@
   ],
   "artifacts": {
     "suite": "paired-gateways",
-    "shows": "First leads and the Space uses second's sandbox. When second sleeps, a Task with nothing there is told its calls moved to first. Bash runs there at once and task.get shows the fallback without an explicit place change. When second wakes, the next turn runs there again.",
-    "guards": "On 2026-12-05 a Task handed to second while first slept kept first's sandbox as its place in use, and its call with no place named failed about 13.5 seconds later with could not be reached at any of its addresses"
+    "shows": "A new Attempt can use the first computer while the preferred second computer sleeps if the Task keeps no work there. task.get records the selected Place without changing the Task preference. After wake the next Attempt resolves the Space default again.",
+    "guards": "On 2026-12-05 a Task handed to second while first slept kept first's sandbox as its default, and its call with no place named failed about 13.5 seconds later with could not be reached at any of its addresses"
   },
   "requires": [
     "paired-space-id",
@@ -124,9 +124,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo apm-pre-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo apm-pre-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -413,24 +417,17 @@
       "id": "apm-turn-told",
       "operation": "model.requests",
       "input": {
-        "taskId": {
-          "$binding": "apm"
-        },
+        "taskId": { "$binding": "apm" },
         "match": {
           "messageIncludes": [
             "apm-turn-while-second-sleeps",
-            "which is asleep or cannot be reached, and this Task has nothing there"
+            "The last turn used local-computer-sandboxed@",
+            "by default. This turn uses local-computer-sandboxed@",
+            "Working copies and processes stay in their original Places."
           ]
         }
       },
-      "assert": [
-        {
-          "pointer": "/count",
-          "expect": {
-            "atLeast": 1
-          }
-        }
-      ]
+      "assert": [{ "pointer": "/count", "expect": { "atLeast": 1 } }]
     },
     {
       "id": "apm-turn-bash",
@@ -441,9 +438,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo apm-turn-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo apm-turn-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -462,58 +463,43 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "apm"
-        },
-        "match": {
-          "messageIncludes": ["apm-turn-at-42-in-first"]
-        },
+        "taskId": { "$binding": "apm" },
+        "match": { "messageIncludes": ["apm-turn-while-second-sleeps"] },
         "timeoutMs": 8000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
         {
-          "pointer": "",
-          "expect": {
-            "length": 1
-          }
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"stdout\": \"apm-turn-at-42-in-first\\n\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },
     {
-      "id": "apm-place-in-use",
+      "id": "apm-attempt-place",
       "gateway": "first",
       "operation": "api.invoke",
       "input": {
         "operationId": "task.get",
-        "input": {
-          "path": {
-            "taskId": {
-              "$binding": "apm"
-            }
-          }
-        },
+        "input": { "path": { "taskId": { "$binding": "apm" } } },
         "select": "/data/task"
       },
       "assert": [
-        {
-          "pointer": "/place/list",
-          "expect": {
-            "present": false
-          }
-        },
+        { "pointer": "/place/list", "expect": { "present": false } },
         {
           "pointer": "/attempts/1/place/placeId",
-          "expect": {
-            "equals": "local-computer-sandboxed"
-          }
+          "expect": { "equals": "local-computer-sandboxed" }
         },
-        {
-          "pointer": "/attempts/1/placeHost",
-          "expect": {
-            "present": false
-          }
-        }
+        { "pointer": "/attempts/1/placeHost", "expect": { "present": false } }
       ]
     },
     {
@@ -736,9 +722,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo apm-after-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "echo apm-after-at-$((6*7))-in-$(pwd -P | grep -q /gateways/second/ && echo second || echo first)"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -757,21 +747,26 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "apm"
-        },
-        "match": {
-          "messageIncludes": ["apm-after-at-42-in-second"]
-        },
+        "taskId": { "$binding": "apm" },
+        "match": { "messageIncludes": ["apm-turn-after-second-woke"] },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "length": 1 } },
         {
-          "pointer": "",
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
           "expect": {
-            "length": 1
+            "contains": "\"stdout\": \"apm-after-at-42-in-second\\n\""
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },

@@ -45,9 +45,55 @@ const acceptanceRuntimeNames = [
   "OUTER_PRODUCT_DISTRIBUTION_ROOT",
   "OUTER_SECRET_STORE_BACKEND",
 ] as const
+const volumeSettings = [
+  "OUTER_VOLUME_REGISTRATION",
+  "OUTER_VOLUME_MOVES",
+] as const
+export function gatewayVolumeSettings(
+  environment: Readonly<Record<string, string | undefined>>,
+) {
+  return Object.fromEntries(
+    volumeSettings.map((name) => [name, environment[name]]),
+  )
+}
+
+const traceSettings = [
+  "OUTER_TRACE_SCOPE",
+  "OTEL_SDK_DISABLED",
+  "OTEL_TRACES_EXPORTER",
+  "OTEL_TRACES_SAMPLER",
+  "OTEL_TRACES_SAMPLER_ARG",
+  "OTEL_EXPORTER_OTLP_ENDPOINT",
+  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+  "OTEL_EXPORTER_OTLP_PROTOCOL",
+  "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+  "OTEL_EXPORTER_OTLP_HEADERS",
+  "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+  "OTEL_EXPORTER_OTLP_TIMEOUT",
+  "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT",
+  "OTEL_BSP_SCHEDULE_DELAY",
+  "OTEL_BSP_MAX_QUEUE_SIZE",
+  "OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+  "OTEL_BSP_EXPORT_TIMEOUT",
+] as const
+
+export function gatewayTraceSettings(
+  environment: Readonly<Record<string, string | undefined>>,
+) {
+  if (
+    !environment.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() &&
+    !environment.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim()
+  )
+    return {}
+  return Object.fromEntries(
+    traceSettings.map((name) => [name, environment[name]]),
+  )
+}
+
 const hostEnvironmentNames = {
   environment_driver: [
     ...acceptanceRuntimeNames,
+    ...volumeSettings,
     "OUTER_NETWORK_HOSTNAME",
     "OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT",
     "OUTER_GATEWAY_HOST",
@@ -77,6 +123,7 @@ const hostEnvironmentNames = {
     "OUTER_BACKUP_INTERVAL_MINUTES",
     "OUTER_BACKUP_RETAIN_COUNT",
     "OUTER_BACKUP_ROOT",
+    "OUTER_TRACE_SCOPE",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_BSP_MAX_QUEUE_SIZE",
     "OTEL_BSP_SCHEDULE_DELAY",
@@ -107,6 +154,7 @@ const hostEnvironmentNames = {
     "VISOR_SCENARIO_IMAGE_INPUTS",
   ],
   client_acceptance: [
+    ...traceSettings,
     ...acceptanceRuntimeNames,
     "OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT",
     "NODE_ENV",
@@ -147,6 +195,8 @@ const hostEnvironmentNames = {
     "npm_config_userconfig",
   ],
   desktop_development: [
+    "OUTER_TRACE_ENVIRONMENT",
+    ...traceSettings,
     "OUTER_DESKTOP_BACKEND_MODE",
     "BUN_JSC_forceMiniVMMode",
     ...platformNames,
@@ -263,7 +313,9 @@ const hostEnvironmentNames = {
     "HYPRLAND_INSTANCE_SIGNATURE",
   ],
   gateway_host: [
+    ...traceSettings,
     ...platformNames,
+    ...volumeSettings,
     "XDG_STATE_HOME",
     "BUN_JSC_forceMiniVMMode",
     "BUN_OPTIONS",
@@ -366,9 +418,7 @@ const requiresLaunchDeclaration = (
   name: string,
 ) =>
   name.startsWith("OUTER_") ||
-  name === "OTEL_EXPORTER_OTLP_ENDPOINT" ||
-  name === "OTEL_BSP_MAX_QUEUE_SIZE" ||
-  name === "OTEL_BSP_SCHEDULE_DELAY" ||
+  traceSettings.some((setting) => setting === name) ||
   name === "NODE_EXTRA_CA_CERTS" ||
   name === "BUN_OPTIONS"
 const custodyName = (name: string) =>

@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[cs]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -80,31 +80,97 @@
       "id": "cs-checkout",
       "operation": "model.respond",
       "input": {
-        "requestId": { "$binding": "cs-request" },
+        "requestId": {
+          "$binding": "cs-request"
+        },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
       },
-      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
     },
     {
       "id": "cs-checked-out",
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": { "$binding": "cs-task" },
-        "match": { "messageIncludes": ["[cs]"], "toolName": "bash" },
+        "taskId": {
+          "$binding": "cs-task"
+        },
+        "match": {
+          "messageIncludes": ["[cs]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
-      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "cs-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
+          }
+        }
+      ]
     },
     {
       "id": "cs-make",
@@ -115,10 +181,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "yes 'outer-runner-channel-file-0123456789abcdefghijklmnopqrstuvwxyz' | head -c 200000 > folder/made.bin && ln -sfn /etc/hosts folder/linked.bin && echo cs-made-$(wc -c < folder/made.bin)",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "yes 'outer-runner-channel-file-0123456789abcdefghijklmnopqrstuvwxyz' | head -c 200000 > folder/made.bin && ln -sfn /etc/hosts folder/linked.bin && echo cs-made-$(wc -c < folder/made.bin)",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -164,14 +234,21 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Here is linked.bin.",
-              "files": [
-                {
-                  "path": "folder/linked.bin"
-                }
-              ]
+              "source": "export default async function main(input) { try { return await tools.tasks.sendMessage(input) } catch (error) { return error.message } }",
+              "input": {
+                "text": "Here is linked.bin.",
+                "files": [
+                  {
+                    "path": "folder/linked.bin"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -207,6 +284,24 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "file_unreadable: folder/linked.bin is not a file in this Task's copy of the folder (a link is never followed)"
+          }
         }
       ]
     },
@@ -219,14 +314,21 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Here is made.bin.",
-              "files": [
-                {
-                  "path": "folder/made.bin"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Here is made.bin.",
+                "files": [
+                  {
+                    "path": "folder/made.bin"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -250,7 +352,7 @@
         },
         "match": {
           "messageIncludes": ["[cs]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 10000
       },
@@ -260,6 +362,44 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"conversation\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "cs-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
           }
         }
       ]

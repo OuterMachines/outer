@@ -1,3 +1,9 @@
+import {
+  isPersonalDevice,
+  deviceRequestedScopes,
+} from "#outer/gateway/http/paired-device-operations"
+import { requiredAppRouteAllowed } from "#outer/gateway/http/routes/public-apps/access"
+import { OFFLINE_ACCESS_DEVICE_SCOPES } from "@outer/gate/contracts/app-management"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { leadOwnerId } from "@outer/gate/contracts/lead"
 import { and, count, eq, ne } from "drizzle-orm"
@@ -10,12 +16,14 @@ import { TaskQueryService } from "#outer/task/queries/service"
 import { taskContinuitySummary } from "#outer/execution-host/task-continuity"
 import {
   ComputerLeadOrderInputSchema,
+  ComputerLeadTakeOverInputSchema,
   ComputerOfflineInputSchema,
 } from "@outer/gate/contracts/computer-lead"
 import { offlineChoices } from "#outer/computers/offline-choices"
 import {
   leadOverviewFor,
   setLeadOrder,
+  takeOverLead,
 } from "#outer/computers/computer-lead-order"
 import {
   ComputerRemoveInputSchema,
@@ -44,6 +52,7 @@ import {
   trackPairRequest,
 } from "#outer/apps/pairing-rate-limit"
 import {
+  forbidden,
   jsonResponse,
   notFound,
   ok,
@@ -223,10 +232,24 @@ const readTaskContinuity = (taskId: string, personId: string) =>
     }
   })
 
+export function computerOfflineAccess(personId: string) {
+  return Effect.gen(function* () {
+    const owner = personRef(personId)
+    const endpoints = yield* LeadChannelEndpoint
+    return {
+      offline: yield* endpoints.offline.view(owner),
+      offlineChoices: yield* offlineChoices(owner),
+    }
+  })
+}
+
 export const computerPairingOperations = {
   "computers.continuity": (context: ComputerPairingRouteContext) =>
     Effect.gen(function* () {
-      if (!isPerson(context))
+      if (
+        !isPerson(context) &&
+        !(isPersonalDevice(context.auth) && requiredAppRouteAllowed(context))
+      )
         return unauthorized(
           context.request,
           context.options,
@@ -286,27 +309,38 @@ export const computerPairingOperations = {
                 },
               }
             : overview
-          const owner = personRef(who.personId)
           const result = Option.isSome(lead)
             ? { ...view, lead: lead.value }
             : view
           if (!isPerson(context)) return result
           return {
             ...result,
-            offline: yield* endpoints.offline.view(owner),
-            offlineChoices: yield* offlineChoices(owner),
+            ...(yield* computerOfflineAccess(who.personId)),
           }
         }),
       )
     }),
   "computers.offline.set": (context: ComputerPairingRouteContext) =>
     Effect.gen(function* () {
-      if (!isPerson(context))
-        return unauthorized(
-          context.request,
-          context.options,
-          "Sign in to change offline access.",
+      if (!isPerson(context)) {
+        if (!context.auth || !requiredAppRouteAllowed(context))
+          return unauthorized(
+            context.request,
+            context.options,
+            "Sign in to change offline access.",
+          )
+        if (
+          !(yield* deviceRequestedScopes(
+            context.auth,
+            OFFLINE_ACCESS_DEVICE_SCOPES,
+          ))
         )
+          return forbidden(
+            context.request,
+            context.options,
+            "Pair this phone again on this computer to change offline access.",
+          )
+      }
       const request = yield* decodeBody(context, ComputerOfflineInputSchema)
       const who = yield* (yield* ComputerPairingService).whoAsks
       const owner = personRef(who.personId)
@@ -356,6 +390,21 @@ export const computerPairingOperations = {
       return yield* answerPairing(
         context,
         service.whoAsks.pipe(Effect.flatMap((who) => setLeadOrder(who, input))),
+      )
+    }),
+  "computers.lead.takeOver": (context: ComputerPairingRouteContext) =>
+    Effect.gen(function* () {
+      const service = yield* ComputerPairingService
+      if (!isPerson(context))
+        return unauthorized(
+          context.request,
+          context.options,
+          "Taking over as lead needs you signed in.",
+        )
+      const input = yield* decodeBody(context, ComputerLeadTakeOverInputSchema)
+      return yield* answerPairing(
+        context,
+        service.whoAsks.pipe(Effect.flatMap((who) => takeOverLead(who, input))),
       )
     }),
   "computers.pair.info": (context: ComputerPairingRouteContext) =>

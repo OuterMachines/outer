@@ -1,5 +1,8 @@
 import { spawn } from "@outer/process-environment/native"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayTraceSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { Effect } from "effect"
 import crypto from "node:crypto"
 import http from "node:http"
@@ -154,6 +157,7 @@ async function main() {
     )
 
   spawnProcess("distro", ["run", "--cwd", "products/outer", "dev"], {
+    ...gatewayTraceSettings(process.env),
     OUTER_WEB_DEV_PROXY: "true",
     OUTER_WEB_SHELL_MODE: mode,
     OUTER_GATEWAY_CORS_ORIGINS: webUrl,

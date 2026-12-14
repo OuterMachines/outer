@@ -19,7 +19,11 @@ import type { PluginAccountKind } from "@outer/gate/contracts/account-settings"
 import type { CredentialProviderDescriptor } from "@outer/services/provider-auth"
 import { Effect, Option, Schema, type Types } from "effect"
 import { Provider } from "#outer-authoring/runtime"
-import type { PromptContribution } from "@outer/gate/contracts"
+import type {
+  PlacePromptScope,
+  PlaceScopedPromptContribution,
+  PromptContribution,
+} from "@outer/gate/contracts"
 import type { PluginPromptContext } from "#outer-authoring/plugin-data"
 import {
   OUTER_PLUGIN_DEFINITION_MARKER,
@@ -123,6 +127,14 @@ export type PluginDeclare = (
   space: PluginDeclareContext,
 ) => Effect.Effect<ReadonlyArray<SpaceDeclaration>, Error>
 
+export type StaticPromptSectionInput =
+  | string
+  | {
+      readonly content: string
+      readonly place?: PlacePromptScope
+      readonly elsewhere?: string
+    }
+
 export type PluginInput<T extends Record<string, PluginToolInput>> = Omit<
   OuterPluginEntryDefinition,
   "name" | "providers" | "toolCallHooks" | "declare" | "promptSections"
@@ -133,7 +145,7 @@ export type PluginInput<T extends Record<string, PluginToolInput>> = Omit<
   readonly hooks?: PluginHooks
   readonly triggers?: Readonly<Record<string, PluginTrigger>>
   readonly promptSections?:
-    | Readonly<Record<string, string>>
+    | Readonly<Record<string, StaticPromptSectionInput>>
     | ((
         context: PluginPromptContext,
       ) => Effect.Effect<ReadonlyArray<PromptContribution>, Error>)
@@ -242,19 +254,33 @@ function pluginProvider(input: {
 function staticPromptSections(input: {
   readonly id: string
   readonly version: string
-  readonly sections: Readonly<Record<string, string>>
-}): ReadonlyArray<PromptContribution> {
-  return Object.entries(input.sections).flatMap(([key, text]) =>
-    text.trim().length === 0
-      ? []
-      : [
-          {
-            contributionId: `${input.id}.${key}`,
-            version: input.version,
-            content: text.trim(),
-          },
-        ],
-  )
+  readonly sections: Readonly<Record<string, StaticPromptSectionInput>>
+}) {
+  const staticSections: Array<PromptContribution> = []
+  const placeSections: Array<PlaceScopedPromptContribution> = []
+  for (const [key, entry] of Object.entries(input.sections)) {
+    const rawContent = typeof entry === "string" ? entry : entry.content
+    const content = rawContent.trim()
+    if (content.length === 0) continue
+    const contributionId = `${input.id}.${key}`
+    if (typeof entry === "string" || entry.place === undefined) {
+      staticSections.push({
+        contributionId,
+        version: input.version,
+        content,
+      })
+      continue
+    }
+    const elsewhere = entry.elsewhere?.trim()
+    placeSections.push({
+      contributionId,
+      version: input.version,
+      content,
+      scope: entry.place,
+      ...(elsewhere ? { elsewhere } : {}),
+    })
+  }
+  return { staticSections, placeSections }
 }
 
 export function definePlugin<
@@ -300,13 +326,16 @@ export function definePlugin<
   if (typeof promptSections === "function")
     definition.promptSections = (context) => runEffect(promptSections(context))
   else if (promptSections !== undefined) {
-    const sections = staticPromptSections({
+    const { staticSections, placeSections } = staticPromptSections({
       id: entry.id,
       version: entry.version ?? "0.0.0",
       sections: promptSections,
     })
-    definition.promptSections = () => Promise.resolve(sections)
-    definition.staticPromptSections = sections
+    if (staticSections.length > 0) {
+      definition.staticPromptSections = staticSections
+      definition.promptSections = () => Promise.resolve(staticSections)
+    }
+    if (placeSections.length > 0) definition.placePromptSections = placeSections
   }
   if (before !== undefined || after !== undefined) {
     const toolCallHooks: Types.Mutable<PluginToolCallHooks> = {}

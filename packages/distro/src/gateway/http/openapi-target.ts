@@ -79,8 +79,10 @@ import {
   isUnauthenticatedGatewayHttpRoute,
   rateLimitBucketForRequest,
 } from "#outer/gateway/http/route-policy"
+import { PAIRED_DEVICE_OPERATIONS } from "#outer/gateway/http/paired-device-operations"
 import {
   GATEWAY_API_OPERATIONS,
+  gatewayApiOperation,
   type GatewayApiOperationContract,
   gatewayApiResponseBinding,
 } from "@outer/gate/contracts/gateway-api-operations"
@@ -366,7 +368,7 @@ function gatewayAnswerStatuses(
 }
 
 function pairedManagementPaths(input: {
-  readonly name: "folders" | "computers"
+  readonly name: "folders" | "computers" | "agents"
   readonly snapshot: string
   readonly command: string
   readonly result: string
@@ -475,6 +477,84 @@ const spaceFolderPaths = {
         "200": requiredJsonResponse(
           "Space Folder kind catalog",
           schemaRef("InternalSpaceFolderKindListResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/resources": {
+    get: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.resources",
+      summary: "Read this Space’s authorized Versioned Folder bindings",
+      parameters: [requiredQueryParameter("spaceId", "Space id.")],
+      responses: {
+        "200": requiredJsonResponse(
+          "Read this Space’s authorized Versioned Folder bindings",
+          schemaRef("InternalSpaceResourceViewResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/resources/read": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.readResource",
+      summary: "Read a committed file through a current Folder binding",
+      requestBody: jsonRequestBody(schemaRef("BoundFolderRead")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Read a committed file through a current Folder binding",
+          schemaRef("InternalBoundFolderContentResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/resources/template": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.exportTemplate",
+      summary:
+        "Export selected portable Space requirements and saved workflows",
+      requestBody: jsonRequestBody(schemaRef("SpaceTemplateExport")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Export selected portable Space requirements and saved workflows",
+          schemaRef("InternalSpaceTemplateResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/resources/plan": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.planResources",
+      summary:
+        "Review a change to a Space’s Folder bindings and saved workflows",
+      requestBody: jsonRequestBody(schemaRef("SpaceResourceProposal")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Review a change to a Space’s Folder bindings and saved workflows",
+          schemaRef("InternalSpaceResourcePlanResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/resources/deploy": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.deployResources",
+      summary:
+        "Apply a reviewed change to a Space’s Folder bindings and saved workflows",
+      requestBody: jsonRequestBody(schemaRef("SpaceResourcePlan")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Apply a reviewed change to a Space’s Folder bindings and saved workflows",
+          schemaRef("InternalSpaceResourceViewResponse"),
         ),
         ...errorResponses,
       },
@@ -735,6 +815,54 @@ const spaceFolderPaths = {
       },
     },
   },
+  "/gateway/v1/internal/space-folders/volumes": {
+    get: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.listVolumes",
+      summary: "List the signed-in owner’s Volumes and verified locations",
+      responses: {
+        "200": requiredJsonResponse(
+          "Hosted and replicated Volumes",
+          schemaRef("InternalVolumeListResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/{folderId}/volume": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.volumes",
+      summary:
+        "Manage a private Volume, verify selected chunks and move its writer",
+      parameters: [pathParameter("folderId", "Space Folder id.")],
+      requestBody: jsonRequestBody(schemaRef("VolumeInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Volume data or a scoped resource failure",
+          schemaRef("InternalVolumeResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/space-folders/{folderId}/files/committed": {
+    post: {
+      tags: ["space folders"],
+      operationId: "spaceFolders.files.committed",
+      summary:
+        "List a committed directory, resolve a file or read its verified bytes as the Folder owner",
+      parameters: [pathParameter("folderId", "Space Folder id.")],
+      requestBody: jsonRequestBody(schemaRef("CommittedFolderFilesInput")),
+      responses: {
+        "200": requiredJsonResponse(
+          "Committed Folder data or a scoped resource failure",
+          schemaRef("InternalCommittedFolderFilesResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
   "/gateway/v1/internal/space-folders/{folderId}/files": {
     get: {
       tags: ["space folders"],
@@ -742,6 +870,10 @@ const spaceFolderPaths = {
       summary: "List files and directories inside a Space Folder",
       parameters: [
         pathParameter("folderId", "Space Folder id."),
+        optionalQueryParameter(
+          "spaceId",
+          "Apply this Space’s current Volume access and publication permissions.",
+        ),
         optionalQueryParameter(
           "pendingFrom",
           "Computer holding the selected pending version. Supply with pendingVersion.",
@@ -778,6 +910,10 @@ const spaceFolderPaths = {
       parameters: [
         pathParameter("folderId", "Space Folder id."),
         optionalQueryParameter(
+          "spaceId",
+          "Apply this Space’s current Volume access and publication permissions.",
+        ),
+        optionalQueryParameter(
           "pendingFrom",
           "Computer holding the selected pending version. Supply with pendingVersion.",
         ),
@@ -791,6 +927,17 @@ const spaceFolderPaths = {
         ),
         optionalQueryParameter("path", "Relative path to the file."),
         optionalQueryParameter(
+          "revision",
+          "Require this published Volume revision at the selected path.",
+        ),
+        {
+          name: "Range",
+          in: "header",
+          required: false,
+          description: "One byte range of the published Volume file.",
+          schema: { type: "string" },
+        },
+        optionalQueryParameter(
           "download",
           "Set to 1 to return an attachment Content-Disposition header.",
         ),
@@ -799,6 +946,7 @@ const spaceFolderPaths = {
         "200": {
           description: "The file's bytes streamed for preview or download.",
           headers: {
+            "Accept-Ranges": { schema: { type: "string", const: "bytes" } },
             "Content-Disposition": { schema: { type: "string" } },
             "Content-Length": { schema: { type: "integer", minimum: 0 } },
             "X-Content-Type-Options": {
@@ -811,6 +959,29 @@ const spaceFolderPaths = {
             },
           },
         },
+        "206": {
+          description:
+            "Verified byte range from a single published Volume revision.",
+          headers: {
+            "Accept-Ranges": { schema: { type: "string", const: "bytes" } },
+            "Content-Range": { schema: { type: "string" } },
+            "Content-Length": { schema: { type: "integer", minimum: 1 } },
+            "Content-Disposition": { schema: { type: "string" } },
+          },
+          content: {
+            "application/octet-stream": {
+              schema: { type: "string", format: "binary" },
+            },
+          },
+        },
+        "416": {
+          description:
+            "The requested range cannot be served for this Volume revision.",
+          headers: {
+            "Accept-Ranges": { schema: { type: "string", const: "bytes" } },
+            "Content-Range": { schema: { type: "string" } },
+          },
+        },
         ...errorResponses,
       },
     },
@@ -820,9 +991,41 @@ const spaceFolderPaths = {
       tags: ["space folders"],
       operationId: "spaceFolders.files.mutate",
       summary:
-        "Create, rename, move, delete, upload, or copy files in a Managed Folder",
-      parameters: [pathParameter("folderId", "Space Folder id.")],
-      requestBody: jsonRequestBody(schemaRef("FolderFilesMutateInput")),
+        "Edit a Managed Folder or conditionally publish or delete Volume files",
+      parameters: [
+        pathParameter("folderId", "Space Folder id."),
+        optionalQueryParameter(
+          "spaceId",
+          "Apply this Space’s current Volume access and publication permissions.",
+        ),
+        optionalQueryParameter(
+          "path",
+          "Target path for a streamed Volume upload.",
+        ),
+        optionalQueryParameter(
+          "generation",
+          "Current writer generation for a streamed Volume upload.",
+        ),
+        optionalQueryParameter(
+          "expected",
+          "Expected published revision, or absent to create a file.",
+        ),
+        optionalQueryParameter(
+          "commitId",
+          "Stable sha256 identifier for replaying a streamed Volume upload.",
+        ),
+      ],
+      requestBody: {
+        required: true,
+        description:
+          "Send JSON up to 16 MiB or stream one Volume file as octet-stream with path, generation, expected and an optional stable commitId. The default Gateway accepts requests up to 128 MiB. Larger or resumable uploads require the chunked Volume owner protocol.",
+        content: {
+          "application/json": { schema: schemaRef("FolderFilesMutateInput") },
+          "application/octet-stream": {
+            schema: { type: "string", format: "binary" },
+          },
+        },
+      },
       responses: {
         "200": requiredJsonResponse(
           "Updated Folder version and affected paths",
@@ -1243,6 +1446,12 @@ const targetPaths = {
     prefix: "/gateway/v1/apps/product-plugins",
     tags: ["paired apps"],
     operationPrefix: "apps.appProductPlugins",
+  }),
+  ...pairedManagementPaths({
+    name: "agents",
+    snapshot: "AppAgentsSnapshotResponse",
+    command: "AppAgentCommand",
+    result: "AppAgentsSnapshotResponse",
   }),
   ...pairedManagementPaths({
     name: "folders",
@@ -1976,6 +2185,21 @@ const targetPaths = {
         "200": requiredJsonResponse(
           "Space execution settings",
           schemaRef("GatewaySpaceMessageActionResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/apps/spaces/{slug}/folders": {
+    get: {
+      tags: ["paired apps"],
+      operationId: "apps.spaces.folders",
+      summary: "List the authorized Space's folders and local copies",
+      parameters: [pathParameter("slug", "Space slug")],
+      responses: {
+        "200": requiredJsonResponse(
+          "Space folders",
+          schemaRef("AppSpaceFoldersResponse"),
         ),
         ...errorResponses,
       },
@@ -3260,6 +3484,29 @@ const targetPaths = {
       },
     },
   },
+  "/gateway/v1/internal/tasks/{taskId}/jobs/{receiptId}/cancel": {
+    post: {
+      tags: ["task"],
+      operationId: "task.cancelJob",
+      summary:
+        "Stop this Task’s compute job by its original receipt. The Task and its other work stay open. A pending stop returns 202.",
+      parameters: [
+        pathParameter("taskId", "Task id or short id."),
+        pathParameter("receiptId", "Original compute job receipt id."),
+      ],
+      responses: {
+        "200": requiredJsonResponse(
+          "GatewayTaskResponse",
+          schemaRef("GatewayTaskResponse"),
+        ),
+        "202": requiredJsonResponse(
+          "GatewayTaskResponse",
+          schemaRef("GatewayTaskResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
   "/gateway/v1/internal/tasks/{taskId}/settle": {
     post: {
       tags: ["task"],
@@ -3914,9 +4161,40 @@ function mergedOpenApiPaths(layers: ReadonlyArray<GatewayJsonObject>) {
         merged[path] = { ...existing, ...operations }
       }
     }
+    for (const operation of GATEWAY_API_OPERATIONS) {
+      const equivalent = deviceOperationById.get(operation.operationId)
+      if (equivalent === undefined) continue
+      const original = gatewayApiOperation(equivalent)
+      const method = operation.method.toLowerCase()
+      const source = recordMember(
+        merged[original.path],
+        original.method.toLowerCase(),
+      )
+      if (
+        !source ||
+        source.operationId !== original.operationId ||
+        merged[operation.path]?.[method]
+      )
+        return yield* new OuterOpenApiTargetError({
+          message: `Unable to project ${operation.operationId} from ${original.operationId}.`,
+        })
+      merged[operation.path] = {
+        ...merged[operation.path],
+        [method]: {
+          ...source,
+          tags: ["paired apps"],
+          operationId: operation.operationId,
+        },
+      }
+    }
     return merged
   })
 }
+
+const deviceOperationById = new Map<
+  string,
+  GatewayApiOperationContract["operationId"]
+>(Object.entries(PAIRED_DEVICE_OPERATIONS))
 
 export function generateOuterOpenApi(input: {
   readonly source: unknown

@@ -9,6 +9,7 @@ import type { AskedOfDependency } from "@outer/invocation-kernel/scheduler/inter
 import { and, asc, eq, inArray } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { outerRequestTaskProjection } from "#outer/database/task-schema"
+import { isPasswordRequestPayload } from "#outer/task/core/request-answer"
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import { parentTaskIdOf } from "#outer/task/core/task-parent"
 import { taskSeatRoute } from "#outer/journal/person-command"
@@ -39,7 +40,7 @@ function fieldLine(field: Question["fields"][number]) {
     case "location":
       return `- ${field.id} (location${optional}) ${field.label}: only the person answers it`
     case "config":
-      return `- ${field.id} (drafted change${optional}) ${field.label}: the person submits it on its form, or tells you to in their own message, and then you submit it with update_task settle and personMessage`
+      return `- ${field.id} (drafted change${optional}) ${field.label}: the person submits it on its form, or tells you to in their own message, and then you submit it with tools.tasks.update settle and personMessage`
   }
   return field satisfies never
 }
@@ -114,6 +115,94 @@ export function questionsAskedIn(input: {
     )
 }
 
+export function attemptAsksPersonQuestion(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly taskId: string
+  readonly attemptId: string
+}) {
+  return input.database.db
+    .select({ payloadJson: outerRequestTaskProjection.payloadJson })
+    .from(outerRequestTaskProjection)
+    .where(
+      and(
+        eq(outerRequestTaskProjection.attemptId, input.attemptId),
+        eq(outerRequestTaskProjection.taskId, input.taskId),
+        eq(outerRequestTaskProjection.status, "pending"),
+      ),
+    )
+    .all()
+    .pipe(
+      Effect.map((pending) =>
+        pending.some((row) => {
+          const payload = Option.getOrUndefined(decodePayload(row.payloadJson))
+          return (
+            payload !== undefined &&
+            questionOfPayload(payload) !== undefined &&
+            questionAskOfPayload(payload)?.to !== "parent"
+          )
+        }),
+      ),
+    )
+}
+
+type OpenTaskQuestion = {
+  readonly requestTaskId: string
+  readonly summary: string
+}
+
+export function openTaskQuestions(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly taskId: string
+}) {
+  return input.database.db
+    .select({
+      requestTaskId: outerRequestTaskProjection.requestTaskId,
+      kind: outerRequestTaskProjection.kind,
+      payloadJson: outerRequestTaskProjection.payloadJson,
+    })
+    .from(outerRequestTaskProjection)
+    .where(
+      and(
+        eq(outerRequestTaskProjection.taskId, input.taskId),
+        eq(outerRequestTaskProjection.status, "pending"),
+      ),
+    )
+    .orderBy(
+      asc(outerRequestTaskProjection.createdAt),
+      asc(outerRequestTaskProjection.requestTaskId),
+    )
+    .all()
+    .pipe(
+      Effect.map((rows) =>
+        rows.flatMap((row): ReadonlyArray<OpenTaskQuestion> => {
+          if (row.kind === "problem") return []
+          const payload = Option.getOrUndefined(decodePayload(row.payloadJson))
+          if (payload === undefined) return []
+          const question = questionOfPayload(payload)
+          if (question !== undefined) {
+            return [
+              {
+                requestTaskId: row.requestTaskId,
+                summary:
+                  question.title === undefined
+                    ? question.prompt
+                    : `${question.title}: ${question.prompt}`,
+              },
+            ]
+          }
+          if (isPasswordRequestPayload(payload)) {
+            const title =
+              typeof payload.title === "string" && payload.title !== ""
+                ? payload.title
+                : "password request"
+            return [{ requestTaskId: row.requestTaskId, summary: title }]
+          }
+          return []
+        }),
+      ),
+    )
+}
+
 export function asksItsCreatorToDecide(input: {
   readonly database: SqliteGatewayDatabaseService
   readonly task: Pick<TaskRecord, "taskId" | "lineage" | "returnTo">
@@ -123,24 +212,10 @@ export function asksItsCreatorToDecide(input: {
     const creator = input.task.returnTo?.taskId
     if (creator === undefined || creator === parentTaskIdOf(input.task))
       return false
-    const pending = yield* input.database.db
-      .select({ payloadJson: outerRequestTaskProjection.payloadJson })
-      .from(outerRequestTaskProjection)
-      .where(
-        and(
-          eq(outerRequestTaskProjection.attemptId, input.attemptId),
-          eq(outerRequestTaskProjection.taskId, input.task.taskId),
-          eq(outerRequestTaskProjection.status, "pending"),
-        ),
-      )
-      .all()
-    const asksThePerson = pending.some((row) => {
-      const payload = Option.getOrUndefined(decodePayload(row.payloadJson))
-      return (
-        payload !== undefined &&
-        questionOfPayload(payload) !== undefined &&
-        questionAskOfPayload(payload)?.to !== "parent"
-      )
+    const asksThePerson = yield* attemptAsksPersonQuestion({
+      database: input.database,
+      taskId: input.task.taskId,
+      attemptId: input.attemptId,
     })
     if (!asksThePerson) return false
     const creatorRow = yield* input.database.db

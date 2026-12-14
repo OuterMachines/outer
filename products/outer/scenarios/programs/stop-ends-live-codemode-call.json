@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "programs",
-    "shows": "A Pi session's first turn makes a codemode call whose script runs a short command, so the Task's place session has started what it keeps for its commands. Its second turn makes a codemode call whose script starts a command that sleeps far longer than the unit runs. Between the turns the Task's own process list holds its worker, and every process under it is the warm worker and what keeps it, such as the sandbox's own processes on Linux; every process the Gateway runs between the turns is noted too, the place session's command host among them. The call is live: the Task asks the model nothing further, the Task's process is the same worker, and a process under the Gateway is alive that was not there between the turns. The Task is then stopped. The Attempt ends stopped, no model request follows, within a bounded wait no process under the Gateway is left beyond those between the turns, the worker's processes all remain, and the Task stays open.",
+    "shows": "A Pi Task uses program_run to warm its command host, then starts a long command in a second turn. The same worker stays up, a new command process appears and the model receives no further request while it runs. Stopping the Task stops that Attempt and removes the command process. The original worker stays warm, the Task stays open and no model request follows.",
     "cannotAssert": "That the file the script writes exists: verify.effect refuses a file in an agent Task's folder, which is a link to its Folder. The command runs in the Task's place, whose processes are not the worker's: on this computer's sandbox the worker thinks on the manager computer and the command runs under the place's exec server, so the live call is shown by a process under the Gateway that was not there between the turns. The process list carries no command line, so that the process is the script's sleep is not asserted, and the command's own processes are gone by that same comparison, not by name. That comparison takes in the Gateway's own work too, such as removing a Space folder's versions no Task holds once folder work goes quiet, which may start around the Stop and runs to its end; so the command's processes being gone is waited for with a deadline, not read once, and a command that outlived the Stop would still fail it"
   },
   "requires": ["space", "harness"],
@@ -87,10 +87,7 @@
         "taskId": {
           "$binding": "cm-task"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
@@ -166,9 +163,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "code": "const command = 'true';\nif (typeof run === 'function') { await run(command) } else { await tools.bash({ command }) }\nconsole.log('ready')"
+              "source": "export default async function main() { await run('true'); return 'ready' }",
+              "yield_time_ms": 30000
             }
           }
         ]
@@ -191,8 +189,8 @@
           "$binding": "cm-task"
         },
         "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
+          "toolName": "mcp__outer__program_run",
+          "messageIncludes": ["status: completed", "ready"]
         },
         "timeoutMs": 20000
       },
@@ -355,10 +353,7 @@
         "taskId": {
           "$binding": "cm-task"
         },
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 20000
       },
       "retain": "/0/requestId",
@@ -403,9 +398,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "code": "const command = 'printf live > cm-live.txt; sleep 600';\nif (typeof run === 'function') { await run(command) } else { await tools.bash({ command }) }\nconsole.log('the call returned')"
+              "source": "export default async function main() { await run('printf live > cm-live.txt; sleep 600'); return 'the call returned' }",
+              "yield_time_ms": 30000
             }
           }
         ]
@@ -428,10 +424,7 @@
           "$binding": "cm-task"
         },
         "timeoutMs": 5000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "expectError": "deadline_exceeded",
       "assert": [
@@ -515,7 +508,7 @@
             }
           },
           "body": {
-            "reason": "Stop while the codemode call is live",
+            "reason": "Stop while the program_run call is live",
             "key": "cm-stop"
           }
         },
@@ -562,10 +555,7 @@
           "$binding": "cm-task"
         },
         "timeoutMs": 3000,
-        "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
-        }
+        "match": { "toolName": "mcp__outer__program_run" }
       },
       "expectError": "deadline_exceeded",
       "assert": [

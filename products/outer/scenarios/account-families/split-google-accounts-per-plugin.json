@@ -1,7 +1,7 @@
 {
   "id": "split-google-accounts-per-plugin",
-  "lane": "L1",
-  "budgetMs": 30000,
+  "lane": "L2",
+  "budgetMs": 75000,
   "prerequisites": [
     "one-google-sign-in-serves-gmail-and-calendar has completed in this environment",
     "The environment serves the Google stand-ins accounts.google.com, oauth2.googleapis.com, gmailmcp.googleapis.com and calendarmcp.googleapis.com"
@@ -10,7 +10,7 @@
     "suite": "account-families",
     "shows": "A second Google account, person-2@google.test, signed in from Calendar, joins the person's Google accounts, and Gmail lists both. Each plugin's account is its own setting in the Space: choosing person-1 for Gmail and person-2 for Calendar leaves the Space's settings showing Gmail on person-1 and Calendar on person-2, and a sandboxed Task's calls reach Gmail's server as person-1 and Calendar's as person-2, each token added at the proxy"
   },
-  "requires": ["space", "harness"],
+  "requires": ["space", "harness", "ga-calendar-heard"],
   "steps": [
     {
       "id": "gs-next",
@@ -309,9 +309,12 @@
         },
         "match": {
           "messageIncludes": ["[gs-task]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
-        "timeoutMs": 8000
+        "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -332,9 +335,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_gmail_search_threads({}))); text(JSON.stringify(await tools.mcp__outer__mcp_calendar_list_events({})))"
+              "source": "export default async function main() { return [await tools.gmail.search_threads({}), await tools.calendar.list_events({})] }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -363,7 +370,7 @@
             "calendar list_events as person-2@google.test"
           ]
         },
-        "timeoutMs": 8000
+        "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -371,6 +378,30 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "gmail search_threads as person-1@google.test"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "calendar list_events as person-2@google.test"
           }
         }
       ]
@@ -449,7 +480,7 @@
         "taskId": {
           "$binding": "gs-task"
         },
-        "timeoutMs": 6000
+        "timeoutMs": 10000
       },
       "retain": "/task/lifecycle",
       "assert": [

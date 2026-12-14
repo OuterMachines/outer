@@ -243,7 +243,7 @@
         },
         "match": {
           "messageIncludes": ["[kr-task]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -266,9 +266,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+              "source": "export default async function main() { let out; try { out = 'kp-called ' + JSON.stringify(await tools.kp.kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } return out }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -287,21 +288,27 @@
       "operation": "wait",
       "input": {
         "kind": "model",
-        "taskId": {
-          "$binding": "kr-task"
-        },
-        "match": {
-          "messageIncludes": ["calls-1 inits-1"]
-        },
+        "taskId": { "$binding": "kr-task" },
+        "match": { "messageIncludes": ["calls-1 inits-1"] },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
+        { "pointer": "", "expect": { "present": true } },
         {
-          "pointer": "",
-          "expect": {
-            "present": true
-          }
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "kp-called" }
+        }
+      ],
+      "capture": [
+        {
+          "as": "kr-server-process",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "kp-state pid-([0-9]+) calls-1 inits-1"
         }
       ]
     },
@@ -330,7 +337,7 @@
         },
         "match": {
           "messageIncludes": ["[kr-task]", "calls-1 inits-1"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 60000
       },
@@ -353,9 +360,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "let out; try { out = 'kp-called ' + JSON.stringify(await tools.mcp__outer__mcp_kp_kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } console.log(out)"
+              "source": "export default async function main() { let out; try { out = 'kp-called ' + JSON.stringify(await tools.kp.kp_state({})) } catch (error) { out = 'kp-refused ' + String(error && error.message) } return out }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -388,6 +396,26 @@
           "pointer": "",
           "expect": {
             "present": true
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/5/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/5/parts/0/text",
+          "expect": { "contains": "kp-called" }
+        },
+        {
+          "pointer": "/0/conversation/messages/5/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "kp-state pid-",
+                { "$binding": "kr-server-process" },
+                " calls-2 inits-1"
+              ]
+            }
           }
         }
       ]

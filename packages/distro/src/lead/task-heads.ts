@@ -22,53 +22,64 @@ type Progress = {
   processed: number
 }
 
-// A normal watch contains every Task record. A sparse snapshot or backfill entry
-// carries its previous Task revision, so a scattered suffix cannot pass for a prefix.
-export const taskProgressFor = (
-  database: Database,
-  owner: string,
-  tasks: ReadonlyArray<string>,
-) => {
-  if (tasks.length === 0) return Effect.succeed<Progress[]>([])
-  const values = sql.join(
-    tasks.map((task) => sql`(${task})`),
-    sql`,`,
-  )
-  return database.db
+const TASK_PROGRESS_YIELD_EVERY = 4
+
+const taskProgressOne = (database: Database, owner: string, task: string) =>
+  database.db
     .all<Progress>(sql`
-    with wanted(task) as (values ${values}),
-    coverage as (
-      select w.task, coalesce(m.head,0) as snapshotHead, m.chain as snapshotChain, coalesce(m.records,0) as expected,
+    with coverage as materialized (
+      select ${task} as task, coalesce(m.head,0) as snapshotHead, m.chain as snapshotChain, coalesce(m.records,0) as expected,
         coalesce(m.cut_revision,0) as cut
-      from wanted w left join ${outerLeadTaskHeads} m on m.owner=${owner} and m.task=w.task
+      from (select 1) left join ${outerLeadTaskHeads} m on m.owner=${owner} and m.task=${task}
     ),
-    receipts as (
-      select c.*, f.revision, f.chain, f.previous_task_revision as predecessor,
-        lag(f.revision,1,0) over(partition by c.task order by f.revision) as prior,
+    ordered as (
+      select f.revision, f.chain, f.previous_task_revision as predecessor,
+        lag(f.revision,1,0) over(order by f.revision) as prior,
         case when r.revision=f.revision and h.held_record_id is null then 1 else 0 end as applied
-      from coverage c join ${outerLeadFeed} f on f.owner=${owner} and f.task=c.task
+      from ${outerLeadFeed} f
       left join ${outerRecords} r on r.record_id=f.item_id
       left join ${outerJournalHolds} h on h.held_record_id=f.item_id
+      where f.owner=${owner} and f.task=${task}
     ),
     progress as (
-      select task, count(case when revision<=cut then 1 end) as present,
-        min(case when applied=0 or (revision<=cut and predecessor is null)
-          or (predecessor is not null and predecessor<>prior) then prior end) as beforeGap,
-        max(case when revision=snapshotHead and chain=snapshotChain then 1 else 0 end) as hasSnapshotHead,
-        max(case when revision<snapshotHead then revision else 0 end) as beforeSnapshotHead,
-        max(revision) as newest, sum(applied) as processed
-      from receipts group by task
+      select count(case when o.revision<=c.cut then 1 end) as present,
+        min(case when o.applied=0 or (o.revision<=c.cut and o.predecessor is null)
+          or (o.predecessor is not null and o.predecessor<>o.prior) then o.prior end) as beforeGap,
+        max(case when o.revision=c.snapshotHead and o.chain=c.snapshotChain then 1 else 0 end) as hasSnapshotHead,
+        max(case when o.revision<c.snapshotHead then o.revision else 0 end) as beforeSnapshotHead,
+        max(o.revision) as newest, sum(o.applied) as processed
+      from ordered o cross join coverage c
     )
     select c.task, max(c.snapshotHead, coalesce(p.newest,0)) as head,
       coalesce(p.processed,0) as processed,
       min(coalesce(p.beforeGap,p.newest,0),
-          case when p.present=c.expected and (c.cut=0 or p.hasSnapshotHead=1) then p.newest else coalesce(p.beforeSnapshotHead,0) end) as takenThrough
-    from coverage c left join progress p on p.task=c.task`)
-    .pipe(Effect.map((rows) => rows))
-}
+          case when p.newest is not null and p.present=c.expected and (c.cut=0 or p.hasSnapshotHead=1) then p.newest else coalesce(p.beforeSnapshotHead,0) end) as takenThrough
+    from coverage c cross join progress p`)
+    .pipe(Effect.map((rows) => rows[0]))
 
-// Called when a claim's on-demand catch-up timed out. Read only the named
-// Task, and report metadata without logging its signed records or their text.
+export const taskProgressFor = (
+  database: Database,
+  owner: string,
+  tasks: ReadonlyArray<string>,
+) =>
+  Effect.gen(function* () {
+    const rows: Array<Progress> = []
+    if (tasks.length === 0) return rows
+    for (let index = 0; index < tasks.length; index += 1) {
+      if (index > 0 && index % TASK_PROGRESS_YIELD_EVERY === 0)
+        yield* Effect.yieldNow
+      const task = tasks[index]
+      if (task === undefined) continue
+      const row = yield* taskProgressOne(database, owner, task)
+      if (row !== undefined) rows.push(row)
+    }
+    return rows
+  }).pipe(
+    Effect.withSpan("lead.task_heads.progress", {
+      attributes: { tasks: tasks.length },
+    }),
+  )
+
 export const explainTaskGap = (
   database: Database,
   owner: string,
@@ -127,39 +138,46 @@ export const taskTakenThrough = (
 
 const readOpenProgress = (database: Database, owner: string) =>
   Effect.gen(function* () {
-    // Seek to the next distinct Task in the (owner, task, revision) index.
-    // A single open Task may have many thousands of historical entries.
     const open = yield* database.db.all<{ task: string }>(sql`
       with recursive recorded(task) as (
         select min(task) from ${outerLeadFeed} where owner=${owner} and task is not null
         union all
         select (select min(f.task) from ${outerLeadFeed} f where f.owner=${owner} and f.task>recorded.task)
         from recorded where task is not null
-      )
-      select task from (
+      ),
+      candidates(task) as materialized (
         select task from recorded where task is not null
         union select task from ${outerLeadTaskHeads} where owner=${owner} and settled=0
-      ) where task not in (select task from ${outerLeadTaskHeads} where owner=${owner} and settled=1)
-        and task not in (select task from ${outerLeadFeed} where owner=${owner} and task is not null and ${leadSettledRow(outerLeadFeed)}
-           and exists (select 1 from ${outerRecords} r where r.record_id=${outerLeadFeed.itemId} and r.revision=${outerLeadFeed.revision} and r.state='confirmed'
-             and not exists (select 1 from ${outerJournalHolds} h where h.held_record_id=r.record_id)))
+      )
+      select c.task from candidates c
+      where not exists (
+        select 1 from ${outerLeadTaskHeads} m where m.owner=${owner} and m.settled=1 and m.task=c.task
+      )
+      and not exists (
+        select 1 from ${outerLeadFeed} f
+        where f.owner=${owner} and f.task=c.task and ${leadSettledRow(outerLeadFeed)}
+          and exists (
+            select 1 from ${outerRecords} r
+            where r.record_id=f.item_id and r.revision=f.revision and r.state='confirmed'
+              and not exists (select 1 from ${outerJournalHolds} h where h.held_record_id=r.record_id)
+          )
+      )
     `)
+    if (open.length > 0) yield* Effect.yieldNow
     const lag: Progress[] = []
-    for (let at = 0; at < open.length; at += 256) {
+    if (open.length > 0) {
       const progress = yield* taskProgressFor(
         database,
         owner,
-        open.slice(at, at + 256).map((r) => r.task),
+        open.map((r) => r.task),
       )
       for (const row of progress) if (row.takenThrough < row.head) lag.push(row)
     }
     const whole =
       lag.length === 0 && !(yield* legacyTaskHistoryMissing(database, owner))
     return { lag, whole }
-  })
+  }).pipe(Effect.withSpan("lead.task_heads.open_progress"))
 
-// Both the Computers page and the scheduler read this between feed changes.
-// The SQL uses raw CTEs, so name all of their table dependencies explicitly.
 const lagTables = new Set([
   getTableName(outerLeadFeed),
   getTableName(outerLeadBackfill),

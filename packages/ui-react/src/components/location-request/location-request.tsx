@@ -3,6 +3,7 @@ import { CardPagerHeading } from "#components/card-pager/card-pager"
 import type { ReactNode } from "react"
 import { styles } from "#components/config-draft-card/config-draft-card.stylex"
 import { styles as question } from "#components/question-card/question-card.stylex"
+import { useInDockedCard } from "#internal/presentation/docked-card"
 import { Icon } from "#components/icon/icon"
 import { RunningIcon } from "#icons/running/running"
 
@@ -16,6 +17,7 @@ export function LocationRequest({
   error,
   disabled,
   pending,
+  docked,
   onShare,
   onDeny,
   onOpenSettings,
@@ -28,18 +30,23 @@ export function LocationRequest({
   readonly error?: string
   readonly disabled: boolean
   readonly pending: boolean
+  /** Renders flush inside a Unified Card message footer without outer chrome. */
+  readonly docked?: boolean
   readonly onShare: () => void
   readonly onDeny: () => void
   readonly onOpenSettings?: () => void
   readonly children?: ReactNode
 }) {
+  const inDockedCard = useInDockedCard()
+  const isDocked = docked ?? inDockedCard
   const title = `Share your current location with ${requesterName}?`
   const done = answer === "shared" || answer === "answered"
   return (
     <section
-      {...stylex.props(question.card)}
+      {...stylex.props(question.card, isDocked && question.dockedCard)}
       aria-label={`${requesterName} requested your location`}
       aria-busy={pending || undefined}
+      data-outer-card-docked={isDocked ? "" : undefined}
     >
       <CardPagerHeading>
         {questionContent === undefined ? (
@@ -100,9 +107,11 @@ export function LocationRequest({
         )}
       </div>
       <div {...stylex.props(styles.footer)}>
-        <span {...stylex.props(styles.status)}>{children}</span>
+        {children === undefined ? null : (
+          <span {...stylex.props(styles.status)}>{children}</span>
+        )}
         {answer === undefined ? (
-          <>
+          <div {...stylex.props(styles.actions)}>
             {onOpenSettings === undefined ? null : (
               <button
                 type="button"
@@ -141,7 +150,7 @@ export function LocationRequest({
                 "Share location"
               )}
             </button>
-          </>
+          </div>
         ) : null}
       </div>
     </section>

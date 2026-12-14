@@ -4,6 +4,7 @@ import { Children, useState, type ReactNode } from "react"
 import { Icon } from "#components/icon/icon"
 import { RunningIcon } from "#icons/running/running"
 import { styles } from "#components/question-card/question-card.stylex"
+import { useInDockedCard } from "#internal/presentation/docked-card"
 
 export type QuestionCardAnswer =
   | { readonly kind: "choice"; readonly optionId: string }
@@ -52,7 +53,7 @@ export function QuestionCard({
   ownAnswer = false,
   answer,
   pending = false,
-  docked = false,
+  docked,
   onChoose,
   onAnswer,
   children,
@@ -69,6 +70,8 @@ export function QuestionCard({
   readonly onAnswer?: (text: string) => void
   readonly children?: ReactNode
 }) {
+  const inDockedCard = useInDockedCard()
+  const isDocked = docked ?? inDockedCard
   const [draft, setDraft] = useState("")
   const typed = draft.trim()
   const settled = answer !== undefined
@@ -86,11 +89,11 @@ export function QuestionCard({
   }
   return (
     <section
-      {...stylex.props(styles.card, docked && styles.dockedCard)}
+      {...stylex.props(styles.card, isDocked && styles.dockedCard)}
       aria-label={question}
       aria-busy={pending || undefined}
       data-outer-card="question"
-      data-outer-card-docked={docked ? "" : undefined}
+      data-outer-card-docked={isDocked ? "" : undefined}
     >
       <CardPagerHeading>
         {questionContent === undefined ? (

@@ -382,6 +382,36 @@
       ]
     },
     {
+      "id": "cs-code-mode",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "productPlugins.enable",
+        "input": {
+          "path": {
+            "pluginId": "code-mode"
+          },
+          "body": {
+            "schemaVersion": "outer.product-plugin-lifecycle.v1",
+            "commandId": "cs-code-mode",
+            "reason": "isolated scripted model scenario",
+            "occurredAt": "2026-10-12T00:00:00.000Z",
+            "space": {
+              "$binding": "cs-space"
+            }
+          }
+        },
+        "select": "/data/action"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
       "id": "cs-choice",
       "operation": "api.invoke",
       "input": {
@@ -491,6 +521,24 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "contains": "mcp__outer__program_run"
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "contains": "mcp__outer__program_resume"
           }
         }
       ]

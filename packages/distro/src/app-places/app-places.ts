@@ -455,7 +455,7 @@ function keptFileNote(input: {
   readonly contentAddress: string
   readonly described: string
 }) {
-  return `Kept as a file of this Task: ${input.contentAddress} (${input.described}); send_message attaches it as {task: "${input.taskId}", file: "${input.contentAddress}"}.`
+  return `Kept as a file of this Task: ${input.contentAddress} (${input.described}); tools.tasks.sendMessage attaches it as {task: "${input.taskId}", file: "${input.contentAddress}"}.`
 }
 
 type AppPlaceHostAction = Extract<
@@ -514,6 +514,7 @@ type AppPlacesApi = {
   readonly describe: (
     taskId: string,
     only?: string,
+    inventoryOnly?: boolean,
   ) => Effect.Effect<ReadonlyArray<PlaceDescription>>
   readonly closeTask: (taskId: string) => Effect.Effect<void>
   readonly inSpace: (input: {
@@ -1748,7 +1749,7 @@ export const appPlacesLayer = Layer.effect(
         ),
       )
 
-    const describe = (taskId: string, only?: string) =>
+    const describe = (taskId: string, only?: string, inventoryOnly = false) =>
       Effect.gen(function* () {
         const picked =
           only === undefined ? undefined : yield* pickPlace(taskId, only)
@@ -1767,28 +1768,29 @@ export const appPlacesLayer = Layer.effect(
             Effect.gen(function* () {
               const remote = place.computerId !== localComputer
               const away =
-                remote && Option.isSome(link)
+                !inventoryOnly && remote && Option.isSome(link)
                   ? yield* link.value.away(place.computerId)
                   : false
-              const listed = away
-                ? undefined
-                : yield* handleFor(place, personId, taskId).pipe(
-                    Effect.flatMap((handle) =>
-                      placesOf(handle, place.source.pluginId),
-                    ),
-                    Effect.map((places) =>
-                      places.find(
-                        (candidate) => candidate.placeId === place.placeId,
+              const listed =
+                inventoryOnly || away
+                  ? undefined
+                  : yield* handleFor(place, personId, taskId).pipe(
+                      Effect.flatMap((handle) =>
+                        placesOf(handle, place.source.pluginId),
                       ),
-                    ),
-                    Effect.timeoutOrElse({
-                      duration: remote
-                        ? APP_PLACE_REMOTE_DESCRIBE_WITHIN
-                        : APP_PLACE_LIST_WITHIN,
-                      orElse: () => Effect.succeed(undefined),
-                    }),
-                    Effect.orElseSucceed(() => undefined),
-                  )
+                      Effect.map((places) =>
+                        places.find(
+                          (candidate) => candidate.placeId === place.placeId,
+                        ),
+                      ),
+                      Effect.timeoutOrElse({
+                        duration: remote
+                          ? APP_PLACE_REMOTE_DESCRIBE_WITHIN
+                          : APP_PLACE_LIST_WITHIN,
+                        orElse: () => Effect.succeed(undefined),
+                      }),
+                      Effect.orElseSucceed(() => undefined),
+                    )
               const shown = listed?.name ?? place.placeId
               const running = listed?.state === "running"
               const usable =

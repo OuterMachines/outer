@@ -638,14 +638,16 @@ const openInNewContext = (
     yield* Effect.promise(() =>
       page.locator('button:has-text("Sign in")').click(),
     )
-    yield* Effect.promise(() =>
-      page.locator("input[name=username]").fill(signIn.userId),
-    )
+    const username = page.locator("input[name=username]")
+    yield* Effect.promise(() => username.click())
+    yield* Effect.promise(() => username.fill(signIn.userId))
     yield* Effect.promise(() =>
       page.locator("input[name=password]").fill(signIn.password),
     )
     const submitted = yield* Clock.currentTimeMillis
-    yield* Effect.promise(() => page.keyboard.press("Enter"))
+    yield* Effect.promise(() =>
+      page.locator("input[name=password]").press("Enter"),
+    )
     yield* checkpoint(
       scenario,
       name,

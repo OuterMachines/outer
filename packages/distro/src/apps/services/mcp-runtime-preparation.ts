@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { managedMcpServerDenial } from "@outer/gate/contracts/managed-policy"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { publishedCallablesForDynamicToolSource } from "#outer/apps/dynamic-tool-callables"
@@ -257,6 +258,10 @@ function mcpRuntimeConfigAndMissingSecrets(
       ownerPluginId: server.ownerPluginId,
       status: server.enabled ? "active" : "disabled",
     }
+    if (runsInPlace(server) && server.place === undefined && server.command)
+      config.commandRevision = createHash("sha256")
+        .update(canonicalJson([server.command, server.args]))
+        .digest("hex")
     if (server.place?.tools !== undefined) config.tools = server.place.tools
     if (server.place?.sourceVersion !== undefined)
       config.sourceVersion = server.place.sourceVersion

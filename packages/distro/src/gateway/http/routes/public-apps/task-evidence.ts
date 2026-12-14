@@ -1,3 +1,7 @@
+import {
+  sharedAppTranscript,
+  submitSharedAppTurn,
+} from "#outer/gateway/http/routes/public-apps/shared-room"
 import { decodeRequest } from "#outer/gateway/http/request-decode"
 import { ConversationReactionInputSchema } from "@outer/gate/contracts/message-send"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
@@ -769,6 +773,8 @@ function submitAppIntake(
       return ok(request, options, result, appIntakeResultHttpStatus(result))
     }
     const turn = decoded.turn
+    const shared = yield* submitSharedAppTurn(input, turn)
+    if (shared) return shared
     if (turn.to.kind === "task") {
       const namedTask = yield* routeNamedTask({
         named: "task",
@@ -998,12 +1004,17 @@ function appOwnedTaskRoute(
     authority: AppTaskAuthority,
     task: TaskView,
   ) => GatewayRouteResult,
+  readRemote?: typeof sharedAppTranscript,
 ): GatewayRouteHandler {
   return appTaskRoute((input, authority) => {
     const { options, request, url } = input
     return Effect.gen(function* () {
       const scopeError = assertScope(input, authority, scope)
       if (scopeError) return scopeError
+      if (readRemote) {
+        const remote = yield* readRemote(input, routeParameter(input, "taskId"))
+        if (remote) return remote
+      }
       const namedTask = yield* appNamedTask({
         authority,
         named: "task",
@@ -1086,6 +1097,7 @@ export const publicAppTaskEvidenceOperations = {
         taskId: task.taskId,
         reader: { kind: "person", personId: authority.personId },
       }),
+    sharedAppTranscript,
   ),
   "apps.appEvidence.list": appOwnedTaskRoute(
     "evidence.read",

@@ -1,5 +1,19 @@
 import { Schema } from "effect"
 
+export const TASK_FILE_IMAGE_PART = "TaskFileImagePart"
+export const TaskFileImagePartSchema = Schema.Struct({
+  type: Schema.Literal("image"),
+  data: Schema.String,
+  mimeType: Schema.String,
+}).annotate({ identifier: TASK_FILE_IMAGE_PART })
+
+export const StoredToolFileSchema = Schema.Struct({
+  type: Schema.Literal("file"),
+  path: Schema.NonEmptyString,
+  mimeType: Schema.NonEmptyString,
+  bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+
 export const StoredMessageFileSchema = Schema.Struct({
   name: Schema.NonEmptyString,
   mediaType: Schema.NonEmptyString,

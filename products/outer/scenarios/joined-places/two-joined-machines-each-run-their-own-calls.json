@@ -192,7 +192,7 @@
         },
         "match": {
           "messageIncludes": ["[jwa]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -216,7 +216,7 @@
         },
         "match": {
           "messageIncludes": ["[jwb]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -239,12 +239,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jwa-$(echo ran); pwd",
-              "place": {
-                "$binding": "js-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jwa-$(echo ran); pwd",
+                "place": { "$binding": "js-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -267,12 +269,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo jwb-$(echo ran); pwd",
-              "place": {
-                "$binding": "jw-place"
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo jwb-$(echo ran); pwd",
+                "place": { "$binding": "jw-place" }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

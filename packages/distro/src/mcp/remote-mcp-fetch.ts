@@ -1,3 +1,4 @@
+import { requestAddresses } from "#outer/egress/address-fallback"
 import https from "node:https"
 import { isIP } from "node:net"
 import {
@@ -63,19 +64,28 @@ function makeRemoteMcpFetch(input: {
       throw refused(`${url.protocol} is not HTTPS.`)
     const method = (init?.method ?? "GET").toUpperCase()
     const decision = await input.authorize(url, method)
-    const address = decision.destination.resolvedAddresses[0]?.address
-    if (decision.decision !== "allow" || address === undefined)
+    if (
+      decision.decision !== "allow" ||
+      !decision.destination.resolvedAddresses.length
+    )
       throw refused(decision.reason)
     const port = Number(url.port || 443)
-    const route = input.route({
-      address,
-      port,
-      resolvedFrom: decision.destination.hostname,
-    })
-    if (route.refused !== undefined) throw refused(route.refused)
+    const signal = init?.signal
+    signal?.throwIfAborted()
     const body = await requestBody(init)
-    return await new Promise<Response>((resolve, reject) => {
-      const signal = init?.signal ?? undefined
+    const plan = {
+      decision,
+      signal,
+      timeoutMilliseconds: REMOTE_MCP_CONNECT_TIMEOUT_MS,
+    }
+    return requestAddresses<Response>(plan, (attempt, resolve, reject) => {
+      signal?.throwIfAborted()
+      const route = input.route({
+        address: attempt.address,
+        port,
+        resolvedFrom: decision.destination.hostname,
+      })
+      if (route.refused !== undefined) throw refused(route.refused)
       const request = https.request({
         protocol: url.protocol,
         hostname: route.host,
@@ -88,20 +98,22 @@ function makeRemoteMcpFetch(input: {
       })
       const cleanupAbort = () => signal?.removeEventListener("abort", abort)
       const abort = () => request.destroy(signal?.reason ?? refused("aborted"))
-      if (signal?.aborted) {
-        abort()
-        return
-      }
       signal?.addEventListener("abort", abort, { once: true })
-      request.setTimeout(REMOTE_MCP_CONNECT_TIMEOUT_MS, () =>
-        request.destroy(refused("the connection timed out.")),
+      const deadline = setTimeout(
+        () => request.destroy(refused("the connection timed out.")),
+        attempt.timeoutMilliseconds,
       )
-      request.once("error", (cause) => {
+      request.once("close", () => {
+        clearTimeout(deadline)
+        cleanupAbort()
+      })
+      attempt.watch(request, (cause) => {
         cleanupAbort()
         reject(cause)
       })
       request.once("socket", (socket) => {
-        const send = () =>
+        const send = () => {
+          if (request.destroyed) return
           void input
             .accepted(
               decision,
@@ -109,17 +121,19 @@ function makeRemoteMcpFetch(input: {
             )
             .then(
               (accepted) => {
+                if (request.destroyed) return
                 if (!accepted) {
                   request.destroy(
                     refused("the connected peer is not the one resolved."),
                   )
                   return
                 }
-                request.setTimeout(0)
+                clearTimeout(deadline)
                 request.end(body)
               },
               (cause) => request.destroy(cause),
             )
+        }
         socket.once("secureConnect", send)
       })
       request.once("response", (response) => {

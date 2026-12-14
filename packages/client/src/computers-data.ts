@@ -2,6 +2,7 @@ import { channelDetailOf } from "#internal/computer-continuity"
 import type { ResourceObserverPublisher } from "@outer/constellation"
 import {
   ComputerLeadOrderResultSchema,
+  ComputerLeadTakeOverResultSchema,
   ComputerOfflineResultSchema,
 } from "@outer/gate/contracts/computer-lead"
 import {
@@ -98,7 +99,10 @@ export const ComputersCommandSchema = Schema.Union([
     kind: Schema.Literal("continuity"),
     taskId: Schema.optional(Schema.NonEmptyString),
   }),
-  Schema.Struct({ kind: Schema.Literal("read") }),
+  Schema.Struct({
+    kind: Schema.Literal("read"),
+    overviewOnly: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({
     kind: Schema.Literal("pair"),
     command: ComputersPairingCommandSchema,
@@ -202,8 +206,9 @@ export const makeComputersLayer = (
         }),
       )
       const semaphore = yield* Semaphore.make(1)
-      const subscribers = new Set<
-        ResourceObserverPublisher<ComputersRecordEncoded>
+      const subscribers = new Map<
+        ResourceObserverPublisher<ComputersRecordEncoded>,
+        boolean
       >()
       const request = (command: ComputersCommand) =>
         Effect.tryPromise(() => invoke(command)).pipe(
@@ -220,10 +225,18 @@ export const makeComputersLayer = (
         result.kind === "success"
           ? Effect.succeed(result.record)
           : Effect.fail(computersUnavailable("computers-unavailable"))
-      const publishLive = (record: ComputersRecordEncoded) =>
-        Effect.forEach(subscribers, (subscriber) => subscriber.live(record), {
-          discard: true,
-        })
+      const publishLive = (
+        record: ComputersRecordEncoded,
+        overviewOnly: boolean,
+      ) =>
+        Effect.forEach(
+          subscribers,
+          ([subscriber, overview]) =>
+            overviewOnly && !overview ? Effect.void : subscriber.live(record),
+          {
+            discard: true,
+          },
+        )
       let following = false
       const change = (
         command: ComputersCommand,
@@ -232,7 +245,12 @@ export const makeComputersLayer = (
           .withPermit(
             request(command).pipe(
               Effect.flatMap(recordOf),
-              Effect.tap((record) => publishLive(record)),
+              Effect.tap((record) =>
+                publishLive(
+                  record,
+                  command.kind === "read" && command.overviewOnly === true,
+                ),
+              ),
             ),
           )
           .pipe(Effect.tap(followWhileChecking))
@@ -289,7 +307,9 @@ export const makeComputersLayer = (
             for (;;) {
               const active =
                 current !== null &&
-                ((current.connection.channels?.length ?? 0) > 0 ||
+                ((current.connection.state !== "leading" &&
+                  current.connection.state !== "following") ||
+                  (current.connection.channels?.length ?? 0) > 0 ||
                   current.offline.some((grant) => grant.state === "pending") ||
                   (current.task?.waiting ?? 0) > 0 ||
                   current.task?.cancellationPending === true)
@@ -308,8 +328,9 @@ export const makeComputersLayer = (
               yield* publish.live(next)
             }
           }),
-        observe: ({ publish }) =>
+        observe: ({ publish, overviewOnly }) =>
           Effect.gen(function* () {
+            const read = { kind: "read" as const, overviewOnly }
             const changes = yield* Effect.acquireRelease(
               Queue.dropping<void>(1).pipe(
                 Effect.tap((watcher) =>
@@ -325,13 +346,13 @@ export const makeComputersLayer = (
             )
             yield* semaphore.withPermit(
               Effect.gen(function* () {
-                const record = yield* request({ kind: "read" }).pipe(
+                const record = yield* request(read).pipe(
                   Effect.flatMap(recordOf),
                 )
                 yield* publish.initial(record)
                 yield* followWhileChecking(record)
                 yield* publish.drain
-                subscribers.add(publish)
+                subscribers.set(publish, overviewOnly)
                 yield* Effect.addFinalizer(() =>
                   Effect.sync(() => {
                     subscribers.delete(publish)
@@ -342,7 +363,7 @@ export const makeComputersLayer = (
             yield* Queue.take(changes).pipe(
               Effect.andThen(Effect.sleep(CHANGES_SETTLE)),
               Effect.andThen(Queue.clear(changes)),
-              Effect.andThen(change({ kind: "read" }).pipe(Effect.ignore)),
+              Effect.andThen(change(read).pipe(Effect.ignore)),
               Effect.forever,
             )
           }),
@@ -353,7 +374,9 @@ export const makeComputersLayer = (
         pair: (command) =>
           changeToTheEnd({ kind: "pair", command }).pipe(
             Effect.tap(() =>
-              command._tag === "offline"
+              command._tag === "offline" ||
+              command._tag === "lead-order" ||
+              command._tag === "lead-take-over"
                 ? Effect.sync(wakeContinuity)
                 : Effect.void,
             ),
@@ -402,6 +425,7 @@ export const makeComputersLayer = (
 
 const computerPairPath = "/gateway/v1/computers/pair"
 const computerLeadPath = "/gateway/v1/computers/lead"
+const computerLeadTakeOverPath = "/gateway/v1/computers/lead/take-over"
 const appConnectionsPath = "/gateway/v1/internal/users/me/apps"
 const currentUserPath = "/gateway/v1/internal/users/me"
 const accessTokensPath = (userId: string) =>
@@ -931,24 +955,30 @@ export const makeComputersGatewayCommand = (input: {
       Effect.map((result) => result.user.id),
     )
 
-  const read = () =>
+  const readDetails = () =>
+    Effect.all(
+      {
+        outerNames: call(OUTER_NAMES_PATH, OuterNamesOnThisComputerSchema).pipe(
+          Effect.option,
+        ),
+        connections: call(
+          appConnectionsPath,
+          AppUserConnectionsListResultSchema,
+        ).pipe(Effect.map((result) => result.connections)),
+        signIns: currentUserId().pipe(
+          Effect.flatMap((userId) =>
+            call(accessTokensPath(userId), GatewayAccessTokensResultSchema),
+          ),
+        ),
+      },
+      { concurrency: "unbounded" },
+    )
+  const read = (overviewOnly = false) =>
     Effect.gen(function* () {
-      const { overview, connections, signIns, outerNames } = yield* Effect.all(
+      const { overview, details } = yield* Effect.all(
         {
           overview: call(computerPairPath, ComputerPairingOverviewSchema),
-          outerNames: call(
-            OUTER_NAMES_PATH,
-            OuterNamesOnThisComputerSchema,
-          ).pipe(Effect.option),
-          connections: call(
-            appConnectionsPath,
-            AppUserConnectionsListResultSchema,
-          ).pipe(Effect.map((result) => result.connections)),
-          signIns: currentUserId().pipe(
-            Effect.flatMap((userId) =>
-              call(accessTokensPath(userId), GatewayAccessTokensResultSchema),
-            ),
-          ),
+          details: overviewOnly ? Effect.succeed(undefined) : readDetails(),
         },
         { concurrency: "unbounded" },
       )
@@ -967,10 +997,11 @@ export const makeComputersGatewayCommand = (input: {
         })),
       ])
       const selfUpdate = releaseUpdateOf(overview.release, newest)
-      const options = yield* call(
-        networkOptionsPath(self),
-        NetworkOptionsViewSchema,
-      ).pipe(Effect.option)
+      const options = overviewOnly
+        ? Option.none()
+        : yield* call(networkOptionsPath(self), NetworkOptionsViewSchema).pipe(
+            Effect.option,
+          )
       const ownOptions = Option.getOrUndefined(options)
       const record: Types.Mutable<ComputersRecord> = {
         version: 1,
@@ -1007,21 +1038,28 @@ export const makeComputersGatewayCommand = (input: {
           if (outerName) row.outerName = `${outerName}.outer`
           return row
         }),
-        clients: [
-          ...connections
-            .filter(
-              (connection) =>
-                connection.pairedDevice && isLive(connection, now),
-            )
-            .map((connection) => phoneOf(connection, now)),
-          ...signIns.tokens
-            .filter((token) => isLive(token, now))
-            .map((token) =>
-              signInOf(token, token.id === signIns.currentTokenId, now),
-            ),
-        ]
-          .toSorted((left, right) => right.seen.localeCompare(left.seen))
-          .map((entry) => entry.client),
+        clients:
+          details === undefined
+            ? []
+            : [
+                ...details.connections
+                  .filter(
+                    (connection) =>
+                      connection.pairedDevice && isLive(connection, now),
+                  )
+                  .map((connection) => phoneOf(connection, now)),
+                ...details.signIns.tokens
+                  .filter((token) => isLive(token, now))
+                  .map((token) =>
+                    signInOf(
+                      token,
+                      token.id === details.signIns.currentTokenId,
+                      now,
+                    ),
+                  ),
+              ]
+                .toSorted((left, right) => right.seen.localeCompare(left.seen))
+                .map((entry) => entry.client),
         pairing: {
           address: overview.address,
           addresses: computerAddressesOf(overview, ownOptions),
@@ -1051,7 +1089,9 @@ export const makeComputersGatewayCommand = (input: {
           ),
         ),
       }
+      const outerNames = details?.outerNames
       if (
+        outerNames !== undefined &&
         Option.isSome(outerNames) &&
         outerNames.value.state !== "unavailable"
       ) {
@@ -1188,6 +1228,13 @@ export const makeComputersGatewayCommand = (input: {
         return call(computerLeadPath, ComputerLeadOrderResultSchema, "POST", {
           order: command.order,
         }).pipe(Effect.asVoid)
+      case "lead-take-over":
+        return call(
+          computerLeadTakeOverPath,
+          ComputerLeadTakeOverResultSchema,
+          "POST",
+          { mode: command.mode },
+        ).pipe(Effect.asVoid)
       case "offline":
         return call(
           "/gateway/v1/computers/offline",
@@ -1279,7 +1326,12 @@ export const makeComputersGatewayCommand = (input: {
         }
       }
       if (command.kind === "pair") yield* pair(command.command)
-      return { kind: "success" as const, record: yield* read() }
+      return {
+        kind: "success" as const,
+        record: yield* read(
+          command.kind === "read" && command.overviewOnly === true,
+        ),
+      }
     }).pipe(
       Effect.catch((failure) =>
         Effect.succeed({ kind: "failed" as const, failure }),

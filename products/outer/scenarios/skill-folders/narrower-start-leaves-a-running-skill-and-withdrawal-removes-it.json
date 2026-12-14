@@ -392,10 +392,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "outer-docs-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "outer-docs-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           },
           {
@@ -404,8 +408,12 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "checkout",
-              "folders": "all"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -448,13 +456,15 @@
         },
         "actions": [
           {
-            "tool": "read",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": {
-                "$binding": "outer-docs-path"
+              "source": "export default async function main(input) { return tools.workspace.read(input) }",
+              "input": {
+                "path": { "$binding": "outer-docs-path" },
+                "offset": 1,
+                "limit": 2000
               },
-              "offset": 1,
-              "limit": 2000
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -512,7 +522,7 @@
         {
           "as": "wide-place-header",
           "pointer": "/*/outputs/result",
-          "pattern": "^---\\n(name: outer-docs)"
+          "pattern": "^status: completed\\nexecution_id: [^\\n]+\\nresult:\\n\\{\\s+\"content\": \\[\\s+\\{\\s+\"type\": \"input_text\",\\s+\"text\": \"---\\\\n(name: outer-docs)\\\\n"
         }
       ],
       "assert": [
@@ -715,10 +725,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "outer-docs-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "outer-docs-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -869,10 +883,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "outer-docs-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "outer-docs-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1057,10 +1075,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "outer-docs-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "outer-docs-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           },
           {
@@ -1069,8 +1091,12 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "checkout",
-              "folders": "all"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1113,13 +1139,15 @@
         },
         "actions": [
           {
-            "tool": "read",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": {
-                "$binding": "outer-docs-path"
+              "source": "export default async function main(input) { return tools.workspace.read(input) }",
+              "input": {
+                "path": { "$binding": "outer-docs-path" },
+                "offset": 1,
+                "limit": 2000
               },
-              "offset": 1,
-              "limit": 2000
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1184,7 +1212,7 @@
         {
           "as": "late-read-refusal",
           "pointer": "/*/outputs/result",
-          "pattern": "(ENOENT)"
+          "pattern": "^status: failed\\nexecution_id: [^\\n]+\\nerror: tool_refused: (Workspace file not found)\\. Check the path and the active Place\\."
         }
       ],
       "retain": "/0/kind"

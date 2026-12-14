@@ -1,4 +1,7 @@
-import { FolderMergeAuthority } from "#outer/folders/folder-merge-authority"
+import {
+  FolderMergeAuthority,
+  JobFolderDecision,
+} from "#outer/folders/folder-merge-authority"
 import { Journal } from "#outer/journal/journal"
 import {
   folderHeadAdvancedKind,
@@ -84,7 +87,22 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
         "A sealed version is recorded only for the exact Task's root Task owner.",
       )
       const folder = yield* requireFolderRow(input.version.ref.folderId)
-      yield* recordTaskLineageVersion({
+      const decision = yield* Effect.serviceOption(JobFolderDecision)
+      if (Option.isSome(decision)) {
+        if (
+          decision.value.phase !== "stage" ||
+          decision.value.folderId !== input.version.ref.folderId ||
+          decision.value.taskId !== input.taskId
+        )
+          return yield* Effect.fail(
+            failure(
+              "folder_authorization_denied",
+              "The job's file is outside this Task's authorized change.",
+            ),
+          )
+        yield* decision.value.verify
+      }
+      const seal = recordTaskLineageVersion({
         database,
         owner: yield* spaceOwner(folder.spaceId),
         spaceId: folder.spaceId,
@@ -98,6 +116,14 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
         Effect.provideService(Crypto.Crypto, digestCrypto),
         Effect.mapError(folderStreamFailure),
       )
+      if (Option.isSome(decision)) {
+        yield* withSqliteTransaction(
+          seal.pipe(Effect.andThen(decision.value.record(input.version))),
+          database,
+        )
+        return yield* Effect.void
+      }
+      yield* seal
       return yield* Effect.void
     })
 
@@ -497,6 +523,25 @@ export function makeRepositoryMerges(scope: RepositoryFoldersScope) {
           if (canonical) {
             const authority = yield* Effect.serviceOption(FolderMergeAuthority)
             if (Option.isSome(authority)) yield* authority.value.inCommit
+            const decision = yield* Effect.serviceOption(JobFolderDecision)
+            if (Option.isSome(decision)) {
+              const job = decision.value
+              const [version] = settlement.operation.preparedVersions
+              if (
+                job.phase !== "merge" ||
+                job.taskId !== settlement.operation.taskRef.taskId ||
+                !version ||
+                settlement.operation.preparedVersions.length !== 1 ||
+                version.ref.folderId !== job.folderId
+              )
+                return yield* Effect.fail(
+                  failure(
+                    "folder_authorization_denied",
+                    "The job authorizes one approved Folder change.",
+                  ),
+                )
+              yield* job.record(version)
+            }
           }
           return completed
         }),

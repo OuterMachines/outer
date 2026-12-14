@@ -272,7 +272,7 @@ export function usePassword<E>(input: {
     if (placeId === undefined)
       return yield* refused(
         "invalid_request",
-        "This Task has no place in use to run the command in; name one with place.",
+        "This Task has no default Place to run the command in; name one with place.",
       )
     const place = yield* placeRefOf(places, taskId, placeId)
     const placeName = place.name

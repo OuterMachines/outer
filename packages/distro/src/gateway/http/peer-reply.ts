@@ -1,3 +1,4 @@
+import type { Effect, Schema } from "effect"
 import type { GatewayUnknownValue } from "@outer/gate"
 import {
   encodePeerMessage,
@@ -11,7 +12,7 @@ export function encodePeerReply<N extends PeerWireMessage>(
   name: N,
   reply: PeerWireType<N>,
   headers: Readonly<Record<string, string | undefined>>,
-) {
+): Effect.Effect<GatewayUnknownValue, Schema.SchemaError> {
   return encodePeerMessage(name)(reply, askedPeerProtocol(headers))
 }
 

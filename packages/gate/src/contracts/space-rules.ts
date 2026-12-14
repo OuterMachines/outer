@@ -9,6 +9,7 @@ import {
   SpaceToolServersOffSchema,
   SpaceVmCountSchema,
   SpaceVmDiskBytesSchema,
+  PlaceGpuIdSchema,
   SpaceVmSizeSchema,
 } from "@outer/gate/contracts/place-requirements"
 import { ExecutionNetworkPostureSchema } from "@outer/gate/contracts/execution-host"
@@ -16,7 +17,6 @@ import { SpaceExecutionDefaultsSchema } from "@outer/gate/contracts/execution-se
 import { ExecutionPreparationRecipesSchema } from "@outer/gate/contracts/effort"
 import { FolderInstructionsMaxBytesSchema } from "@outer/gate/contracts/folder-instructions"
 import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
-import { ManagerComputersSchema } from "@outer/gate/contracts/manager-computers"
 import {
   SpacePluginComputerSchema,
   SpacePluginGrantsSchema,
@@ -261,6 +261,7 @@ export const SpaceRulesPlaceSchema = Schema.Struct({
   placeId: PlaceIdSchema,
   computer: ComputerIdSchema,
   network: Schema.optional(ExecutionNetworkPostureSchema),
+  jobGpu: Schema.optional(PlaceGpuIdSchema),
   vmSize: Schema.optional(SpaceVmSizeSchema),
   vmDiskBytes: Schema.optional(SpaceVmDiskBytesSchema),
   vmCount: Schema.optional(SpaceVmCountSchema),
@@ -684,7 +685,6 @@ export const SpaceRulesSchema = Schema.Struct({
   avatar: Schema.optional(Schema.NullOr(Schema.String)),
   color: Schema.optional(Schema.NullOr(Schema.String)),
   places: Schema.optional(SpaceRulesPlacesSchema),
-  managerComputers: Schema.optional(ManagerComputersSchema),
   folders: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -802,6 +802,14 @@ const RecordedSpaceRulesJson = Schema.toCodecJson(
         Schema.withDecodingDefault(Effect.succeed([])),
       ),
       runtime: Schema.optional(RecordedSpaceRulesRuntimeSchema),
+      managerComputers: Schema.optional(Schema.Unknown),
+    }),
+  ).pipe(
+    Schema.decodeTo(Schema.toType(SpaceRulesSchema), {
+      decode: SchemaGetter.transform((recorded) =>
+        Struct.omit(recorded, ["managerComputers"]),
+      ),
+      encode: SchemaGetter.transform((rules) => rules),
     }),
   ),
 )

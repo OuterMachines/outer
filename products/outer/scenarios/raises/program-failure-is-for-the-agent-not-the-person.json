@@ -33,7 +33,7 @@
                 "executor": {
                   "kind": "program",
                   "language": "code_mode",
-                  "source": "await Promise.all(Array.from({ length: 140 }, () => tools.tool.tool.places({})));\nreturn 'done';\n"
+                  "source": "export default async function main() {\n  await Promise.all(Array.from({ length: 140 }, () => tools.places.list({})))\n  return \"done\"\n}"
                 },
                 "place": "local-computer-sandboxed"
               }
@@ -60,7 +60,8 @@
           "messageIncludes": [
             "\"Program words root\" raised a problem: A run of",
             "exceeded its tool-call limit of 128."
-          ]
+          ],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -71,6 +72,27 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
+        }
+      ],
+      "capture": [
+        {
+          "as": "pf-raise-id",
+          "pointer": "/0/conversation/messages/*/parts/*/text",
+          "pattern": "\"Program words root\" raised a problem[\\s\\S]*?call tools\\.tasks\\.raise with \\{\"raiseId\": \"(raise:[a-f0-9]{64})\""
         }
       ]
     },
@@ -125,10 +147,14 @@
         },
         "actions": [
           {
-            "tool": "raise",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "handled": true,
-              "note": "The script makes fewer calls now."
+              "source": "export default async function main(input) { return tools.tasks.raise(input) }",
+              "input": {
+                "handled": true,
+                "note": "The script makes fewer calls now."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -148,9 +174,19 @@
       "input": {
         "kind": "model",
         "match": {
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" },
           "messageIncludes": [
-            "Recorded that you handled it",
-            "\"Program words root\" raised a problem"
+            "\"Program words root\" raised a problem",
+            "status: completed",
+            {
+              "$concat": [
+                "result:\n{\n  \"raiseId\": \"",
+                {
+                  "$binding": "pf-raise-id"
+                },
+                "\",\n  \"handled\": true\n}"
+              ]
+            }
           ]
         },
         "timeoutMs": 8000

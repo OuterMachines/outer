@@ -1,3 +1,4 @@
+import type { CryoModulePlan } from "#cryo/module-plan"
 import type { CryoJsonObject } from "#cryo/json"
 import {
   CRYO_STATUS,
@@ -36,6 +37,7 @@ export type WorkerRequest =
       readonly id: number
       readonly kind: "initFromBytes"
       readonly snapshotBytes: Uint8Array
+      readonly moduleHostSha256?: string
       readonly maxConsoleBytes?: number
       readonly wasmPath?: string
       readonly interruptSab: SharedArrayBuffer
@@ -43,7 +45,7 @@ export type WorkerRequest =
   | {
       readonly id: number
       readonly kind: "eval"
-      readonly code: string
+      readonly code: string | CryoModulePlan
       readonly filename: string
     }
   | {
@@ -141,6 +143,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       case "initFromBytes": {
         const interruptFlag = new Int32Array(req.interruptSab)
         const restored = CryoWasmVm.fromBytes(req.snapshotBytes, {
+          moduleHostSha256: req.moduleHostSha256,
           maxConsoleBytes: req.maxConsoleBytes,
           wasmPath: req.wasmPath,
           interruptFlag,
@@ -157,7 +160,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
       case "eval": {
         if (!vm) throw new Error("Cryo worker VM not initialized")
-        vm.eval(req.code, req.filename)
+        if (typeof req.code === "string") vm.eval(req.code, req.filename)
+        else vm.evalModules(req.code)
         const res: WorkerResponse = {
           id: req.id,
           ok: true,

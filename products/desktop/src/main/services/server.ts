@@ -1,3 +1,4 @@
+import { desktopTraceEnvironment } from "@main/services/developer-settings"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -644,7 +645,14 @@ function runCompiledGatewayCommand(input: {
 }) {
   return (
     input.command === "start" ? ensurePortIsFree(input.port) : Effect.void
-  ).pipe(Effect.andThen(spawnCompiledGatewayCommand(input)))
+  ).pipe(
+    Effect.andThen(
+      input.command === "start" ? desktopTraceEnvironment : Effect.succeed({}),
+    ),
+    Effect.flatMap((tracing) =>
+      spawnCompiledGatewayCommand({ ...input, tracing }),
+    ),
+  )
 }
 
 const stopGatewayOnRestrictedPort = Effect.gen(function* () {
@@ -674,6 +682,7 @@ const stopGatewayOnRestrictedPort = Effect.gen(function* () {
 })
 
 function spawnCompiledGatewayCommand(input: {
+  readonly tracing: Readonly<Record<string, string | undefined>>
   readonly command: "start" | "stop"
   readonly restart?: boolean
   readonly executablePath: string
@@ -727,6 +736,7 @@ function spawnCompiledGatewayCommand(input: {
               OUTER_RUNTIME_ROOT: RUNTIME_ROOT,
               OUTER_COMPUTER_LOCAL_BRIDGE_SOCKET: COMPUTER_LOCAL_BRIDGE_SOCKET,
               OUTER_GATEWAY_PROFILE: process.env.OUTER_GATEWAY_PROFILE,
+              ...input.tracing,
               [LOCAL_BOOTSTRAP_SECRET_ENV]: input.localBootstrapSecret,
               ...(isLocalDesktopVersion(desktopApp.getVersion())
                 ? {
@@ -1241,7 +1251,7 @@ export namespace OuterServer {
   export const restoreAfterFailedUpdate = () =>
     Effect.tryPromise(() => server.reload()).pipe(Effect.asVoid)
 
-  export const restartForReleaseServer = () =>
+  export const restartForSettings = () =>
     desktopApp.isPackaged
       ? stopOwnedGateway.pipe(
           Effect.andThen(Effect.tryPromise(() => server.reload())),

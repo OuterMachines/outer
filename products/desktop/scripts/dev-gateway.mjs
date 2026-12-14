@@ -1,5 +1,10 @@
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
-import { Effect } from "effect"
+import {
+  gatewayTraceSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
+import { Effect, FileSystem, Schema } from "effect"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import { StoredDeveloperSettingsSchema } from "@outer/client/desktop-shell-contract"
 import { spawn } from "@outer/process-environment/native"
 import path from "node:path"
 import {
@@ -13,12 +18,46 @@ import {
 import { createStartupProgressCoordinator } from "./startup-progress.mjs"
 import { prepareDesktopRuntimeRelease } from "./dev-runtime-release.mjs"
 
-const childEnvironment = (environment) =>
+const readTraceSettings = (dev) =>
+  Effect.gen(function* () {
+    const launch = gatewayTraceSettings(dev.environment)
+    if (
+      Object.keys(launch).length > 0 ||
+      dev.environment.OUTER_TRACE_ENVIRONMENT === "true"
+    )
+      return launch
+    const fs = yield* FileSystem.FileSystem
+    const source = yield* fs.readFileString(
+      path.join(dev.stateRoot, "settings.json"),
+    )
+    const { developer } = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        Schema.Struct({ developer: StoredDeveloperSettingsSchema }),
+      ),
+    )(source)
+    if (
+      !developer.enabled ||
+      !developer.exportTraces ||
+      developer.encryptedToken
+    )
+      return {}
+    return {
+      OUTER_TRACE_SCOPE: developer.traceScope ?? "agents",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: developer.endpoint,
+      OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: developer.protocol,
+    }
+  }).pipe(
+    Effect.provide(NodeFileSystem.layer),
+    Effect.orElseSucceed(() => ({})),
+  )
+
+const childEnvironment = (environment, tracing = {}) =>
   Effect.runSync(
     makeHostProcessEnvironment({
       purpose: "desktop_development",
       managedPlatform: environment,
       launchDeclaration: {
+        ...tracing,
         BUN_JSC_forceMiniVMMode: environment.BUN_JSC_forceMiniVMMode,
         OUTER_CLI_STATE_DIR: environment.OUTER_CLI_STATE_DIR,
         OUTER_DESKTOP_STATE_ROOT: environment.OUTER_DESKTOP_STATE_ROOT,
@@ -68,6 +107,7 @@ try {
 startupProgress.publish("launching_desktop")
 
 try {
+  const tracing = await Effect.runPromise(readTraceSettings(dev))
   let gateway
   if (process.env.OUTER_DESKTOP_BACKEND_MODE === "staged") {
     const releaseRoot = dev.environment.OUTER_GATEWAY_EXECUTABLE_RELEASE_ROOT
@@ -92,7 +132,11 @@ try {
         "outer",
       ),
       ["run-gateway"],
-      { cwd: repoRoot, stdio: "inherit", env: childEnvironment(environment) },
+      {
+        cwd: repoRoot,
+        stdio: "inherit",
+        env: childEnvironment(environment, tracing),
+      },
     )
   } else {
     const releaseRoot = await prepareDesktopRuntimeRelease({
@@ -136,7 +180,7 @@ try {
       {
         cwd: repoRoot,
         stdio: "inherit",
-        env: childEnvironment(prepareEnvironment),
+        env: childEnvironment(prepareEnvironment, tracing),
       },
     )
   }

@@ -65,8 +65,17 @@ const ProvisionsSchema = Schema.Struct({
             }),
           ),
           source: Schema.Struct({
+            kind: Schema.optional(Schema.String),
             url: Schema.optional(Schema.String),
             bytes: Schema.optional(Schema.Number),
+            objects: Schema.optional(
+              Schema.Array(
+                Schema.Struct({
+                  url: Schema.String,
+                  bytes: Schema.Int.check(Schema.isGreaterThan(0)),
+                }),
+              ),
+            ),
           }),
         }),
       ),
@@ -150,7 +159,7 @@ const driver = (input: {
         ],
         {
           environmentProjection: yield* makeHostProcessEnvironment({
-            purpose: "client_acceptance",
+            purpose: "outer_cli_acceptance",
             managedPlatform: process.env,
             launchDeclaration: input.environment,
           }),
@@ -177,7 +186,26 @@ const rangeStart = (range: string | undefined) => {
   return match?.[1] === undefined ? 0 : Number(match[1])
 }
 
-const serveFeed = (root: string, cutPath: string) =>
+const interruptedDownload = (
+  files: ReadonlyArray<{ readonly url: string; readonly bytes: number }>,
+) => {
+  const total = files.reduce((sum, file) => sum + file.bytes, 0)
+  const at = Math.min(
+    total - 1,
+    Math.floor((total * CUT_FRACTION) / MEGABYTE) * MEGABYTE + 100_000,
+  )
+  let previous = 0
+  for (const file of files) {
+    if (previous + file.bytes > at && file.bytes > 1) {
+      const cutAt = Math.max(1, at - previous)
+      return { url: file.url, cutAt, received: previous + cutAt, total }
+    }
+    previous += file.bytes
+  }
+  return undefined
+}
+
+const serveFeed = (root: string, cutPath: string, cutAt: number) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -198,9 +226,6 @@ const serveFeed = (root: string, cutPath: string) =>
             },
           })
         }
-        const rawCut =
-          Math.floor((size * CUT_FRACTION) / MEGABYTE) * MEGABYTE + 100_000
-        const cutAt = Math.min(Math.max(1, size - 1), Math.max(1, rawCut))
         const earlier = yield* Ref.modify(served, (list) => {
           const index = list.length
           const entry: ServedArchive =
@@ -371,34 +396,38 @@ const main = Effect.gen(function* () {
       path.join(feedRoot, "runtime-packs/provisions.json"),
     ),
   )
-  const linuxPack = provisions.provisions
+  const sources = provisions.provisions
     .filter(
-      (provision) =>
-        provision.packId === "outer.apple-virtualization.linux" &&
-        provision.revoked !== true,
+      (p) =>
+        p.packId === "outer.apple-virtualization.linux" && p.revoked !== true,
     )
-    .flatMap((provision) =>
-      provision.managedTargets
-        .filter(
-          (entry) =>
-            (entry.target === undefined ||
-              (entry.target.platform === "darwin" &&
-                entry.target.architecture === "arm64")) &&
-            entry.source.url !== undefined &&
-            entry.source.bytes !== undefined,
-        )
-        .map((entry) => entry.source),
+    .flatMap((p) => p.managedTargets)
+    .filter(
+      ({ target }) =>
+        target === undefined ||
+        (target.platform === "darwin" && target.architecture === "arm64"),
     )
-    .at(0)
-  if (linuxPack?.bytes === undefined || linuxPack.url === undefined)
+    .map(({ source }) => source)
+  const objects = sources.find(
+    (source) => source.kind === "https-objects",
+  )?.objects
+  const archive = sources.find(
+    (source) =>
+      source.kind === "https-archive" ||
+      (source.kind === undefined && source.url !== undefined),
+  )
+  const transfer = interruptedDownload(
+    objects ??
+      (archive?.bytes !== undefined && archive.url !== undefined
+        ? [{ url: archive.url, bytes: archive.bytes }]
+        : []),
+  )
+  if (transfer === undefined)
     return yield* Effect.fail(
-      new Error("The packs hold no Apple Linux VM pack with a size."),
+      new Error("The packs hold no Apple Linux VM download with a size."),
     )
-  const packBytes = linuxPack.bytes
-  const rawCut =
-    Math.floor((packBytes * CUT_FRACTION) / MEGABYTE) * MEGABYTE + 100_000
-  const cutAt = Math.min(Math.max(1, packBytes - 1), Math.max(1, rawCut))
-  const dropped = `The connection dropped at ${Math.round(cutAt / MEGABYTE)} MB of ${Math.round(packBytes / MEGABYTE)} MB. Outer keeps trying and goes on from there when it is back.`
+  const { cutAt, received, total } = transfer
+  const dropped = `The connection dropped at ${Math.round(received / MEGABYTE)} MB of ${Math.round(total / MEGABYTE)} MB. Outer keeps trying and goes on from there when it is back.`
 
   const releaseRoot = Option.isSome(flag("--release-root"))
     ? path.resolve(Option.getOrThrow(flag("--release-root")))
@@ -414,12 +443,13 @@ const main = Effect.gen(function* () {
         .at(-1) ?? "")
 
   const normalizedRelative = path
-    .normalize(linuxPack.url.replace(/^\/+/u, ""))
+    .normalize(transfer.url.replace(/^\/+/u, ""))
     .replaceAll("\\", "/")
     .replace(/^\.\//u, "")
   const feed = yield* serveFeed(
     feedRoot,
     `/runtime-packs/${normalizedRelative}`,
+    cutAt,
   )
   const harness = yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(HarnessSchema),
@@ -523,8 +553,8 @@ const main = Effect.gen(function* () {
     )
     yield* Effect.log(
       resumed === undefined
-        ? "The feed never served the archive from where the cut left it."
-        : `The feed served the rest of the archive from byte ${resumed.from}, after cutting it at byte ${cutAt}.`,
+        ? "The feed never resumed the interrupted download."
+        : `The feed served the rest of the file from byte ${resumed.from}, after cutting it at byte ${cutAt}.`,
     )
     return result?.status === "passed" && resumed !== undefined
   }).pipe(

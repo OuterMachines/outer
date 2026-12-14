@@ -1,4 +1,8 @@
 import {
+  currentDynamicEntries,
+  renamedDynamicAddress,
+} from "#outer/apps/dynamic-tool-identity"
+import {
   type AdvertisedCallable,
   type AttemptCallableRosterCommitment,
   type CallableSourceRef,
@@ -38,14 +42,29 @@ export function reconcileCallableAdmission(input: {
 }): Effect.Effect<CallableAdmissionReconciliation, CallableAdmissionError> {
   return Effect.gen(function* () {
     const key = sourceKey(input.source)
+    const dynamic = input.source.group === "mcp" || input.source.group === "app"
+    const entries = dynamic
+      ? currentDynamicEntries(input.policy.entries)
+      : input.policy.entries
+    const existingByAddress = new Map(
+      entries.map((entry) => [entry.address, entry]),
+    )
+    const replaced = new Set<string>()
     const seenAddresses = new Set<string>()
     for (const callable of input.advertised) {
-      const existing = input.policy.entries.find(
-        (entry) => entry.address === callable.address,
-      )
+      const existing = existingByAddress.get(callable.address)
+      if (
+        existing &&
+        existing.source.group === input.source.group &&
+        renamedDynamicAddress(existing)
+      ) {
+        replaced.add(existing.address)
+      }
       if (
         seenAddresses.has(callable.address) ||
-        (existing !== undefined && sourceKey(existing.source) !== key)
+        (existing !== undefined &&
+          sourceKey(existing.source) !== key &&
+          !replaced.has(existing.address))
       ) {
         return yield* new CallableAdmissionError({
           code: "address_collision",
@@ -66,15 +85,13 @@ export function reconcileCallableAdmission(input: {
     const seeded = input.policy.seededSources.find(
       (seed) => sourceKey(seed) === key,
     )
-    const existingByAddress = new Map(
-      input.policy.entries.map((entry) => [entry.address, entry] as const),
-    )
     const advertisedAddresses = new Set(
       input.advertised.map((callable) => callable.address),
     )
     const nextEntries: Array<SpaceCallableAdmissionEntry> = []
 
-    for (const entry of input.policy.entries) {
+    for (const entry of entries) {
+      if (replaced.has(entry.address)) continue
       if (sourceKey(entry.source) !== key) {
         nextEntries.push(entry)
         continue
@@ -272,12 +289,46 @@ export function programOperationsOf(
   ]
 }
 
+const maxDeferredServerTools = 64
+
+function compactServerTools(
+  callables: readonly RosterCallable[],
+): readonly RosterCallable[] {
+  const usesDefaultSearch = (entry: RosterCallable) =>
+    entry.effectiveExposure === "search" &&
+    entry.exposure === undefined &&
+    !entry.required &&
+    (entry.source.group === "mcp" || entry.source.group === "api")
+  const counts = new Map<string, number>()
+  let total = 0
+  for (const entry of callables) {
+    if (!usesDefaultSearch(entry)) continue
+    const key = sourceKey(entry.source)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+    total++
+  }
+  if (total <= maxDeferredServerTools) return callables
+  const programOnly = new Set<string>()
+  for (const [key, count] of [...counts].sort(
+    ([a, n], [b, m]) => m - n || (a < b ? -1 : a > b ? 1 : 0),
+  )) {
+    programOnly.add(key)
+    total -= count
+    if (total <= maxDeferredServerTools) break
+  }
+  return callables.map((entry) =>
+    usesDefaultSearch(entry) && programOnly.has(sourceKey(entry.source))
+      ? { ...entry, effectiveExposure: "code_mode" }
+      : entry,
+  )
+}
+
 function effectiveCallableRoster(input: {
   readonly policy: SpaceCallableAdmissionPolicy
   readonly processorId: string
   readonly codeMode: boolean
   readonly defersTools?: boolean
-  readonly ownCodeMode?: boolean
+  readonly programSurface: boolean
   readonly taskTools?: ReadonlyArray<string> | undefined
   readonly nativeToolsNotHeld?: ReadonlyArray<string> | undefined
 }): Effect.Effect<EffectiveCallableRoster, CallableAdmissionError> {
@@ -303,11 +354,12 @@ function effectiveCallableRoster(input: {
           codeMode: input.codeMode,
           defersTools: input.defersTools === true,
         })
+        const insideProgram =
+          input.programSurface && entry.source.group !== "processor_native"
+        const deferred =
+          admitted === "search" && input.codeMode && input.defersTools !== true
         const exposure =
-          admitted === "search" &&
-          input.codeMode &&
-          input.defersTools !== true &&
-          input.ownCodeMode !== true
+          admitted !== "off" && (insideProgram || deferred)
             ? "code_mode"
             : admitted
         if (exposure === "off" || (!input.codeMode && exposure === "code_mode"))
@@ -318,7 +370,10 @@ function effectiveCallableRoster(input: {
     return {
       processorId: input.processorId,
       callables: withoutImageToolsBesideHarnesses({
-        callables,
+        callables:
+          !input.programSurface && input.codeMode && input.defersTools
+            ? compactServerTools(callables)
+            : callables,
         nativeToolsNotHeld: input.nativeToolsNotHeld ?? [],
       }),
     }
@@ -369,7 +424,7 @@ export function commitExecutionSelectionCallableRoster(input: {
   readonly nativeManifestDigest: string | null
   readonly codeMode: boolean
   readonly defersTools?: boolean
-  readonly ownCodeMode?: boolean
+  readonly programSurface: boolean
   readonly taskTools?: ReadonlyArray<string>
   readonly nativeToolsNotHeld?: ReadonlyArray<string>
 }): Effect.Effect<AttemptCallableRosterCommitment, CallableAdmissionError> {
@@ -379,7 +434,7 @@ export function commitExecutionSelectionCallableRoster(input: {
       processorId: input.selection.execution.processorId,
       codeMode: input.codeMode,
       defersTools: input.defersTools === true,
-      ownCodeMode: input.ownCodeMode === true,
+      programSurface: input.programSurface,
       taskTools: input.taskTools,
       nativeToolsNotHeld: input.nativeToolsNotHeld,
     })

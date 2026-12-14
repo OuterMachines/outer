@@ -28,6 +28,7 @@ import {
 } from "#outer/execution-host/command-permissions"
 import {
   changesWork,
+  commandTransferOperation,
   copiedTaskRelease,
 } from "#outer/execution-host/places-peer-link"
 import { TaskPlaces } from "#outer/execution-host/task-places"
@@ -205,7 +206,9 @@ export function answerPlaceFromPeer(input: {
       !closingConfirmedBirth &&
       (approved !== undefined || changes || action.kind === "tools")
         ? yield* claimRefusal({
-            exact: approved !== undefined,
+            exact:
+              approved !== undefined ||
+              commandTransferOperation(action) !== undefined,
             endingFor:
               action.kind === "close" && action.settled
                 ? input.personId

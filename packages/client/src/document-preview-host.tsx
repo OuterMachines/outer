@@ -6,6 +6,7 @@ import {
   DiffFileNote,
   DiffFilePlaceholder,
   DocumentPreview,
+  type DocumentPreviewComment,
   type DocumentPreviewImage,
   type DocumentPreviewThread,
   type DocumentPreviewVideo,
@@ -177,6 +178,7 @@ export function DocumentPreviewHost({
   thread,
   defaultThreadOpen,
   onClose,
+  onComment,
   origin,
 }: {
   readonly attachment: SpaceThreadAttachment
@@ -185,6 +187,7 @@ export function DocumentPreviewHost({
   readonly thread?: DocumentPreviewThread
   readonly defaultThreadOpen?: boolean
   readonly onClose: () => void
+  readonly onComment?: (comment: DocumentPreviewComment) => void
   readonly origin?: HTMLElement
 }) {
   const [storedFile, setStoredFile] = useState<LoadedStoredFile>()
@@ -453,6 +456,7 @@ export function DocumentPreviewHost({
         onClose={onClose}
         origin={origin}
         onDownload={onDownload}
+        onComment={onComment}
       />
       {stored !== undefined && downloads > saved ? (
         <StoredFileDownload

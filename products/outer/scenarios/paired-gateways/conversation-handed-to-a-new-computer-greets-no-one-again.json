@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "paired-gateways",
-    "shows": "A person talks to their conversation on first and selects second as the preferred manager. Once the conversation rests, the next message reaches the same conversation on second, which has never started the Space. The person receives only the original greeting.",
+    "shows": "A person talks to their conversation on first and selects second as the lead computer. Once the conversation rests, the next message reaches the same conversation on second, which has never started the Space. The person receives only the original greeting.",
     "guards": "On 2026-12-05 a computer that started a Space for the first time greeted its conversation again whatever turns it had taken on another computer, so with the conversation moved to second the person's next message, a Linq text among them, waited behind a second greeting",
     "order": "the last unit: it finishes the person's setup and leaves the conversation on second"
   },
@@ -345,29 +345,15 @@
       "id": "ng-second-leads",
       "operation": "api.invoke",
       "input": {
-        "operationId": "users.me.spaces.moduleMutations.apply",
+        "operationId": "computers.lead.order.set",
         "input": {
-          "path": {
-            "spaceSlug": "scenarios"
-          },
           "body": {
-            "mutations": [
+            "order": [
               {
-                "type": "runtime.managerComputers.set",
-                "managerComputers": [
-                  {
-                    "kind": "computer",
-                    "computer": {
-                      "$binding": "paired-second-computer"
-                    }
-                  },
-                  {
-                    "kind": "computer",
-                    "computer": {
-                      "$binding": "paired-first-computer"
-                    }
-                  }
-                ]
+                "$binding": "paired-second-computer"
+              },
+              {
+                "$binding": "paired-first-computer"
               }
             ]
           }
@@ -379,6 +365,62 @@
           "pointer": "",
           "expect": {
             "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-second-is-lead",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ng-first-follows",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
           }
         }
       ]

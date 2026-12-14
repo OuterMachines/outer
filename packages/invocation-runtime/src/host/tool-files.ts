@@ -1,3 +1,4 @@
+import type { StoredToolFileSchema } from "@outer/gate/contracts/task-files"
 import { MESSAGE_FILES_DIRECTORY } from "@outer/gate/contracts/message-send"
 import {
   TOOL_RESULT_IMAGE_MAX_BYTES,
@@ -16,6 +17,7 @@ import * as Base64 from "effect/encoding/Base64"
 import * as Hex from "effect/encoding/Hex"
 import * as NodeCrypto from "@outer/utils/node-crypto"
 import * as BunServices from "@outer/utils/bun-services"
+import { sniffSupportedImageMime } from "@outer/utils/media"
 
 const EXTENSION_OF_MEDIA_TYPE = new Map([
   ["image/png", "png"],
@@ -40,9 +42,9 @@ const STORED_FILE_NAME =
 const TOOL_FILES_FOLDER = "tool-files"
 const TOOL_FILES_KEPT_BYTES = 67_108_864
 const TOOL_FILES_KEPT = 256
-const PROMPT_IMAGE_MAX_SIDE = 2000
+const PROMPT_IMAGE_MAX_SIDE = 1568
 export const GLANCE_IMAGE_MAX_SIDE = 512
-const PROMPT_IMAGE_MAX_PATCHES = 2500
+const PROMPT_IMAGE_MAX_PATCHES = 1500
 const PROMPT_IMAGE_PATCH = 32
 const PROMPT_FORMATS = {
   jpeg: { mimeType: "image/jpeg", extension: "jpg" },
@@ -64,12 +66,7 @@ const GLANCE_FORM: PromptForm = {
   suffix: "glance",
 }
 
-export type ToolFile = {
-  readonly type: "file"
-  readonly path: string
-  readonly mimeType: string
-  readonly bytes: number
-}
+export type ToolFile = Schema.Schema.Type<typeof StoredToolFileSchema>
 
 export type ImageSize = { readonly width: number; readonly height: number }
 
@@ -80,11 +77,29 @@ export type PromptImage = {
   readonly shown: ImageSize
 }
 
+export type SaveProgramImageResult =
+  | { readonly ok: true; readonly file: ToolFile }
+  | { readonly ok: false; readonly message: string }
+
+export type ProgramImageMetadata = {
+  readonly sourcePath: string
+  readonly originalMimeType: string
+  readonly originalBytes: number
+  readonly source?: ImageSize
+  readonly shown?: ImageSize
+}
+
 export type ToolFileStore = {
   readonly save: (input: {
     readonly base64: string
     readonly mimeType: string
   }) => Promise<ToolFile | undefined>
+  readonly saveProgramImage: (input: {
+    readonly bytes: Uint8Array
+    readonly mimeType: string
+    readonly sourcePath: string
+  }) => Promise<SaveProgramImageResult>
+  readonly programImageInfo: (path: string) => ProgramImageMetadata | undefined
   readonly describe: (path: string) => Promise<ToolFile | undefined>
   readonly prepareImage: (file: ToolFile) => Promise<PromptImage | undefined>
   readonly prepareAttachedImage: (input: {
@@ -321,49 +336,7 @@ export function keepOwnFiles(
 }
 
 function matchesImageMagic(mimeType: string, bytes: Uint8Array): boolean {
-  switch (mimeType) {
-    case "image/png":
-      return (
-        bytes.length >= 8 &&
-        bytes[0] === 0x89 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x4e &&
-        bytes[3] === 0x47 &&
-        bytes[4] === 0x0d &&
-        bytes[5] === 0x0a &&
-        bytes[6] === 0x1a &&
-        bytes[7] === 0x0a
-      )
-    case "image/jpeg":
-      return (
-        bytes.length >= 3 &&
-        bytes[0] === 0xff &&
-        bytes[1] === 0xd8 &&
-        bytes[2] === 0xff
-      )
-    case "image/gif":
-      return (
-        bytes.length >= 6 &&
-        bytes[0] === 0x47 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x38
-      )
-    case "image/webp":
-      return (
-        bytes.length >= 12 &&
-        bytes[0] === 0x52 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x46 &&
-        bytes[8] === 0x57 &&
-        bytes[9] === 0x45 &&
-        bytes[10] === 0x42 &&
-        bytes[11] === 0x50
-      )
-    default:
-      return false
-  }
+  return sniffSupportedImageMime(bytes) === mimeType
 }
 
 export function makeToolFileStore(input: {
@@ -494,44 +467,124 @@ export function makeToolFileStore(input: {
             shown: plan.shown,
           }
     })
+  const programImages = new Map<string, ProgramImageMetadata>()
+  const rememberProgramImage = (key: string, info: ProgramImageMetadata) => {
+    if (programImages.size >= TOOL_FILES_KEPT && !programImages.has(key)) {
+      const oldest = programImages.keys().next().value
+      if (oldest !== undefined) programImages.delete(oldest)
+    }
+    programImages.set(key, info)
+  }
+  const saveBytes = (bytes: Uint8Array, rawMimeType: string) =>
+    Effect.gen(function* () {
+      const mimeType = rawMimeType.trim().toLowerCase()
+      if (mimeType.length === 0) return undefined
+      const digest = yield* (yield* Crypto.Crypto).digest("SHA-256", bytes)
+      const extension = EXTENSION_OF_MEDIA_TYPE.get(mimeType) ?? "bin"
+      const fileSystem = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* folderNow
+      const stored = path.join(directory, `${Hex.encode(digest)}.${extension}`)
+      yield* fileSystem.makeDirectory(directory, { recursive: true })
+      const written = `${stored}.${crypto.randomUUID()}.writing`
+      yield* Effect.gen(function* () {
+        yield* fileSystem.writeFile(written, bytes)
+        yield* fileSystem.rename(written, stored)
+      }).pipe(
+        Effect.onError(() =>
+          fileSystem.remove(written, { force: true }).pipe(Effect.ignore),
+        ),
+      )
+      yield* keepNewest(directory, stored).pipe(Effect.ignore)
+      return {
+        type: "file" as const,
+        path: yield* toldOf(stored),
+        mimeType,
+        bytes: bytes.byteLength,
+      }
+    })
   return {
     save: (file) =>
       Effect.gen(function* () {
-        const mimeType = file.mimeType.trim().toLowerCase()
         const bytes = Result.getOrUndefined(Base64.decode(file.base64))
-        if (mimeType.length === 0 || bytes === undefined) return undefined
-        const digest = yield* (yield* Crypto.Crypto).digest("SHA-256", bytes)
-        const extension = EXTENSION_OF_MEDIA_TYPE.get(mimeType) ?? "bin"
-        const fileSystem = yield* FileSystem.FileSystem
-        const path = yield* Path.Path
-        const directory = yield* folderNow
-        const stored = path.join(
-          directory,
-          `${Hex.encode(digest)}.${extension}`,
-        )
-        yield* fileSystem.makeDirectory(directory, { recursive: true })
-        const written = `${stored}.${crypto.randomUUID()}.writing`
-        yield* Effect.gen(function* () {
-          yield* fileSystem.writeFile(written, bytes)
-          yield* fileSystem.rename(written, stored)
-        }).pipe(
-          Effect.onError(() =>
-            fileSystem.remove(written, { force: true }).pipe(Effect.ignore),
-          ),
-        )
-        yield* keepNewest(directory, stored).pipe(Effect.ignore)
-        return {
-          type: "file" as const,
-          path: yield* toldOf(stored),
-          mimeType,
-          bytes: bytes.byteLength,
-        }
+        if (bytes === undefined) return undefined
+        return yield* saveBytes(bytes, file.mimeType)
       }).pipe(
         Effect.orElseSucceed(() => undefined),
         Effect.provide(BunServices.layer),
         Effect.provide(NodeCrypto.layer),
         Effect.runPromise,
       ),
+    saveProgramImage: (programImage) => {
+      const sourcePath = programImage.sourcePath
+        .replace(/[\r\n]+/gu, " ")
+        .trim()
+      return Effect.gen(function* () {
+        if (!matchesImageMagic(programImage.mimeType, programImage.bytes)) {
+          return {
+            ok: false as const,
+            message: `The file ${sourcePath} is not a valid readable ${programImage.mimeType} image.`,
+          }
+        }
+        const plan = yield* promptPlan(
+          programImage.bytes,
+          PROMPT_IMAGE_MAX_SIDE,
+        )
+        const encoded =
+          plan === undefined
+            ? undefined
+            : yield* encodedForPrompt(programImage.bytes, plan)
+        const targetBytes = encoded?.bytes ?? programImage.bytes
+        const targetMime = encoded?.format.mimeType ?? programImage.mimeType
+        if (targetBytes.byteLength > TOOL_RESULT_IMAGE_MAX_BYTES) {
+          return {
+            ok: false as const,
+            message:
+              plan === undefined
+                ? `The image ${sourcePath} is larger than the ${byteCount(TOOL_RESULT_IMAGE_MAX_BYTES)}-byte limit, so it was not shown.`
+                : `The image ${sourcePath} is larger than the ${byteCount(TOOL_RESULT_IMAGE_MAX_BYTES)}-byte limit even after resizing to ${plan.shown.width}x${plan.shown.height}, so it was not shown.`,
+          }
+        }
+        const saved = yield* saveBytes(targetBytes, targetMime)
+        if (saved === undefined) {
+          return {
+            ok: false as const,
+            message: `The image ${sourcePath} could not be stored for display.`,
+          }
+        }
+        const path = yield* Path.Path
+        rememberProgramImage(path.basename(saved.path), {
+          sourcePath,
+          originalMimeType: programImage.mimeType,
+          originalBytes: programImage.bytes.byteLength,
+          ...(plan === undefined
+            ? {}
+            : { source: plan.source, shown: plan.shown }),
+        })
+        return { ok: true as const, file: saved }
+      }).pipe(
+        Effect.catchTag("ImageNotPrepared", () =>
+          Effect.succeed({
+            ok: false as const,
+            message: `The file ${sourcePath} is not a valid readable ${programImage.mimeType} image.`,
+          }),
+        ),
+        Effect.orElseSucceed(() => ({
+          ok: false as const,
+          message: `The image ${sourcePath} could not be prepared for display.`,
+        })),
+        Effect.provide(BunServices.layer),
+        Effect.provide(NodeCrypto.layer),
+        Effect.runPromise,
+      )
+    },
+    programImageInfo: (stored) => {
+      const normalized = stored.replace(/\\/gu, "/")
+      const slash = normalized.lastIndexOf("/")
+      return programImages.get(
+        slash >= 0 ? normalized.slice(slash + 1) : normalized,
+      )
+    },
     describe: (stored) =>
       storedFile(stored).pipe(
         Effect.map((found) => found?.file),
@@ -785,14 +838,16 @@ async function shownStoredImage(
 ): Promise<ReadonlyArray<Schema.Json>> {
   const file = await store.describe(path)
   if (file === undefined) return notShown(await store.unreadable(path))
+  const programInfo = store.programImageInfo(file.path)
+  const displayPath = programInfo?.sourcePath ?? path
   if (!IMAGE_MEDIA_TYPES.has(file.mimeType))
     return notShown(
-      `The image ${path} is not a PNG, JPEG, GIF or WebP image, so it was not shown.`,
+      `The image ${displayPath} is not a PNG, JPEG, GIF or WebP image, so it was not shown.`,
     )
   const prepared = await store.prepareImage(file)
   const sent = prepared?.file ?? file
   const refusal = imageRefusal({
-    label: `The image ${path}`,
+    label: `The image ${displayPath}`,
     bytes: sent.bytes,
     shown,
     turn,
@@ -804,15 +859,32 @@ async function shownStoredImage(
     counted([shown, turn], { count: -1, bytes: -sent.bytes })
     return notShown(await store.unreadable(path))
   }
+  const shownSize = prepared?.shown ?? programInfo?.shown
+  const sourceSize = prepared?.source ?? programInfo?.source
+  const originalMimeType = programInfo?.originalMimeType ?? file.mimeType
+  const originalBytes = programInfo?.originalBytes ?? file.bytes
   return [
     {
       type: "text",
-      text: `Image ${path} (${file.mimeType}, ${byteCount(file.bytes)} bytes):`,
+      text: `Image ${displayPath} (${originalMimeType}, ${byteCount(originalBytes)} bytes):`,
     },
     { type: "image", data, mimeType: sent.mimeType },
-    ...(prepared === undefined
+    ...(sourceSize === undefined || shownSize === undefined
       ? []
-      : [resizeNotice({ label: `Image ${path}`, ...prepared })]),
+      : [
+          {
+            type: "text",
+            text: resizeSentence({
+              label: `Image ${displayPath}`,
+              source: sourceSize,
+              shown: shownSize,
+              positionsFor:
+                programInfo !== undefined && prepared === undefined
+                  ? "on the original file"
+                  : "with the tool that made it",
+            }),
+          },
+        ]),
   ]
 }
 
@@ -849,7 +921,7 @@ function resizedInline(base64: string) {
 
 async function shownContent(
   item: Schema.Json,
-  store: ToolFileStore,
+  store: ToolFileStore | undefined,
   shown: ShownImages,
   turn: ShownImages,
 ): Promise<ReadonlyArray<Schema.Json>> {
@@ -857,7 +929,10 @@ async function shownContent(
   const path = Option.isSome(reference)
     ? toolFileReferencePath(reference.value.imageUrl)
     : undefined
-  if (path !== undefined) return shownStoredImage(path, store, shown, turn)
+  if (path !== undefined)
+    return store === undefined
+      ? [item]
+      : shownStoredImage(path, store, shown, turn)
   const inline = inlineImageOf(item)
   if (inline === undefined) return [item]
   const resized = await resizedInline(inline.base64)
@@ -880,7 +955,7 @@ async function shownContent(
 
 export function shownToolResult(
   result: Schema.Json,
-  store: ToolFileStore,
+  store: ToolFileStore | undefined,
   turn: ShownImages,
 ): Promise<Schema.Json> {
   return Option.match(decodeContentRecord(result), {

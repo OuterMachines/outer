@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
+import { attachedBlobOf } from "#internal/attachment-blobs"
 
 export const DocumentSourceSchema = Schema.Struct({
   src: Schema.NonEmptyString,
@@ -259,7 +260,10 @@ function readDocumentBytes(source: DocumentSource, maximumBytes: number) {
       }
       if (!["https:", "http:", "blob:"].includes(url.protocol))
         throw new Error("This document source is unavailable.")
-      const response = await fetch(source.src, { signal })
+      const local = attachedBlobOf(source.src)
+      const response = Option.isSome(local)
+        ? new Response(local.value)
+        : await fetch(source.src, { signal })
       if (!response.ok)
         throw new Error("The document could not be loaded. Try again.")
       if (Number(response.headers.get("content-length")) > maximumBytes)

@@ -83,6 +83,7 @@ import {
   turnsTakenBy,
 } from "#outer/execution-core/rows"
 import { statusOfTaskInCommit } from "#outer/execution-core/task-status"
+import { releaseTaskPlaceVms } from "#outer/execution-host/place-vms"
 import { START_FAILED } from "#outer/execution-host/place-start"
 import { requestAnswerAwaitsDomain } from "#outer/task/persistence/request-task-projection"
 import {
@@ -793,6 +794,12 @@ function applyTaskEntry(
         return yield* refuse(
           "A Task update cannot mutate or remove external or a request Task's executor.",
         )
+      if (
+        record.place?.vm !== undefined &&
+        (Object.hasOwn(value.changed, "place") ||
+          value.removed.includes("place"))
+      )
+        return yield* refuse("A Task keeps the VM it named at creation.")
       const nextTools = value.removed.includes("tools")
         ? undefined
         : (value.changed.tools ?? record.tools)
@@ -1916,6 +1923,17 @@ function foldTaskSteps(input: {
             ),
           ),
         )
+      yield* releaseTaskPlaceVms(
+        input.database,
+        input.taskId,
+        Date.parse(record.updatedAt),
+      ).pipe(
+        Effect.mapError(
+          journalPersistence(
+            "The settled Task's VM holds could not be released here.",
+          ),
+        ),
+      )
       yield* retractTaskFolderBindings(input.database, {
         taskId: input.taskId,
         status: "released",
@@ -3046,6 +3064,15 @@ function taskLifecycleChanges(input: {
     return Effect.fail(
       new TaskLifecycleRefusal({
         message: "A Task keeps its identity and its root Task.",
+      }),
+    )
+  if (
+    (stored.place?.vm !== undefined || next.place?.vm !== undefined) &&
+    canonicalJson(stored.place ?? null) !== canonicalJson(next.place ?? null)
+  )
+    return Effect.fail(
+      new TaskLifecycleRefusal({
+        message: "A Task keeps the VM it named at creation.",
       }),
     )
   if (!keepsAdmittedTools({ stored, next }))

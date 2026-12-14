@@ -87,6 +87,7 @@ import { OuterComputerPairingRepository } from "#outer/computers/pairing-reposit
 import { TaskPlaceRuntime } from "#outer/place/runtime"
 import { HandleService } from "#outer/handles/service"
 import {
+  type TaskPromptToolCatalogInput,
   TaskPromptToolCatalogInputSchema,
   TaskPromptToolCatalogResultSchema,
   TaskPromptToolCatalogService,
@@ -749,114 +750,126 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
       { concurrency: "unbounded" },
     )
 
-    return TaskPromptToolCatalogService.of({
-      listForTaskPrompt: (rawInput) =>
-        Effect.gen(function* () {
-          const decoded = yield* Schema.decodeUnknownEffect(
-            TaskPromptToolCatalogInputSchema,
-            { onExcessProperty: "error" },
-          )(rawInput)
-          const input = {
-            ...decoded,
-            spaceSlug: yield* spaceSlugOf(decoded.spaceId),
-          }
-          const promptTask = Option.isSome(taskQueries)
-            ? yield* taskQueries.value.getTask(input.taskId)
-            : Option.none()
-          if (
-            Option.isSome(promptTask) &&
-            (promptTask.value.identity.personId !== input.personId ||
-              promptTask.value.identity.spaceId !== input.spaceId)
-          ) {
-            return yield* Effect.fail(
-              new Error(
-                "Task prompt callable discovery identity does not match the server-owned Task.",
-              ),
-            )
-          }
-          const promptTaskOwner =
-            Option.isSome(promptTask) && Option.isSome(taskQueries)
-              ? yield* taskQueries.value.getTaskOwnerBinding(
-                  promptTask.value.taskId,
-                )
-              : null
-          if (Option.isSome(promptTask) && promptTaskOwner === null) {
-            return yield* Effect.fail(
-              new Error(
-                "Task prompt callable discovery requires the exact root Task tenancy owner for the server-owned Task.",
-              ),
-            )
-          }
-          const spacePersonId =
-            Option.isSome(promptTask) && promptTaskOwner
-              ? (yield* withContextIdentities(
-                  taskRuntimeTenancy({
-                    task: promptTask.value,
-                    ownerPrincipal: promptTaskOwner.ownerPrincipal,
-                  }),
-                )).request.personId
-              : input.personId
-          const appCallables =
-            Option.isSome(appTools) && appTools.value.listPublishedCallables
-              ? yield* appTools.value.listPublishedCallables({
+    const currentForTask = (rawInput: TaskPromptToolCatalogInput) =>
+      Effect.gen(function* () {
+        const decoded = yield* Schema.decodeUnknownEffect(
+          TaskPromptToolCatalogInputSchema,
+          { onExcessProperty: "error" },
+        )(rawInput)
+        const input = {
+          ...decoded,
+          spaceSlug: yield* spaceSlugOf(decoded.spaceId),
+        }
+        const promptTask = Option.isSome(taskQueries)
+          ? yield* taskQueries.value.getTask(input.taskId)
+          : Option.none()
+        if (
+          Option.isSome(promptTask) &&
+          (promptTask.value.identity.personId !== input.personId ||
+            promptTask.value.identity.spaceId !== input.spaceId)
+        ) {
+          return yield* Effect.fail(
+            new Error(
+              "Task prompt callable discovery identity does not match the server-owned Task.",
+            ),
+          )
+        }
+        const promptTaskOwner =
+          Option.isSome(promptTask) && Option.isSome(taskQueries)
+            ? yield* taskQueries.value.getTaskOwnerBinding(
+                promptTask.value.taskId,
+              )
+            : null
+        if (Option.isSome(promptTask) && promptTaskOwner === null) {
+          return yield* Effect.fail(
+            new Error(
+              "Task prompt callable discovery requires the exact root Task tenancy owner for the server-owned Task.",
+            ),
+          )
+        }
+        const spacePersonId =
+          Option.isSome(promptTask) && promptTaskOwner
+            ? (yield* withContextIdentities(
+                taskRuntimeTenancy({
+                  task: promptTask.value,
+                  ownerPrincipal: promptTaskOwner.ownerPrincipal,
+                }),
+              )).request.personId
+            : input.personId
+        const appCallables =
+          Option.isSome(appTools) && appTools.value.listPublishedCallables
+            ? yield* appTools.value.listPublishedCallables({
+                personId: spacePersonId,
+                spaceSlug: input.spaceSlug,
+                spaceId: input.spaceId,
+              })
+            : []
+        const mcpCallables =
+          Option.isSome(mcpRuntime) && mcpRuntime.value.listPublishedCallables
+            ? admittedBySpaceMcpServers(
+                yield* mcpRuntime.value.listPublishedCallables({
                   personId: spacePersonId,
-                  spaceSlug: input.spaceSlug,
                   spaceId: input.spaceId,
-                })
-              : []
-          const mcpCallables =
-            Option.isSome(mcpRuntime) && mcpRuntime.value.listPublishedCallables
-              ? admittedBySpaceMcpServers(
-                  yield* mcpRuntime.value.listPublishedCallables({
-                    personId: spacePersonId,
-                    spaceId: input.spaceId,
-                    spaceSlug: input.spaceSlug,
-                  }),
-                  yield* currentMcpServerAdmission({
-                    rulesStore,
-                    task: promptTask,
-                  }),
-                )
-              : []
-          const dynamicCallables = dedupeCallables([
-            ...mcpCallables,
-            ...appCallables,
-          ])
-          const configuredInput: Parameters<
-            typeof resolveConfiguredCallables
-          >[0] = {
-            personId: spacePersonId,
-            spaceId: input.spaceId,
-            spaceSlug: input.spaceSlug,
-            dynamicCallables,
-            spaces,
-            rulesStore,
-            task: promptTask,
-          }
-          const configured = yield* resolveConfiguredCallables(configuredInput)
-          const reviews =
-            Option.isSome(promptTask) && Option.isSome(taskQueries)
-              ? (yield* taskQueries.value.listTaskDependingOn(
-                  promptTask.value.taskId,
-                )).some((dependent) => Option.isSome(reviewerOf(dependent))) ||
-                (Option.isSome(reviewerSessions) &&
-                  Option.isSome(
-                    yield* reviewerSessions.value.scored(
-                      promptTask.value.taskId,
-                    ),
-                  ))
-              : false
-          const taskGraphCallables = [
-            ...taskVerbPublishedCallables(),
-            ...readTaskPublishedCallables(),
-            ...historyPublishedCallables(),
-            ...(reviews ? reviewerToolPublishedCallables() : []),
-            ...receiverPublishedCallables(promptTask),
-          ]
-          const publishedCallables = dedupeCallables([
-            ...configured.callables,
-            ...taskGraphCallables,
-          ])
+                  spaceSlug: input.spaceSlug,
+                }),
+                yield* currentMcpServerAdmission({
+                  rulesStore,
+                  task: promptTask,
+                }),
+              )
+            : []
+        const dynamicCallables = dedupeCallables([
+          ...mcpCallables,
+          ...appCallables,
+        ])
+        const configuredInput: Parameters<
+          typeof resolveConfiguredCallables
+        >[0] = {
+          personId: spacePersonId,
+          spaceId: input.spaceId,
+          spaceSlug: input.spaceSlug,
+          dynamicCallables,
+          spaces,
+          rulesStore,
+          task: promptTask,
+        }
+        const configured = yield* resolveConfiguredCallables(configuredInput)
+        const reviews =
+          Option.isSome(promptTask) && Option.isSome(taskQueries)
+            ? (yield* taskQueries.value.listTaskDependingOn(
+                promptTask.value.taskId,
+              )).some((dependent) => Option.isSome(reviewerOf(dependent))) ||
+              (Option.isSome(reviewerSessions) &&
+                Option.isSome(
+                  yield* reviewerSessions.value.scored(promptTask.value.taskId),
+                ))
+            : false
+        const taskGraphCallables = [
+          ...taskVerbPublishedCallables(),
+          ...readTaskPublishedCallables(),
+          ...historyPublishedCallables(),
+          ...(reviews ? reviewerToolPublishedCallables() : []),
+          ...receiverPublishedCallables(promptTask),
+        ]
+        const publishedCallables = dedupeCallables([
+          ...configured.callables,
+          ...taskGraphCallables,
+        ])
+        return {
+          publishedCallables,
+          withheldCallables: configured.withheldCallables,
+        }
+      }).pipe(Effect.mapError(errorFromUnknown))
+
+    return TaskPromptToolCatalogService.of({
+      currentForTask: (input) =>
+        currentForTask(input).pipe(
+          Effect.map((current) => current.publishedCallables),
+        ),
+      listForTaskPrompt: (input) =>
+        Effect.gen(function* () {
+          const { publishedCallables, withheldCallables } =
+            yield* currentForTask(input)
           yield* Effect.forEach(publishedCallables, registerCallable, {
             concurrency: "unbounded",
           })
@@ -878,7 +891,7 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
             // scheduler, rather than inside discovery: the bound protects the
             // RECORD an invocation carries, not the internal list.
             withheldCallables: attemptWithheldCallablesBlock({
-              entries: configured.withheldCallables,
+              entries: withheldCallables,
             }),
           })
         }).pipe(Effect.mapError(errorFromUnknown)),

@@ -5,16 +5,23 @@ import {
   hyperlinkAtCell,
   normalizeRange,
   parseHyperlinkLocation,
+  rangeRect,
   safeExternalHyperlink,
   selectionAt,
   selectionKeyReducer,
   type CellAddr,
+  type CellRange,
   type Selection,
 } from "@betteroffice/xlsx/headless"
 import * as stylex from "@stylexjs/stylex"
 import { useCallback, useRef, useState, type RefObject } from "react"
 import { styles as s } from "#components/document-preview/office/office-preview.stylex"
 import { externalUrl } from "#internal/office-preview/links"
+import {
+  commentExcerpt,
+  commentTargetId,
+  type OfficeCommentPicking,
+} from "#internal/office-preview/office-comment"
 import type { WorkbookView } from "#internal/office-preview/office-protocol"
 import {
   columnName,
@@ -52,6 +59,30 @@ import {
 
 type Client = WorkerClient<SheetMethods>
 
+const COMMENT_SAMPLE_SIDE = 4
+const COMMENT_SAMPLE_VALUES = 4
+
+const sheetReference = (name: string) =>
+  /^[A-Za-z_][A-Za-z0-9_.]*$/u.test(name)
+    ? name
+    : `'${name.replaceAll("'", "''")}'`
+
+const cellAddress = (row: number, col: number) =>
+  `${columnName(col)}${String(row + 1)}`
+
+const rangeAddress = (range: CellRange) =>
+  range.top === range.bottom && range.left === range.right
+    ? cellAddress(range.top, range.left)
+    : `${cellAddress(range.top, range.left)}:${cellAddress(range.bottom, range.right)}`
+
+const valuesSuffix = (values: ReadonlyArray<string>, single: boolean) => {
+  const shown = values.slice(0, COMMENT_SAMPLE_VALUES).map(commentExcerpt)
+  if (shown.length === 0) return ""
+  if (single) return ` ${shown.join(" ")}`
+  const more = values.length > COMMENT_SAMPLE_VALUES ? ", …" : ""
+  return ` (${shown.join(", ")}${more})`
+}
+
 type Opened = {
   readonly engine: Client
   readonly tabs: ReadonlyArray<SheetTab>
@@ -63,11 +94,13 @@ type Opened = {
 export default function SpreadsheetPreview({
   bytes,
   view,
+  picking: commentPicking,
   onDetails,
   onError,
 }: {
   readonly bytes: ArrayBuffer
   readonly view: WorkbookView
+  readonly picking?: OfficeCommentPicking | undefined
   readonly onDetails: (text: string) => void
   readonly onError: (cause: Error) => void
 }) {
@@ -263,6 +296,7 @@ export default function SpreadsheetPreview({
             initialCell={preview.opened.target}
             initialSelection={preview.opened.selection}
             selectedRef={selectedRef}
+            picking={commentPicking}
             onNavigate={navigateSheet}
           />
           <div
@@ -335,6 +369,7 @@ function SpreadsheetGrid({
   initialCell,
   initialSelection,
   selectedRef,
+  picking,
   onNavigate,
 }: {
   readonly scroller: RefObject<HTMLDivElement | null>
@@ -345,6 +380,7 @@ function SpreadsheetGrid({
   readonly selectedRef: RefObject<
     { readonly sheet: number; readonly selection: Selection } | undefined
   >
+  readonly picking: OfficeCommentPicking | undefined
   readonly onNavigate: (sheet: string, cell: CellAddr) => void
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
@@ -353,6 +389,8 @@ function SpreadsheetGrid({
   const rowHeaderBand = useRef<HTMLDivElement | null>(null)
   const navigateRef = useRef(onNavigate)
   navigateRef.current = onNavigate
+  const pickingRef = useRef(picking)
+  pickingRef.current = picking
 
   const [notice, setNotice] = useState("")
   const [reader, setReader] = useState<
@@ -416,6 +454,62 @@ function SpreadsheetGrid({
       const range = () => coverMerges(normalizeRange(selection), layout.merges)
       const at = (cell: { readonly row: number; readonly col: number }) =>
         selectCell(cell, layout.merges, layout.hidden)
+
+      const commentOnSelection = (commenting: OfficeCommentPicking) => {
+        const selected = range()
+        const single =
+          selected.top === selected.bottom && selected.left === selected.right
+        const reference = `${sheetReference(info.sheetNames[sheet] ?? "")}!${rangeAddress(selected)}`
+        const sample = {
+          top: selected.top,
+          left: selected.left,
+          bottom: Math.min(
+            selected.bottom,
+            selected.top + COMMENT_SAMPLE_SIDE - 1,
+          ),
+          right: Math.min(
+            selected.right,
+            selected.left + COMMENT_SAMPLE_SIDE - 1,
+          ),
+        }
+        const locate = () => {
+          if (!grid) return undefined
+          const rect = rangeRect(grid, selected)
+          if (!rect) return undefined
+          const box = target.getBoundingClientRect()
+          const originX = box.left + headers.width
+          const originY = box.top + headers.height
+          const left = Math.max(originX, originX + rect.x)
+          const top = Math.max(originY, originY + rect.y)
+          const right = Math.min(box.right, originX + rect.x + rect.w)
+          const bottom = Math.min(box.bottom, originY + rect.y + rect.h)
+          return right > left && bottom > top
+            ? new DOMRect(left, top, right - left, bottom - top)
+            : undefined
+        }
+        void engine
+          .call(
+            "cells",
+            { sheet, range: sample },
+            { signal: controller.signal },
+          )
+          .then(
+            (rows) =>
+              rows
+                .flat()
+                .map((text) => text.trim())
+                .filter((text) => text.length > 0),
+            (): ReadonlyArray<string> => [],
+          )
+          .then((values) => {
+            if (controller.signal.aborted) return
+            commenting.onPick({
+              id: commentTargetId(),
+              label: `${reference}${valuesSuffix(values, single)}`,
+              locate,
+            })
+          })
+      }
 
       const schedule = () => {
         if (raf || controller.signal.aborted) return
@@ -874,7 +968,13 @@ function SpreadsheetGrid({
           return
         }
 
+        const dragged = drag
         drag = false
+        const commenting = pickingRef.current
+        if (commenting && dragged) {
+          commentOnSelection(commenting)
+          return
+        }
         const found = hit(event)
         if (
           !found ||

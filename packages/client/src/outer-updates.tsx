@@ -531,7 +531,10 @@ export const multiComputerUpdateDescription = (
 
 export const useOuterUpdatesController = () => {
   const settings = useResource(OuterAppSettingsResource, { version: 1 })
-  const computers = useResource(OuterComputersResource, { version: 1 })
+  const computers = useResource(OuterComputersResource, {
+    version: 1,
+    overviewOnly: true,
+  })
   const run = useAction(AppSettingsUpdatesRunAction)
   const pairing = useAction(ComputersPairingAction)
   const [open, setOpen] = useState(false)

@@ -138,7 +138,10 @@ export type OwnerLeadClient = {
     readonly subject: string
     readonly request: LeadWriteRequest
   }) => Effect.Effect<LeadWriteAnswer, LeadError | LeadOutcomeUnknown>
-  readonly read: (request: LeadRead) => Effect.Effect<LeadReadAnswer, LeadError>
+  readonly read: (
+    request: LeadRead,
+    freshness?: "currentIfConnected",
+  ) => Effect.Effect<LeadReadAnswer, LeadError>
   readonly watch: (
     request: LeadWatch,
   ) => Stream.Stream<LeadWatchFrame, LeadError>

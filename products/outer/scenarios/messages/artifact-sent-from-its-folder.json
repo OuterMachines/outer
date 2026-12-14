@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "messages",
-    "shows": "An agent writes a page into its Folder's .outer/artifacts/<name>/ with task_files write and sends that folder with send_message: a page that imports a package outside its folder is refused, naming the import, and nothing is sent; the fixed page is sent as one file the person opens, an artifact named by its title whose stored bytes are a whole HTML document"
+    "shows": "An agent writes a page under its Folder's .outer/artifacts/<name>/ with tools.files.task and sends the folder with tools.tasks.sendMessage. An invalid import outside that folder is named and prevents delivery. After the fix the person receives a single artifact with the page title and a complete HTML document."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -100,11 +100,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/.outer/artifacts/weekday-trains/page.tsx",
-              "text": "import chunk from \"lodash/chunk\"\nimport { useState } from \"react\"\nimport { BarChart, Metrics, Page, Section, Segmented, Table } from \"@outer/artifact\"\nimport trains from \"./trains.json\"\n\ntype Direction = \"north\" | \"south\"\n\nexport default function WeekdayTrains() {\n  const [direction, setDirection] = useState<Direction>(\"north\")\n  const shown = trains.filter((train) => train.direction === direction)\n  const hours = [...new Set(shown.map((train) => train.hour))]\n  return (\n    <Page\n      title=\"Weekday trains from Mountain View\"\n      summary=\"Pick a direction; the chart and the timetable follow.\"\n      sources={[\"Sample timetable for this check\"]}\n    >\n      <Segmented\n        label=\"Direction\"\n        options={[\n          { value: \"north\", label: \"Northbound\" },\n          { value: \"south\", label: \"Southbound\" },\n        ]}\n        value={direction}\n        onChange={setDirection}\n      />\n      <Metrics\n        metrics={[\n          { label: \"Trains in this direction\", value: shown.length },\n          { label: \"First departure\", value: shown[0]?.leaves ?? \"none\" },\n        ]}\n      />\n      <Section heading=\"Departures per hour\">\n        <BarChart\n          data={hours.map((hour) => ({\n            label: hour,\n            value: shown.filter((train) => train.hour === hour).length,\n          }))}\n        />\n      </Section>\n      <Section heading=\"Timetable\">\n        <Table\n          columns={[\"Train\", \"Leaves\", \"Arrives\"]}\n          rows={shown.map((train) => [train.number, train.leaves, train.arrives])}\n        />\n      </Section>\n    </Page>\n  )\n}\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/.outer/artifacts/weekday-trains/page.tsx",
+                "text": "import chunk from \"lodash/chunk\"\nimport { useState } from \"react\"\nimport { BarChart, Metrics, Page, Section, Segmented, Table } from \"@outer/artifact\"\nimport trains from \"./trains.json\"\n\ntype Direction = \"north\" | \"south\"\n\nexport default function WeekdayTrains() {\n  const [direction, setDirection] = useState<Direction>(\"north\")\n  const shown = trains.filter((train) => train.direction === direction)\n  const hours = [...new Set(shown.map((train) => train.hour))]\n  return (\n    <Page\n      title=\"Weekday trains from Mountain View\"\n      summary=\"Pick a direction; the chart and the timetable follow.\"\n      sources={[\"Sample timetable for this check\"]}\n    >\n      <Segmented\n        label=\"Direction\"\n        options={[\n          { value: \"north\", label: \"Northbound\" },\n          { value: \"south\", label: \"Southbound\" },\n        ]}\n        value={direction}\n        onChange={setDirection}\n      />\n      <Metrics\n        metrics={[\n          { label: \"Trains in this direction\", value: shown.length },\n          { label: \"First departure\", value: shown[0]?.leaves ?? \"none\" },\n        ]}\n      />\n      <Section heading=\"Departures per hour\">\n        <BarChart\n          data={hours.map((hour) => ({\n            label: hour,\n            value: shown.filter((train) => train.hour === hour).length,\n          }))}\n        />\n      </Section>\n      <Section heading=\"Timetable\">\n        <Table\n          columns={[\"Train\", \"Leaves\", \"Arrives\"]}\n          rows={shown.map((train) => [train.number, train.leaves, train.arrives])}\n        />\n      </Section>\n    </Page>\n  )\n}\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -128,7 +135,8 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/.outer/artifacts/weekday-trains/page.tsx on your own branch"
+            "\"path\": \"folder/.outer/artifacts/weekday-trains/page.tsx\"",
+            "\"bytes\": 1577"
           ]
         },
         "timeoutMs": 30000
@@ -139,6 +147,42 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"path\": \"folder/.outer/artifacts/weekday-trains/page.tsx\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"action\": \"write\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"checkedOut\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"bytes\": 1577"
           }
         }
       ]
@@ -152,11 +196,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/.outer/artifacts/weekday-trains/artifact.json",
-              "text": "{\"title\": \"Weekday trains from Mountain View\", \"description\": \"Departures by hour and the timetable, north and south.\"}"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/.outer/artifacts/weekday-trains/artifact.json",
+                "text": "{\"title\": \"Weekday trains from Mountain View\", \"description\": \"Departures by hour and the timetable, north and south.\"}"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -180,7 +231,8 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/.outer/artifacts/weekday-trains/artifact.json on your own branch"
+            "\"path\": \"folder/.outer/artifacts/weekday-trains/artifact.json\"",
+            "\"bytes\": 119"
           ]
         },
         "timeoutMs": 30000
@@ -191,6 +243,42 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"path\": \"folder/.outer/artifacts/weekday-trains/artifact.json\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"action\": \"write\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"checkedOut\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "\"bytes\": 119"
           }
         }
       ]
@@ -204,11 +292,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/.outer/artifacts/weekday-trains/trains.json",
-              "text": "[\n {\n  \"direction\": \"north\",\n  \"number\": \"101\",\n  \"hour\": \"5a\",\n  \"leaves\": \"5:01am\",\n  \"arrives\": \"6:01am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"103\",\n  \"hour\": \"6a\",\n  \"leaves\": \"6:01am\",\n  \"arrives\": \"6:53am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"105\",\n  \"hour\": \"6a\",\n  \"leaves\": \"6:36am\",\n  \"arrives\": \"7:22am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"107\",\n  \"hour\": \"7a\",\n  \"leaves\": \"7:01am\",\n  \"arrives\": \"7:53am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"109\",\n  \"hour\": \"7a\",\n  \"leaves\": \"7:15am\",\n  \"arrives\": \"8:16am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"111\",\n  \"hour\": \"8a\",\n  \"leaves\": \"8:01am\",\n  \"arrives\": \"8:53am\"\n },\n {\n  \"direction\": \"south\",\n  \"number\": \"102\",\n  \"hour\": \"6a\",\n  \"leaves\": \"6:44am\",\n  \"arrives\": \"7:20am\"\n },\n {\n  \"direction\": \"south\",\n  \"number\": \"104\",\n  \"hour\": \"7a\",\n  \"leaves\": \"7:30am\",\n  \"arrives\": \"8:05am\"\n },\n {\n  \"direction\": \"south\",\n  \"number\": \"106\",\n  \"hour\": \"9a\",\n  \"leaves\": \"9:12am\",\n  \"arrives\": \"9:48am\"\n }\n]"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/.outer/artifacts/weekday-trains/trains.json",
+                "text": "[\n {\n  \"direction\": \"north\",\n  \"number\": \"101\",\n  \"hour\": \"5a\",\n  \"leaves\": \"5:01am\",\n  \"arrives\": \"6:01am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"103\",\n  \"hour\": \"6a\",\n  \"leaves\": \"6:01am\",\n  \"arrives\": \"6:53am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"105\",\n  \"hour\": \"6a\",\n  \"leaves\": \"6:36am\",\n  \"arrives\": \"7:22am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"107\",\n  \"hour\": \"7a\",\n  \"leaves\": \"7:01am\",\n  \"arrives\": \"7:53am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"109\",\n  \"hour\": \"7a\",\n  \"leaves\": \"7:15am\",\n  \"arrives\": \"8:16am\"\n },\n {\n  \"direction\": \"north\",\n  \"number\": \"111\",\n  \"hour\": \"8a\",\n  \"leaves\": \"8:01am\",\n  \"arrives\": \"8:53am\"\n },\n {\n  \"direction\": \"south\",\n  \"number\": \"102\",\n  \"hour\": \"6a\",\n  \"leaves\": \"6:44am\",\n  \"arrives\": \"7:20am\"\n },\n {\n  \"direction\": \"south\",\n  \"number\": \"104\",\n  \"hour\": \"7a\",\n  \"leaves\": \"7:30am\",\n  \"arrives\": \"8:05am\"\n },\n {\n  \"direction\": \"south\",\n  \"number\": \"106\",\n  \"hour\": \"9a\",\n  \"leaves\": \"9:12am\",\n  \"arrives\": \"9:48am\"\n }\n]"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -232,7 +327,8 @@
         },
         "match": {
           "messageIncludes": [
-            "Made folder/.outer/artifacts/weekday-trains/trains.json on your own branch"
+            "\"path\": \"folder/.outer/artifacts/weekday-trains/trains.json\"",
+            "\"bytes\": 992"
           ]
         },
         "timeoutMs": 30000
@@ -243,6 +339,42 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"path\": \"folder/.outer/artifacts/weekday-trains/trains.json\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"action\": \"write\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"checkedOut\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"bytes\": 992"
           }
         }
       ]
@@ -256,14 +388,21 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Here is the page of weekday trains.",
-              "files": [
-                {
-                  "path": "folder/.outer/artifacts/weekday-trains"
-                }
-              ]
+              "source": "export default async function main(input) { try { return await tools.tasks.sendMessage(input) } catch (error) { return error.message } }",
+              "input": {
+                "text": "Here is the page of weekday trains.",
+                "files": [
+                  {
+                    "path": "folder/.outer/artifacts/weekday-trains"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -301,6 +440,30 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "artifact_invalid"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": ".outer/artifacts/weekday-trains/page.tsx imports lodash/chunk"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "Nothing was sent."
+          }
         }
       ]
     },
@@ -313,11 +476,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/.outer/artifacts/weekday-trains/page.tsx",
-              "text": "import { useState } from \"react\"\nimport { BarChart, Metrics, Page, Section, Segmented, Table } from \"@outer/artifact\"\nimport trains from \"./trains.json\"\n\ntype Direction = \"north\" | \"south\"\n\nexport default function WeekdayTrains() {\n  const [direction, setDirection] = useState<Direction>(\"north\")\n  const shown = trains.filter((train) => train.direction === direction)\n  const hours = [...new Set(shown.map((train) => train.hour))]\n  return (\n    <Page\n      title=\"Weekday trains from Mountain View\"\n      summary=\"Pick a direction; the chart and the timetable follow.\"\n      sources={[\"Sample timetable for this check\"]}\n    >\n      <Segmented\n        label=\"Direction\"\n        options={[\n          { value: \"north\", label: \"Northbound\" },\n          { value: \"south\", label: \"Southbound\" },\n        ]}\n        value={direction}\n        onChange={setDirection}\n      />\n      <Metrics\n        metrics={[\n          { label: \"Trains in this direction\", value: shown.length },\n          { label: \"First departure\", value: shown[0]?.leaves ?? \"none\" },\n        ]}\n      />\n      <Section heading=\"Departures per hour\">\n        <BarChart\n          data={hours.map((hour) => ({\n            label: hour,\n            value: shown.filter((train) => train.hour === hour).length,\n          }))}\n        />\n      </Section>\n      <Section heading=\"Timetable\">\n        <Table\n          columns={[\"Train\", \"Leaves\", \"Arrives\"]}\n          rows={shown.map((train) => [train.number, train.leaves, train.arrives])}\n        />\n      </Section>\n    </Page>\n  )\n}\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/.outer/artifacts/weekday-trains/page.tsx",
+                "text": "import { useState } from \"react\"\nimport { BarChart, Metrics, Page, Section, Segmented, Table } from \"@outer/artifact\"\nimport trains from \"./trains.json\"\n\ntype Direction = \"north\" | \"south\"\n\nexport default function WeekdayTrains() {\n  const [direction, setDirection] = useState<Direction>(\"north\")\n  const shown = trains.filter((train) => train.direction === direction)\n  const hours = [...new Set(shown.map((train) => train.hour))]\n  return (\n    <Page\n      title=\"Weekday trains from Mountain View\"\n      summary=\"Pick a direction; the chart and the timetable follow.\"\n      sources={[\"Sample timetable for this check\"]}\n    >\n      <Segmented\n        label=\"Direction\"\n        options={[\n          { value: \"north\", label: \"Northbound\" },\n          { value: \"south\", label: \"Southbound\" },\n        ]}\n        value={direction}\n        onChange={setDirection}\n      />\n      <Metrics\n        metrics={[\n          { label: \"Trains in this direction\", value: shown.length },\n          { label: \"First departure\", value: shown[0]?.leaves ?? \"none\" },\n        ]}\n      />\n      <Section heading=\"Departures per hour\">\n        <BarChart\n          data={hours.map((hour) => ({\n            label: hour,\n            value: shown.filter((train) => train.hour === hour).length,\n          }))}\n        />\n      </Section>\n      <Section heading=\"Timetable\">\n        <Table\n          columns={[\"Train\", \"Leaves\", \"Arrives\"]}\n          rows={shown.map((train) => [train.number, train.leaves, train.arrives])}\n        />\n      </Section>\n    </Page>\n  )\n}\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -341,7 +511,8 @@
         },
         "match": {
           "messageIncludes": [
-            "Replaced folder/.outer/artifacts/weekday-trains/page.tsx on your own branch"
+            "\"path\": \"folder/.outer/artifacts/weekday-trains/page.tsx\"",
+            "\"bytes\": 1544"
           ]
         },
         "timeoutMs": 30000
@@ -352,6 +523,42 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"path\": \"folder/.outer/artifacts/weekday-trains/page.tsx\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"action\": \"write\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"checkedOut\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "\"bytes\": 1544"
           }
         }
       ]
@@ -365,14 +572,21 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Here is the page of weekday trains from Mountain View.",
-              "files": [
-                {
-                  "path": "folder/.outer/artifacts/weekday-trains"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Here is the page of weekday trains from Mountain View.",
+                "files": [
+                  {
+                    "path": "folder/.outer/artifacts/weekday-trains"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -395,7 +609,13 @@
           "$binding": "ae-task"
         },
         "match": {
-          "messageIncludes": ["Sent the message to"]
+          "messageIncludes": [
+            "\"kind\": \"message_sent\"",
+            "\"replayed\": false",
+            {
+              "$binding": "ae-task"
+            }
+          ]
         },
         "timeoutMs": 30000
       },
@@ -405,6 +625,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "ae-task"
+            }
           }
         }
       ]

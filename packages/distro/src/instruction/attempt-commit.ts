@@ -20,13 +20,18 @@ import {
   OuterTaskToolNames,
   outerTaskToolAddress,
 } from "@outer/gate/contracts/task-tools"
-import { canonicalJson } from "@outer/utils/canonical-json"
 import { Clock, Effect, Predicate, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import {
   type CompiledInstructions,
+  compileInstructionContributions,
   type InstructionCompilerError,
 } from "#outer/instruction/compiler"
+import {
+  type AttemptPromptPlaceContext,
+  type PlacePromptCandidate,
+  resolvePlacePromptContributions,
+} from "#outer/instruction/plugin-sections"
 import { renderAttemptPrompt } from "#outer/instruction/renderer"
 import {
   VolatileInstructionTailSchema,
@@ -187,6 +192,8 @@ type AttemptPromptInput = {
   readonly referencedTask: ReadonlyArray<ReferencedTaskInstructionPart>
   readonly grantedTools: InstructionGrantClassInput["tools"]
   readonly system: CompiledInstructions
+  readonly placeSections?: ReadonlyArray<PlacePromptCandidate>
+  readonly attemptPlace?: AttemptPromptPlaceContext | undefined
   readonly leftOutFolders?: ReadonlyArray<{
     readonly name: string
     readonly reason: string
@@ -232,7 +239,6 @@ function executionItems(
       kind: "execution" as const,
       harness: selection.execution.processorId,
       model: selection.modelId,
-      selection: canonicalJson(selection.execution),
       spaceDefault: selection.authored.source === "default",
     },
   ]
@@ -296,7 +302,25 @@ export function buildAttemptPrompt(
       executionKind: executionPurpose.executionKind,
       processorExecution: input.processorExecution,
     })
-    const compiled = input.system
+    const resolvedPlaceSections = resolvePlacePromptContributions(
+      input.placeSections ?? [],
+      input.attemptPlace,
+    )
+    const compiled =
+      resolvedPlaceSections.length === 0
+        ? input.system
+        : input.system.trimmed === null
+          ? yield* compileInstructionContributions({
+              sections: [...input.system.sections, ...resolvedPlaceSections],
+            })
+          : {
+              sections: input.system.sections,
+              trimmed: {
+                shown: input.system.trimmed.shown,
+                total:
+                  input.system.trimmed.total + resolvedPlaceSections.length,
+              },
+            }
     const tail = yield* renderVolatileInstructionTail(
       yield* Schema.decodeUnknownEffect(VolatileInstructionTailSchema, {
         onExcessProperty: "error",
@@ -356,15 +380,24 @@ export function buildAttemptPrompt(
                   names: input.unreachableServices,
                 },
               ]),
-          {
-            kind: "budget_state",
-            modelTokensRemaining: input.attemptGrant.ceilings.modelTokens,
-            wallClockMsRemaining: input.attemptGrant.ceilings.wallClockMs,
-          },
-          {
-            kind: "bound_scope",
-            primaryCwd: stringValue(rawInput, "primaryCwd") ?? ".",
-          },
+          ...(input.attemptGrant.ceilings.modelTokens === undefined &&
+          input.attemptGrant.ceilings.wallClockMs === undefined
+            ? []
+            : [
+                {
+                  kind: "budget_state" as const,
+                  modelTokensRemaining: input.attemptGrant.ceilings.modelTokens,
+                  wallClockMsRemaining: input.attemptGrant.ceilings.wallClockMs,
+                },
+              ]),
+          ...((stringValue(rawInput, "primaryCwd") ?? ".") === "."
+            ? []
+            : [
+                {
+                  kind: "bound_scope" as const,
+                  primaryCwd: stringValue(rawInput, "primaryCwd") ?? ".",
+                },
+              ]),
         ],
       }).pipe(Effect.orDie),
     )

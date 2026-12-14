@@ -99,9 +99,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; mkdir -p temporary/pf-repo && cd temporary/pf-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; mkdir -p temporary/pf-repo && cd temporary/pf-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -289,10 +293,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["pf-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "checkout", "folders": ["pf-repo"] },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -317,7 +322,10 @@
         "match": {
           "messageIncludes": [
             "[pf-task]",
-            "Checked out pf-repo/ in local-computer-sandboxed: a working copy of your own branch of the Space's folder as it is now."
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"pf-repo/\"",
+            "\"made\": true"
           ]
         },
         "timeoutMs": 20000
@@ -403,11 +411,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "pf-repo/a.txt",
-              "text": "two\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "pf-repo/a.txt",
+                "text": "two\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -432,8 +444,12 @@
         "match": {
           "messageIncludes": [
             "[pf-moves]",
-            "pf-repo/a.txt on your own branch of pf-repo/",
-            "No file was copied"
+            "status: completed",
+            "\"path\": \"pf-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"folder\": \"pf-repo\"",
+            "\"checkedOut\": false",
+            "\"bytes\": 4"
           ]
         },
         "timeoutMs": 10000
@@ -457,9 +473,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "merge" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -484,7 +502,10 @@
         "match": {
           "messageIncludes": [
             "[pf-moves]",
-            "Merged your changes into pf-repo as "
+            "status: completed",
+            "\"folder\": \"pf-repo\"",
+            "\"outcome\": \"merged\"",
+            "\"revision\": \""
           ]
         },
         "timeoutMs": 10000
@@ -549,9 +570,11 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "fetch"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": { "action": "fetch" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -576,8 +599,13 @@
         "match": {
           "messageIncludes": [
             "[pf-task]",
-            "The Folder's latest commit of pf-repo/ is in your working copy as outer/folder (",
-            "and no file of the working copy changed; 1 path changed since your working copy's base: a.txt."
+            "status: completed",
+            "\"folder\": \"pf-repo/\"",
+            "\"named\": \"outer/folder\"",
+            "\"revision\": \"",
+            "\"changed\": [",
+            "\"a.txt\"",
+            "\"changedCount\": 1"
           ]
         },
         "timeoutMs": 10000
@@ -621,9 +649,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd pf-repo; git gc -q --prune=now; echo status=$(git status --short)=; echo fetched=$(git show outer/folder:a.txt)=; cd ..; echo looked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd pf-repo; git gc -q --prune=now; echo status=$(git status --short)=; echo fetched=$(git show outer/folder:a.txt)=; cd ..; echo looked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

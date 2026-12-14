@@ -61,6 +61,31 @@ export type ComputerLeadOrderResult = Schema.Schema.Type<
   typeof ComputerLeadOrderResultSchema
 >
 
+export const ComputerLeadTakeOverModeSchema = Schema.Literals([
+  "temporary",
+  "permanent",
+])
+export type ComputerLeadTakeOverMode = Schema.Schema.Type<
+  typeof ComputerLeadTakeOverModeSchema
+>
+
+export const ComputerLeadTakeOverInputSchema = Schema.Struct({
+  mode: ComputerLeadTakeOverModeSchema,
+}).annotate({
+  description:
+    "How this computer takes over as lead: temporary leads right away and hands lead back once a higher-ranked computer reconnects; permanent leads right away and promotes this computer to first in the person's lead order.",
+})
+export type ComputerLeadTakeOverInput = Schema.Schema.Type<
+  typeof ComputerLeadTakeOverInputSchema
+>
+
+export const ComputerLeadTakeOverResultSchema = Schema.Struct({
+  lead: ComputerLeadOverviewSchema,
+})
+export type ComputerLeadTakeOverResult = Schema.Schema.Type<
+  typeof ComputerLeadTakeOverResultSchema
+>
+
 const OfflineResources = {
   spaceId: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
   folderIds: Schema.Array(

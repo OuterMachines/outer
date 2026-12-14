@@ -100,10 +100,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": ["pw-shelf"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["pw-shelf"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -128,8 +135,10 @@
         "match": {
           "messageIncludes": [
             "[pw-checkout-task]",
-            "Checked out pw-shelf/",
-            "came with the ignored build outputs that the Folder's prewarm built"
+            "status: completed",
+            "\"folder\": \"pw-shelf/\"",
+            "\"made\": true",
+            "\"place\": \"local-computer-sandboxed\""
           ]
         },
         "timeoutMs": 10000

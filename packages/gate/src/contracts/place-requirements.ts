@@ -15,6 +15,26 @@ const Identifiers = Schema.Array(Identifier).check(
 )
 
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const PlaceGpuIdSchema = Schema.String.check(
+  Schema.isPattern(/^gpu:[0-9a-f]{64}$/u),
+)
+export const PlaceGpusSchema = Schema.NonEmptyArray(
+  Schema.Struct({
+    device: PlaceGpuIdSchema,
+    name: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+    memoryBytes: Schema.optional(PositiveInteger),
+  }),
+).check(
+  Schema.isMaxLength(128),
+  Schema.makeFilter((values) =>
+    values.every(
+      (gpu, index) => index === 0 || values[index - 1]!.device < gpu.device,
+    )
+      ? undefined
+      : "A Place lists each GPU once in device order.",
+  ),
+)
 export const PlaceCapacityLimitsSchema = Schema.Struct({
   cpuMillis: PositiveInteger,
   memoryBytes: PositiveInteger,

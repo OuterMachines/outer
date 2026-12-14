@@ -13,6 +13,7 @@ import {
   Semaphore,
 } from "effect"
 import {
+  type PlaceCapacityCharge,
   type PlaceCapacityLease,
   type PlaceCapacityPriority,
   makePlaceCapacity,
@@ -47,6 +48,7 @@ export type PlaceSelection = {
   readonly placeId: string
   readonly identity: string
   readonly source?: string
+  readonly charge?: PlaceCapacityCharge
 }
 
 export type PlaceAttemptAuthority = {
@@ -481,6 +483,7 @@ export function makePlaceLifecycle<A>(input: {
                   id: entry.capacityId,
                   taskId: entry.selection.taskId,
                   source: entry.selection.source,
+                  charge: entry.selection.charge,
                   keeps: request.keeps,
                   priority: entry.priority,
                 })

@@ -46,7 +46,41 @@
     "build": "effect-tsgo tsrs --declaration",
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
+  "imports": {
+    "#program-effects": {
+      "types": "./src/program-effects.ts",
+      "development": "./src/program-effects.ts",
+      "default": "./dist/program-effects.js"
+    },
+    "#workflow-preview": {
+      "types": "./src/workflow-preview.ts",
+      "development": "./src/workflow-preview.ts",
+      "default": "./dist/workflow-preview.js"
+    },
+    "#program-search": {
+      "types": "./src/program-search.ts",
+      "development": "./src/program-search.ts",
+      "default": "./dist/program-search.js"
+    },
+    "#program-tools": {
+      "types": "./src/program-tools.ts",
+      "development": "./src/program-tools.ts",
+      "default": "./dist/program-tools.js"
+    },
+    "#program-values": {
+      "types": "./src/program-values.ts",
+      "development": "./src/program-values.ts",
+      "default": "./dist/program-values.js"
+    },
+    "#program-source": {
+      "types": "./src/program-source.ts",
+      "development": "./src/program-source.ts",
+      "default": "./dist/program-source.js"
+    }
+  },
   "dependencies": {
+    "@jridgewell/trace-mapping": "catalog:",
+    "@outer/gate": "workspace:*",
     "@outer/services": "workspace:*",
     "@outermachines/cryo": "workspace:*",
     "effect": "catalog:",

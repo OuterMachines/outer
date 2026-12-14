@@ -122,6 +122,7 @@ import {
   Option,
   Predicate,
   Redacted,
+  Schedule,
   Schema,
   Scope,
   type Types,
@@ -1533,7 +1534,7 @@ export function taskPlaceMcpServers(input: {
         unavailable.push({
           serverId: server.serverId,
           serverName: server.displayName,
-          reason: `its tools reach the web, and web access is off in ${input.place?.displayName ?? "this place"}, so none of them are offered. The person can turn web access on for that place in the Space's settings.`,
+          reason: `web access is off in ${input.place?.displayName ?? "this place"} (enable in Space settings).`,
         })
         continue
       }
@@ -2259,14 +2260,29 @@ export function mcpToolCallerFor(input: {
 
 const preparedFreshness = new Map<string, string>()
 
-export function prepareSpaceMcpUnlessConfigured(input: {
-  readonly personId: string
-  readonly spaceId: string
-  readonly taskId: string
-}) {
+export function prepareSpaceMcpUnlessConfigured(
+  input: {
+    readonly personId: string
+    readonly spaceId: string
+    readonly taskId: string
+  },
+  restored?: ReadonlySet<string>,
+) {
   return Effect.gen(function* () {
     const runtime = yield* OuterMcpRuntime
     const space = { personId: input.personId, spaceId: input.spaceId }
+    const connecting = (ids: ReadonlySet<string>) =>
+      runtime.listStatuses(space).pipe(
+        Effect.repeat({
+          while: (statuses) =>
+            statuses.some(
+              (server) =>
+                ids.has(server.serverId) && server.state === "connecting",
+            ),
+          schedule: Schedule.spaced("50 millis"),
+        }),
+        Effect.asVoid,
+      )
     const preparedKey = `${input.personId}\u0000${input.spaceId}`
     const freshness = yield* spaceMcpFreshness(input.spaceId).pipe(
       Effect.option,
@@ -2275,8 +2291,11 @@ export function prepareSpaceMcpUnlessConfigured(input: {
       (yield* runtime.configuredVersion(space)) !== undefined &&
       Option.isSome(freshness) &&
       preparedFreshness.get(preparedKey) === freshness.value
-    )
+    ) {
+      if (restored)
+        yield* withinMcpListingDeadline(connecting(restored), () => Effect.void)
       return
+    }
     const preparing = yield* prepareMcpServers(input.spaceId, {
       spaceId: input.spaceId,
       taskId: input.taskId,
@@ -2298,7 +2317,22 @@ export function prepareSpaceMcpUnlessConfigured(input: {
           },
         }),
       ),
-      Effect.asVoid,
+      Effect.map(
+        ({ servers, statusesByServerId }) =>
+          restored ??
+          new Set(
+            servers
+              .filter(
+                (server) =>
+                  server.enabled &&
+                  server.transportKind === "streamable_http" &&
+                  (server.source === "user" || server.source === undefined) &&
+                  statusesByServerId.get(server.serverId)?.state ===
+                    "connecting",
+              )
+              .map((server) => server.serverId),
+          ),
+      ),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt
@@ -2309,11 +2343,17 @@ export function prepareSpaceMcpUnlessConfigured(input: {
       ),
       Effect.forkDetach,
     )
-    yield* withinMcpListingDeadline(Fiber.join(preparing), () =>
-      Effect.logWarning(
-        "The Space's MCP servers were not prepared in time, so this Attempt is offered those that were ready.",
-        { spaceId: input.spaceId },
+    yield* withinMcpListingDeadline(
+      Fiber.join(preparing).pipe(
+        Effect.flatMap((ids) =>
+          ids && ids.size > 0 ? connecting(ids) : Effect.void,
+        ),
       ),
+      () =>
+        Effect.logWarning(
+          "The Space's MCP servers were not prepared in time, so this Attempt is offered those that were ready.",
+          { spaceId: input.spaceId },
+        ),
     )
   })
 }

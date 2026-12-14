@@ -63,6 +63,14 @@ export const outerLeadFeed = sqliteTable(
       table.task,
       table.revision,
     ),
+    index("outer_lead_feed_task_progress_idx").on(
+      table.owner,
+      table.task,
+      table.revision,
+      table.itemId,
+      table.chain,
+      table.previousTaskRevision,
+    ),
     index("outer_lead_feed_space_task_idx").on(
       table.owner,
       table.space,
@@ -74,6 +82,9 @@ export const outerLeadFeed = sqliteTable(
       .where(leadAdmissionRow(table)),
     index("outer_lead_feed_settled_idx")
       .on(table.owner, table.task, table.revision)
+      .where(leadSettledRow(table)),
+    index("outer_lead_feed_settled_item_idx")
+      .on(table.owner, table.task, table.revision, table.itemId)
       .where(leadSettledRow(table)),
   ],
 )
@@ -120,6 +131,11 @@ export const outerLeadTaskHeads = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.owner, table.task] }),
     index("outer_lead_task_heads_space_idx").on(table.owner, table.space),
+    index("outer_lead_task_heads_settled_idx").on(
+      table.owner,
+      table.settled,
+      table.task,
+    ),
   ],
 )
 

@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "places-paired",
-    "shows": "A Pi Task on first working in first's sandbox names second's sandbox for a child in its working copy, local-computer-sandboxed@<second's computer>:parent: nothing is created and its create_task answer names first's sandbox as its working copy on this computer; the same child named local-computer-sandboxed:parent is created, runs its command in that copy and wakes the Task with exit 0"
+    "shows": "A Pi Task on first working in first's sandbox names second's sandbox for a child in its working copy, local-computer-sandboxed@<second's computer>:parent: nothing is created and its tools.tasks.create answer names first's sandbox as its working copy on this computer; the same child named local-computer-sandboxed:parent is created, runs its command in that copy and wakes the Task with exit 0"
   },
   "requires": [
     "paired-space-id",
@@ -96,9 +96,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo pn-parent-ran"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo pn-parent-ran" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -144,31 +146,33 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "pn-elsewhere",
-              "nodes": [
-                {
-                  "key": "pn-elsewhere",
-                  "goal": {
-                    "statement": "Work in your creator's copy on the other computer.",
-                    "details": null
-                  },
-                  "place": {
-                    "$concat": [
-                      "local-computer-sandboxed@",
-                      {
-                        "$binding": "paired-second-computer"
-                      },
-                      ":parent"
-                    ]
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
+              "source": "export default async function main(input) { try { return await tools.tasks.create(input) } catch (error) { return { error: String(error) } } }",
+              "input": {
+                "key": "pn-elsewhere",
+                "nodes": [
+                  {
+                    "key": "pn-elsewhere",
+                    "goal": {
+                      "statement": "Work in your creator's copy on the other computer.",
+                      "details": null
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        { "$binding": "paired-second-computer" },
+                        ":parent"
+                      ]
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -192,6 +196,8 @@
         },
         "match": {
           "messageIncludes": [
+            "status: completed",
+            "\"error\":",
             "Task pn-elsewhere names local-computer-sandboxed@",
             "but your working copy is in local-computer-sandboxed@",
             " on this computer, so nothing was created: give it place"
@@ -244,24 +250,28 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "key": "pn-here",
-              "nodes": [
-                {
-                  "key": "pn-here",
-                  "goal": {
-                    "statement": "Run a command in your creator's copy.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed:parent",
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "echo pn-ran-here"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "pn-here",
+                "nodes": [
+                  {
+                    "key": "pn-here",
+                    "goal": {
+                      "statement": "Run a command in your creator's copy.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed:parent",
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "return await run(\"echo pn-ran-here\")"
+                    }
                   }
-                }
-              ]
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -284,7 +294,19 @@
           "$binding": "pn-task"
         },
         "match": {
-          "messageIncludes": ["Created 1 Task: pn-here"]
+          "messageIncludes": [
+            "status: completed",
+            "\"created\": [",
+            "\"key\": \"pn-here\"",
+            "\"taskId\": \"task:",
+            {
+              "$concat": [
+                "\"parentTaskId\": \"",
+                { "$binding": "pn-task" },
+                "\""
+              ]
+            }
+          ]
         },
         "timeoutMs": 20000
       },
@@ -329,7 +351,9 @@
           "$binding": "pn-task"
         },
         "match": {
-          "messageIncludes": ["pn-ran-here", "exit 0"]
+          "messageIncludes": [
+            "{\"stdout\":\"pn-ran-here\\n\",\"stderr\":\"\",\"exitCode\":0}"
+          ]
         },
         "timeoutMs": 30000
       },
@@ -339,6 +363,12 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "{\"stdout\":\"pn-ran-here\\n\",\"stderr\":\"\",\"exitCode\":0}"
           }
         }
       ]

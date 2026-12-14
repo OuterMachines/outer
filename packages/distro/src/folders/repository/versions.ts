@@ -1,3 +1,5 @@
+import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
+import type { SpaceResourceFailure } from "@outer/gate/contracts/space-resources"
 import { and, eq, inArray } from "drizzle-orm"
 import { Effect, Option } from "effect"
 import {
@@ -139,7 +141,79 @@ export function makeRepositoryVersions(scope: RepositoryAccessScope) {
       )
       return yield* hydrateVersion(version)
     })
-  return { ...scope, requireFinalizedVersion, headVersionRow, getVersion, head }
+  const boundFiles: SpaceFolderRepositoryApi["boundFiles"] = (
+    actor,
+    folderId,
+    authorize,
+  ) =>
+    Effect.gen(function* () {
+      const resource = yield* authorize()
+      const hidden: SpaceResourceFailure = {
+        _tag: "SpaceResourceFailure",
+        code: "not_found",
+        next: "stop",
+        message: "The Folder or file is unavailable.",
+      }
+      if (actor.kind !== "context_identity" || resource.id !== folderId)
+        return yield* Effect.fail(hidden)
+      const row = yield* scope
+        .requireFolderRow(folderId)
+        .pipe(Effect.mapError(() => hidden))
+      const owner = yield* scope
+        .ownerForFolder(folderId)
+        .pipe(Effect.mapError(() => hidden))
+      if (
+        !ownerPrincipalRefsEqual(resource.owner, owner) ||
+        row.role !== null ||
+        row.kindId !== resource.providerId
+      )
+        return yield* Effect.fail(hidden)
+      yield* scope
+        .assertNotRestricted(actor, folderId)
+        .pipe(Effect.mapError(() => hidden))
+      yield* scope
+        .requireActiveFolder(folderId, row)
+        .pipe(Effect.mapError(() => hidden))
+      const version = yield* headVersionRow(folderId)
+      if (!version || version.folderId !== folderId)
+        return yield* Effect.fail(hidden)
+      const unavailable: SpaceResourceFailure = {
+        _tag: "SpaceResourceFailure",
+        code: "unavailable",
+        next: "wait",
+        message: "The committed Folder is unavailable.",
+      }
+      yield* requireFinalizedVersion(version, unavailable.message).pipe(
+        Effect.mapError(() => unavailable),
+      )
+      const current = yield* hydrateVersion(version).pipe(
+        Effect.mapError(() => unavailable),
+      )
+      const grant = yield* authorize()
+      if (
+        !ownerPrincipalRefsEqual(owner, grant.owner) ||
+        grant.id !== folderId ||
+        grant.providerId !== row.kindId
+      )
+        return yield* Effect.fail(hidden)
+      return {
+        resource,
+        folder: {
+          displayName: row.displayName,
+          generation: row.generation,
+          kindId: current.ref.kindId,
+        },
+        head: current,
+      }
+    })
+  return {
+    ...scope,
+    requireFinalizedVersion,
+    headVersionRow,
+    getVersion,
+    head,
+    boundFiles,
+  }
 }
 
 export type RepositoryVersionsScope = ReturnType<typeof makeRepositoryVersions>

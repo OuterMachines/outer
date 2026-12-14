@@ -1,0 +1,3736 @@
+{
+  "freshEnvironment": true,
+  "setup": "paired-gateways/prepare-space",
+  "id": "remote-job-receipt-follows-the-task",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "Two paired Gateways in the same environment run independent sandboxed Places on one host."
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A remote job keeps its worker processes and receipt through a controller restart. Canceling the Task ends it and frees its full CPU reservation. A running replacement blocks settlement until stopped. A completed command keeps one receipt and the same worker output across a retry, controller restart and holder handoff."
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "steps": [
+    {
+      "id": "rj-worker-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 22500,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/0/placeId"
+    },
+    {
+      "id": "rj-cancel-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rj-cancel-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rj-cancel-task",
+                "goal": {
+                  "statement": "Check a remote command before canceling this Task.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-cancel-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            "Check a remote command before canceling this Task."
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-cancel-task-controller",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ],
+      "retain": "/attempt/attemptId"
+    },
+    {
+      "id": "rj-cancel-idle",
+      "operation": "process.list",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-cancel-launch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-cancel-task-first"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const { places } = await tools.places.list({}); const host = places.find(p => p.computerId === input.controller && p.size?.of === \"computer\"); if (!host) throw new Error(\"Missing paired sandbox size\"); const cpuMillis = host.size.cpuCount * 1000; const worker = place({computerId:input.worker, placeId:\"local-computer-sandboxed\"}); const job = await worker.run(input.command, {sandbox:true, detached:true, resources:{cpuMillis}}); for (let i = 0; i < 16; i++) { const state = await wait(job, {timeoutMs:0}); if (state.independent && state.state === \"running\" && state.resources.cpuMillis === cpuMillis && state.computerId === input.worker) return \"held all CPUs \" + job.receiptId } throw new Error(\"The command did not run independently on the pinned worker at full capacity\") }",
+              "yield_time_ms": 25000,
+              "input": {
+                "worker": {
+                  "$binding": "paired-second-computer"
+                },
+                "controller": {
+                  "$binding": "paired-first-computer"
+                },
+                "command": ["sh", "-c", "sleep 600; printf rj-cancel-escaped"]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-cancel-active",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "result: \"held all CPUs sha256:"
+          }
+        }
+      ],
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "rj-cancel-task-receipt",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "(sha256:[0-9a-f]{64})"
+        },
+        {
+          "as": "rj-cancel-task-execution",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "execution_id: (program_[0-9a-f-]+)"
+        }
+      ]
+    },
+    {
+      "id": "rj-cancel-task-program",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-cancel-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/outputs/program/executionId",
+            "equals": {
+              "$binding": "rj-cancel-task-execution"
+            }
+          }
+        },
+        "pointer": "/0/outputs/program/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "program_run"
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/executionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-execution"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "retain": "/0/outputs/program/executionId"
+    },
+    {
+      "id": "rj-cancel-job",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-cancel-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "running"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "run"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/disposition",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-cancel-task-receipt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/receiptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-receipt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/programExecutionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-program"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/canCancel",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/command",
+          "expect": {
+            "contains": "sleep 600"
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-cancel-running",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "descendantsOf": {
+          "$binding": "rj-cancel-idle",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "rj-cancel-idle",
+          "pointer": "/processes/*/pid"
+        },
+        "present": true,
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-cancel-compete",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-cancel-active"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { try { const { places } = await tools.places.list({}); const host = places.find(p => p.computerId === input.controller && p.size?.of === \"computer\"); if (!host) throw new Error(\"Missing paired sandbox size\"); const cpuMillis = host.size.cpuCount * 1000; const worker = place({computerId:input.worker, placeId:\"local-computer-sandboxed\"}); const job = await worker.run(input.command, {sandbox:true, detached:true, resources:{cpuMillis}}); for (let i = 0; i < 16; i++) { const state = await wait(job, {timeoutMs:0}); if (state.independent && state.state === \"running\" && state.resources.cpuMillis === cpuMillis && state.computerId === input.worker) return \"held all CPUs \" + job.receiptId } throw new Error(\"The command did not run independently on the pinned worker at full capacity\") } catch (error) { return error.message } }",
+              "yield_time_ms": 25000,
+              "input": {
+                "worker": {
+                  "$binding": "paired-second-computer"
+                },
+                "controller": {
+                  "$binding": "paired-first-computer"
+                },
+                "command": ["sh", "-c", "printf capacity-should-block"]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-cancel-blocked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "run_refused: unavailable: No eligible Place confirmed this command and its CPU and memory reservation."
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-cancel-held",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-cancel-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "running"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-cancel-job",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-job"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-before-restart-response",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-cancel-blocked"
+        },
+        "actions": [
+          {
+            "say": "Recorded the remote output."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-before-restart-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "attemptId": {
+          "$binding": "rj-cancel-task-controller"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "rj-restart-live",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/commandReplay",
+          "expect": {
+            "equals": false
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "rj-after-live-restart-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-after-live-restart",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-cancel-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "running"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-cancel-job",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-job"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-same-worker-processes",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "rj-cancel-idle",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "rj-cancel-idle",
+          "pointer": "/processes/*/pid"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/processes/*/processId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-running",
+              "pointer": "/processes/*/processId"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-reattach",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rj-cancel-task"
+            }
+          },
+          "body": {
+            "text": "Check the job still occupying the worker after restart.",
+            "whenBusy": "followUp",
+            "key": "rj-reattach"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "rj-reattach-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            "Check the job still occupying the worker after restart.",
+            {
+              "$concat": [
+                {
+                  "$binding": "rj-cancel-task-receipt"
+                },
+                " (running)"
+              ]
+            }
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-reattached",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ],
+      "retain": "/attempt/attemptId"
+    },
+    {
+      "id": "rj-live-lookup",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-reattach-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const state = await wait(input, {timeoutMs:0}); const page = await work(); if (page.work.length !== 1 || page.work[0].receiptId !== state.receiptId || page.work[0].state !== state.state || page.work[0].computerId !== state.computerId) throw new Error(\"The Task work list disagrees with the live receipt\"); return state.state + \" on \" + state.computerId + \" for \" + state.receiptId }",
+              "yield_time_ms": 25000,
+              "input": {
+                "receiptId": {
+                  "$binding": "rj-cancel-task-receipt"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-alive",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            {
+              "$concat": [
+                "result: \"running on ",
+                {
+                  "$binding": "paired-second-computer"
+                },
+                " for ",
+                {
+                  "$binding": "rj-cancel-task-receipt"
+                },
+                "\""
+              ]
+            }
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-cancel-now",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rj-cancel-task"
+            }
+          },
+          "body": {
+            "reason": "Cancel the Task during the remote command.",
+            "key": "rj-cancel-now"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-cancel-now-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rj-cancel-task"
+        },
+        "settled": true,
+        "timeoutMs": 40000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "retain": "/task/outcome"
+    },
+    {
+      "id": "rj-cancel-stopped",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-cancel-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "canceled"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "run"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/state",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/0/disposition",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-cancel-task-receipt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/receiptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-receipt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/programExecutionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-task-program"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "equals": {
+              "$binding": "rj-cancel-job",
+              "pointer": "/startedAt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/canCancel",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-cancel-exited",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "descendantsOf": {
+          "$binding": "rj-cancel-idle",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "rj-cancel-idle",
+          "pointer": "/processes/*/pid"
+        },
+        "present": false,
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-stop-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rj-stop-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rj-stop-task",
+                "goal": {
+                  "statement": "Run a remote command in the newly released capacity, then stop only that command.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-stop-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            "Run a remote command in the newly released capacity, then stop only that command."
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-stop-task-controller",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rj-stop-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ],
+      "retain": "/attempt/attemptId"
+    },
+    {
+      "id": "rj-stop-idle",
+      "operation": "process.list",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/role",
+          "expect": {
+            "equals": "gateway"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-stop-launch",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-stop-task-first"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const { places } = await tools.places.list({}); const host = places.find(p => p.computerId === input.controller && p.size?.of === \"computer\"); if (!host) throw new Error(\"Missing paired sandbox size\"); const cpuMillis = host.size.cpuCount * 1000; const worker = place({computerId:input.worker, placeId:\"local-computer-sandboxed\"}); const job = await worker.run(input.command, {sandbox:true, detached:true, resources:{cpuMillis}}); for (let i = 0; i < 16; i++) { const state = await wait(job, {timeoutMs:0}); if (state.independent && state.state === \"running\" && state.resources.cpuMillis === cpuMillis && state.computerId === input.worker) return \"held all CPUs \" + job.receiptId } throw new Error(\"The command did not run independently on the pinned worker at full capacity\") }",
+              "yield_time_ms": 25000,
+              "input": {
+                "worker": {
+                  "$binding": "paired-second-computer"
+                },
+                "controller": {
+                  "$binding": "paired-first-computer"
+                },
+                "command": ["sh", "-c", "sleep 600; printf rj-stop-escaped"]
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-active",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-stop-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "result: \"held all CPUs sha256:"
+          }
+        }
+      ],
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "rj-stop-task-receipt",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "(sha256:[0-9a-f]{64})"
+        },
+        {
+          "as": "rj-stop-task-execution",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "execution_id: (program_[0-9a-f-]+)"
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-task-program",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-stop-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/outputs/program/executionId",
+            "equals": {
+              "$binding": "rj-stop-task-execution"
+            }
+          }
+        },
+        "pointer": "/0/outputs/program/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "program_run"
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/executionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-execution"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "retain": "/0/outputs/program/executionId"
+    },
+    {
+      "id": "rj-stop-job",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-stop-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "running"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "run"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/state",
+          "expect": {
+            "equals": "running"
+          }
+        },
+        {
+          "pointer": "/0/disposition",
+          "expect": {
+            "equals": "waiting"
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-stop-task-receipt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/receiptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-receipt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/programExecutionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-program"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/canCancel",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/command",
+          "expect": {
+            "contains": "sleep 600"
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-stop-running",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "descendantsOf": {
+          "$binding": "rj-stop-idle",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "rj-stop-idle",
+          "pointer": "/processes/*/pid"
+        },
+        "present": true,
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "minLength": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-stop-too-soon",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-stop-active"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-stop-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: failed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "processes_running"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": {
+              "$concat": [
+                "sh in local-computer-sandboxed (job ",
+                {
+                  "$binding": "rj-stop-task-receipt"
+                },
+                ", running "
+              ]
+            }
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-stop-still-live",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-stop-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "running"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-stop-job",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-job"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-stop-command",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancelJob",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rj-stop-task"
+            },
+            "receiptId": {
+              "$binding": "rj-stop-job",
+              "pointer": "/receiptId"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-stop-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "canceled"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "run"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/state",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/0/disposition",
+          "expect": {
+            "equals": "canceled"
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-stop-task-receipt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/receiptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-receipt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/programExecutionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-task-program"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "equals": {
+              "$binding": "rj-stop-job",
+              "pointer": "/startedAt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/canCancel",
+          "expect": {
+            "present": false
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-stop-exited",
+      "operation": "wait",
+      "input": {
+        "kind": "process",
+        "descendantsOf": {
+          "$binding": "rj-stop-idle",
+          "pointer": "/processes/0/pid"
+        },
+        "except": {
+          "$binding": "rj-stop-idle",
+          "pointer": "/processes/*/pid"
+        },
+        "present": false,
+        "timeoutMs": 25000
+      },
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 0
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-stop-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-stop-refused"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-stop-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": ["\"settle\": true"]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "\"settle\": true"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-stop-acknowledge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-stop-answer"
+        },
+        "actions": [
+          {
+            "say": "The remote work has ended."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-stop-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rj-stop-task"
+        },
+        "settled": true,
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "retain": "/task/outcome",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "rj-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "rj-task",
+                "goal": {
+                  "statement": "Read one remote result again without rerunning the command.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-task-first",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            "Read one remote result again without rerunning the command."
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-task-controller",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rj-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ],
+      "retain": "/attempt/attemptId"
+    },
+    {
+      "id": "rj-run",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-task-first"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const worker = place({computerId:input.worker, placeId:\"local-computer-sandboxed\"}); const job = await worker.run([\"sh\",\"-c\",\"printf worker-%s $$\"], {sandbox:true, detached:true}); const result = await wait(job); return result.state + \" \" + result.receiptId + \" \" + result.stdout }",
+              "yield_time_ms": 25000,
+              "input": {
+                "worker": {
+                  "$binding": "paired-second-computer"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-returned",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "result: \"completed sha256:"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": " worker-"
+          }
+        }
+      ],
+      "retain": "/0/requestId",
+      "capture": [
+        {
+          "as": "rj-task-receipt",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "(sha256:[0-9a-f]{64})"
+        },
+        {
+          "as": "rj-task-output",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "(worker-[0-9]+)"
+        },
+        {
+          "as": "rj-task-execution",
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "pattern": "execution_id: (program_[0-9a-f-]+)"
+        }
+      ]
+    },
+    {
+      "id": "rj-task-program",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/outputs/program/executionId",
+            "equals": {
+              "$binding": "rj-task-execution"
+            }
+          }
+        },
+        "pointer": "/0/outputs/program/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "program_run"
+          }
+        },
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/executionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-execution"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/program/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "retain": "/0/outputs/program/executionId"
+    },
+    {
+      "id": "rj-result",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "tool_call"
+          }
+        },
+        {
+          "pointer": "/0/name",
+          "expect": {
+            "equals": "run"
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/state",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/disposition",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-task-receipt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/receiptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-receipt"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/startedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/programExecutionId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-program"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/0/outputs/job/stdout",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-output"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-first-response",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-returned"
+        },
+        "actions": [
+          {
+            "say": "Recorded the remote output."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-first-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "attemptId": {
+          "$binding": "rj-task-controller"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "rj-retry",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rj-task"
+            }
+          },
+          "body": {
+            "text": "Retry the lookup on the same computer.",
+            "whenBusy": "followUp",
+            "key": "rj-retry"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "rj-retry-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": ["Retry the lookup on the same computer."]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-retry-inspection",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rj-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ],
+      "retain": "/attempt/attemptId",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-retry-lookup",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-retry-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const handle = { receiptId: input.receiptId }; const [status, result, page] = await Promise.all([wait(handle, {timeoutMs:0}), wait(handle), work()]); if (page.work.length !== 1 || page.work[0].receiptId !== input.receiptId || page.work[0].state !== \"completed\" || status.receiptId !== input.receiptId || result.receiptId !== input.receiptId || status.state !== \"completed\" || result.state !== \"completed\" || status.revision !== result.revision || status.stdout !== result.stdout) throw new Error(\"The two receipt lookups disagree\"); return \"verified \" + input.label + \" \" + result.receiptId + \" \" + result.stdout }",
+              "yield_time_ms": 25000,
+              "input": {
+                "receiptId": {
+                  "$binding": "rj-task-receipt"
+                },
+                "label": "rj-retry"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-retry-found",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            {
+              "$concat": [
+                "result: \"verified ",
+                "rj-retry",
+                " ",
+                {
+                  "$binding": "rj-task-receipt"
+                },
+                " ",
+                {
+                  "$binding": "rj-task-output"
+                },
+                "\""
+              ]
+            }
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-retry-same",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-result",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-result"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-retry-response",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-retry-found"
+        },
+        "actions": [
+          {
+            "say": "Recorded the remote output."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-retry-finished",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "attemptId": {
+          "$binding": "rj-retry-inspection"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/attempt/outcome"
+    },
+    {
+      "id": "rj-restart",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "rj-first-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-after-restart",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-result",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-result"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    },
+    {
+      "id": "rj-hand-over",
+      "gateway": "first",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-release"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/leads/0/outcome",
+          "expect": {
+            "equals": "moved"
+          }
+        },
+        {
+          "pointer": "/answer/data/leads/0/to",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-first-sleeps",
+      "operation": "env.freeze",
+      "input": {
+        "state": "frozen",
+        "descendants": true
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-successor",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "rj-task"
+            }
+          },
+          "body": {
+            "text": "Read the original receipt on the successor.",
+            "whenBusy": "followUp",
+            "key": "rj-successor"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "rj-successor-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": ["Read the original receipt on the successor."]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-successor-inspection",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "rj-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/holder/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 3
+          }
+        }
+      ],
+      "retain": "/attempt/attemptId",
+      "gateway": "second"
+    },
+    {
+      "id": "rj-successor-lookup",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-successor-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const handle = { receiptId: input.receiptId }; const [status, result, page] = await Promise.all([wait(handle, {timeoutMs:0}), wait(handle), work()]); if (page.work.length !== 1 || page.work[0].receiptId !== input.receiptId || page.work[0].state !== \"completed\" || status.receiptId !== input.receiptId || result.receiptId !== input.receiptId || status.state !== \"completed\" || result.state !== \"completed\" || status.revision !== result.revision || status.stdout !== result.stdout) throw new Error(\"The two receipt lookups disagree\"); return \"verified \" + input.label + \" \" + result.receiptId + \" \" + result.stdout }",
+              "yield_time_ms": 25000,
+              "input": {
+                "receiptId": {
+                  "$binding": "rj-task-receipt"
+                },
+                "label": "rj-successor"
+              }
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-successor-found",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": [
+            {
+              "$concat": [
+                "result: \"verified ",
+                "rj-successor",
+                " ",
+                {
+                  "$binding": "rj-task-receipt"
+                },
+                " ",
+                {
+                  "$binding": "rj-task-output"
+                },
+                "\""
+              ]
+            }
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-successor-same",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-result",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-result"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "second"
+    },
+    {
+      "id": "rj-first-wakes",
+      "operation": "env.freeze",
+      "input": {
+        "state": "thawed",
+        "descendants": true
+      },
+      "assert": [
+        {
+          "pointer": "/frozen",
+          "expect": {
+            "equals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-first-is-back",
+      "gateway": "first",
+      "operation": "env.desktop",
+      "input": {
+        "call": "claims-back"
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": 200
+          }
+        },
+        {
+          "pointer": "/answer/data/resumed",
+          "expect": {
+            "atLeast": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-first-back-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-successor-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-successor-found"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-successor-answer",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
+          "messageIncludes": ["\"settle\": true"]
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "second"
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "rj-successor-acknowledge",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "rj-successor-answer"
+        },
+        "actions": [
+          {
+            "say": "The remote work has ended."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rj-successor-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "rj-task"
+        },
+        "settled": true,
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ],
+      "retain": "/task/outcome",
+      "gateway": "second"
+    },
+    {
+      "id": "rj-returned-home",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.transcript",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "rj-task"
+              }
+            }
+          },
+          "select": "/data/items",
+          "filter": {
+            "pointer": "/name",
+            "equals": "run"
+          }
+        },
+        "pointer": "/0/outputs/job/state",
+        "expect": {
+          "equals": "completed"
+        },
+        "retryStatuses": [404, 409, 503],
+        "timeoutMs": 45000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/toolCallId",
+          "expect": {
+            "equals": {
+              "$concat": [
+                "job:",
+                {
+                  "$binding": "rj-result",
+                  "pointer": "/receiptId"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "pointer": "/0/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "rj-task-controller"
+            }
+          }
+        },
+        {
+          "pointer": "/0/outputs/job",
+          "expect": {
+            "equals": {
+              "$binding": "rj-result"
+            }
+          }
+        }
+      ],
+      "retain": "/0/outputs/job",
+      "gateway": "first"
+    }
+  ]
+}

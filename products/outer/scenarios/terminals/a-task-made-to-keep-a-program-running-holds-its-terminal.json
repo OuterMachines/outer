@@ -66,7 +66,7 @@
         },
         "match": {
           "messageIncludes": ["[rk]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -89,9 +89,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rk-kept', command: \"(trap \\\"printf rk-ended > temporary/rk-ended.txt; exit\\\" HUP TERM; sleep 600 & wait) & wait\" })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('opened', () => tools.terminals.terminal_open({ label: 'rk-kept', command: \"(trap \\\"printf rk-ended > temporary/rk-ended.txt; exit\\\" HUP TERM; sleep 600 & wait) & wait\" })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

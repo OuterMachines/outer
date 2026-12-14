@@ -669,7 +669,7 @@ export function makeEnvironment(
             ),
           ),
         )
-    const spans = yield* makeSpanReceiver(config.spans === true)
+    const spans = yield* makeSpanReceiver(config.spans ?? false)
     const timings = makeTimings(spans)
     const servedWebApp = Effect.gen(function* () {
       if (config.webApp !== true) return undefined

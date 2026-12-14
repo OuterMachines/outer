@@ -21,6 +21,7 @@ import type { EventAccepted } from "#outer/execution-core/accept"
 
 export type TaskPublishedCallableInvocationInput = {
   readonly live: LiveAttempt
+  readonly canPlanJobs: boolean
   readonly callable: PublishedCallable
   readonly arguments: AttemptStartInput["input"]
   readonly toolCallId?: string
@@ -171,6 +172,7 @@ export type AttemptSchedulerServiceApi = {
     Crypto.Crypto
   >
   readonly interruptTask: (input: {
+    readonly stopJobs?: boolean
     readonly taskId: string
     readonly reason: string
     readonly evidenceRefs?: ReadonlyArray<TaskEvidenceRef>

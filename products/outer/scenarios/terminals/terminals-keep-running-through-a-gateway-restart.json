@@ -121,7 +121,7 @@
         },
         "match": {
           "messageIncludes": ["[rs]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -144,9 +144,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rsbox' })); store('rsbox', id(out[0])); await call('net', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"curl -s https://site.test/; echo; echo rs-mark-$((6*7))\", keys: ['Enter'] })); await call('job', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"sleep 900 & echo rs-job-started\", keys: ['Enter'] })); await call('lc', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'rslc', place: 'local-computer', command: \"sleep 900\" })); store('rslc', id(out[out.length - 1])); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'rsbox' })); store('rsbox', id(out[0])); await call('net', () => tools.terminals.terminal_send({ terminal: load('rsbox'), text: \"curl -s https://site.test/; echo; echo rs-mark-$((6*7))\", keys: ['Enter'] })); await call('job', () => tools.terminals.terminal_send({ terminal: load('rsbox'), text: \"sleep 900 & echo rs-job-started\", keys: ['Enter'] })); await call('lc', () => tools.terminals.terminal_open({ label: 'rslc', place: 'local-computer', command: \"sleep 900\" })); store('rslc', id(out[out.length - 1])); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -306,9 +307,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('box', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('rsbox') })); await call('jobs', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"jobs\", keys: ['Enter'] })); await call('net2', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('rsbox'), text: \"curl -s https://site.test/; echo; echo rs-after-$((7*7))\", keys: ['Enter'] })); await call('lc2', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('rslc') })); await call('all', () => tools.mcp__outer__mcp_terminals_terminal_list({})); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('box', () => tools.terminals.terminal_read({ terminal: load('rsbox') })); await call('jobs', () => tools.terminals.terminal_send({ terminal: load('rsbox'), text: \"jobs\", keys: ['Enter'] })); await call('net2', () => tools.terminals.terminal_send({ terminal: load('rsbox'), text: \"curl -s https://site.test/; echo; echo rs-after-$((7*7))\", keys: ['Enter'] })); await call('lc2', () => tools.terminals.terminal_read({ terminal: load('rslc') })); await call('all', () => tools.terminals.terminal_list({})); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

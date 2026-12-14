@@ -883,6 +883,33 @@ const devServerPortMessage: SpaceThreadMessage = {
   links: [devServerPortLink],
 }
 
+const webPreviewLink = {
+  id: "outer-web-preview-docs",
+  kind: "web" as const,
+  title: "Effect Documentation",
+  url: "https://effect.website/docs",
+}
+
+const webInlineLink = {
+  id: "outer-web-inline-astro",
+  kind: "web" as const,
+  title: "StyleX Documentation",
+  url: "https://stylexjs.com/docs/learn/",
+}
+
+const webLinkMessage: SpaceThreadMessage = {
+  id: "outer-web-link-previews",
+  sender: outer,
+  sentAt: at(17, 2),
+  body: `Here are the reference docs for the layout tokens:
+
+![StyleX styling API reference](link:https://stylexjs.com/docs/learn/)
+
+I also left the Effect docs card below if you want to check the runtime primitives alongside this thread.`,
+  attachments: [],
+  links: [webInlineLink, webPreviewLink],
+}
+
 const longPrompt = [
   "Before the release, run a focused review of everything that landed on `main` in the last 24 hours. Don't fix anything yet, I want a report first.",
   "",
@@ -1382,6 +1409,7 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
     unifiedReviewMessage,
     officePreviewMessage,
     devServerPortMessage,
+    webLinkMessage,
     longPromptMessage,
     longPromptReply,
   ],

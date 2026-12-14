@@ -118,6 +118,11 @@
       "development": "./src/provider-storage/index.ts",
       "default": "./dist/provider-storage/index.js"
     },
+    "./space-resources": {
+      "types": "./src/space-resources.ts",
+      "development": "./src/space-resources.ts",
+      "default": "./dist/space-resources.js"
+    },
     "./folder-kind": {
       "types": "./src/folder-kind/index.ts",
       "development": "./src/folder-kind/index.ts",
@@ -207,6 +212,16 @@
       "types": "./src/workspace/index.ts",
       "development": "./src/workspace/index.ts",
       "default": "./dist/workspace/index.js"
+    },
+    "./execution-surface/program-catalog": {
+      "types": "./src/execution-surface/program-catalog.ts",
+      "development": "./src/execution-surface/program-catalog.ts",
+      "default": "./dist/execution-surface/program-catalog.js"
+    },
+    "./execution-surface/program-graph": {
+      "types": "./src/execution-surface/program-graph.ts",
+      "development": "./src/execution-surface/program-graph.ts",
+      "default": "./dist/execution-surface/program-graph.js"
     },
     "./execution-surface/runtime": {
       "types": "./src/execution-surface/runtime.ts",
@@ -368,6 +383,10 @@
         "types": "./dist/provider-storage/index.d.ts",
         "default": "./dist/provider-storage/index.js"
       },
+      "./space-resources": {
+        "types": "./dist/space-resources.d.ts",
+        "default": "./dist/space-resources.js"
+      },
       "./folder-kind": {
         "types": "./dist/folder-kind/index.d.ts",
         "default": "./dist/folder-kind/index.js"
@@ -431,6 +450,14 @@
       "./workspace": {
         "types": "./dist/workspace/index.d.ts",
         "default": "./dist/workspace/index.js"
+      },
+      "./execution-surface/program-catalog": {
+        "types": "./dist/execution-surface/program-catalog.d.ts",
+        "default": "./dist/execution-surface/program-catalog.js"
+      },
+      "./execution-surface/program-graph": {
+        "types": "./dist/execution-surface/program-graph.d.ts",
+        "default": "./dist/execution-surface/program-graph.js"
       },
       "./execution-surface/runtime": {
         "types": "./dist/execution-surface/runtime.d.ts",

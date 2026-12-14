@@ -1,3 +1,4 @@
+import { connectionAddresses } from "#outer/egress/address-fallback"
 import { isTaskInspectionPath } from "@outer/gate/contracts/task-inspection"
 import { VM_SETUP_FETCH_TIMEOUT_SECONDS } from "@outer/services/place"
 import type { AttemptApiEgressRoute } from "#outer/egress/attempt-api-egress"
@@ -210,7 +211,6 @@ const OPEN_MAXIMUM_TUNNELS = 64
 const NETWORK_CARD_MAXIMUM_TUNNELS = 256
 const NETWORK_CARD_REFUSAL_LOG_EVERY_MS = 60_000
 const OPEN_MAXIMUM_BYTES = 8_589_934_592
-const OPEN_MAXIMUM_ADDRESS_ATTEMPTS = 4
 const MAXIMUM_HEADER_BYTES = 32 * 1024
 const API_SOCKET_REQUEST_BASE = "http://api.socket.invalid"
 const REFUSAL_HEADER = "X-Outer-Broker-Refusal"
@@ -1219,15 +1219,12 @@ export const cellEgressBrokerLayer = Layer.effect(
               reason: `destination_${authorized.failure.code}`,
             }
           const decision = authorized.success
-          const addresses = decision.destination.resolvedAddresses.slice(
-            0,
-            OPEN_MAXIMUM_ADDRESS_ATTEMPTS,
-          )
+          const addresses = connectionAddresses(decision)
           if (decision.decision !== "allow" || addresses.length === 0)
             return { ok: false, reason: decision.reason }
-          const routes = addresses.map((selected) =>
+          const routes = addresses.map((address) =>
             publicRoute({
-              address: selected.address,
+              address,
               port,
               resolvedFrom: decision.destination.hostname,
             }),

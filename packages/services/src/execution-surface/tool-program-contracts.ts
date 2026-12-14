@@ -1,3 +1,5 @@
+import { ProgramActivitySchema } from "@outer/gate/contracts/program-activity"
+import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 import { Data, Effect, Context as EffectContext, Schema } from "effect"
 
 export const TOOL_PROGRAM_LIFECYCLE_OBSERVER_SCHEMA_VERSION =
@@ -12,7 +14,20 @@ const NonNegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0))
 const Timestamp = NonEmptyTrimmedString
 
+export const ToolProgramBudget = Schema.Struct({
+  maxToolCalls: Schema.optionalKey(NonNegativeInteger),
+  timeoutMs: Schema.optionalKey(PositiveInteger),
+}).check(
+  Schema.makeFilter((budget) =>
+    budget.maxToolCalls !== undefined || budget.timeoutMs !== undefined
+      ? undefined
+      : "A program budget needs a call or active-time limit.",
+  ),
+)
+export type ToolProgramBudget = typeof ToolProgramBudget.Type
+
 export const ToolProgramRuntimeRunnerConfig = Schema.Struct({
+  programBudget: Schema.optionalKey(ToolProgramBudget),
   initialYieldMs: Schema.optional(NonNegativeInteger),
   timeoutMs: Schema.optional(PositiveInteger),
   pauseLeaseMs: Schema.optional(PositiveInteger),
@@ -94,7 +109,66 @@ export type ProgramReplayInFlightCall = Schema.Schema.Type<
   typeof ProgramReplayInFlightCall
 >
 
+export const ProgramEffectItem = Schema.Struct({
+  operationId: Schema.String.check(
+    Schema.isPattern(/^operation:[1-9][0-9]{0,15}$/u),
+  ),
+  name: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_.:-]{1,160}$/u)),
+  receiptId: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u)),
+  ),
+})
+export type ProgramEffectItem = typeof ProgramEffectItem.Type
+
+const receiptList = Schema.Array(ProgramEffectItem).check(
+  Schema.isMaxLength(32),
+)
+export const ProgramEffectHistory = Schema.Struct({
+  completed: receiptList,
+  unconfirmed: receiptList,
+  omittedCompleted: NonNegativeInteger,
+  omittedUnconfirmed: NonNegativeInteger,
+})
+export type ProgramEffectHistory = typeof ProgramEffectHistory.Type
+
+const programFile = Schema.NonEmptyString.check(Schema.isMaxLength(4096))
+const toolAlias = Schema.NonEmptyString.check(Schema.isMaxLength(2048))
+export const ProgramReplayCapture = Schema.Struct({
+  version: Schema.Literal("outer.program-restore.v1"),
+  executionId: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(
+        /^program_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+      ),
+    ),
+  ),
+  scope: Schema.optionalKey(
+    Schema.NonEmptyString.check(Schema.isMaxLength(16384)),
+  ),
+  host: Schema.Literals(["outer.runtime.v1", "outer.places.v1"]),
+  entry: programFile,
+  files: Schema.Record(programFile, Schema.String).check(
+    Schema.makeFilter((files) =>
+      Object.keys(files).length <= 16 &&
+      Object.values(files).reduce(
+        (total, source) => total + new TextEncoder().encode(source).byteLength,
+        0,
+      ) <= 262144
+        ? undefined
+        : "The captured program graph exceeds its limits.",
+    ),
+  ),
+  compiler: Schema.NonEmptyString.check(Schema.isMaxLength(96)),
+  input: Schema.optionalKey(Schema.Json),
+  aliases: Schema.Array(
+    Schema.Struct({ path: toolAlias, address: toolAlias }),
+  ).check(Schema.isMaxLength(4096)),
+  effects: ProgramEffectHistory,
+})
+export type ProgramReplayCapture = typeof ProgramReplayCapture.Type
+
 export const ProgramReplaySnapshot = Schema.Struct({
+  frozen: Schema.optionalKey(ProgramReplayCapture),
   format: Schema.Literal("cryo-v1"),
   wasmSha256: NonEmptyTrimmedString,
   sourceSha256: NonEmptyTrimmedString,
@@ -564,6 +638,9 @@ export function copyToolProgramPlainData(input: {
           }),
         )
       }
+      if (input.mode === "inbound_argument" && descriptor.value === undefined) {
+        continue
+      }
       frames.push({
         kind: "visit",
         value: descriptor.value,
@@ -621,6 +698,7 @@ export const ToolProgramPublicDiagnosticKind = Schema.Literals([
   "resource_limit_exceeded",
   "cancelled",
   "execution_lost",
+  "script_error",
   "internal_error",
 ])
 export type ToolProgramPublicDiagnosticKind = Schema.Schema.Type<
@@ -666,13 +744,15 @@ export const ToolProgramFailureSource = Schema.Literals([
   "timeout",
   "cancelled",
   "execution_lost",
+  "script_error",
   "internal",
 ])
 export type ToolProgramFailureSource = Schema.Schema.Type<
   typeof ToolProgramFailureSource
 >
 
-export const TOOL_PROGRAM_REFUSAL_PREFIX = /^(?:read|run|write|tool)_refused: /u
+export const TOOL_PROGRAM_REFUSAL_PREFIX =
+  /^(?:read|run|write|tool|image)_refused: /u
 
 const TOOL_PROGRAM_FAILURE_DIAGNOSTICS = {
   typescript_parse: {
@@ -778,6 +858,12 @@ const TOOL_PROGRAM_FAILURE_DIAGNOSTICS = {
     message: "Tool Program execution state could not be reconstructed.",
     retryable: true,
   },
+  script_error: {
+    kind: "script_error",
+    code: "TOOL_PROGRAM_SCRIPT_ERROR",
+    message: "Tool Program execution threw an uncaught exception.",
+    retryable: false,
+  },
   internal: {
     kind: "internal_error",
     code: "TOOL_PROGRAM_FAILED",
@@ -795,6 +881,25 @@ const TOOL_PROGRAM_FAILURE_DIAGNOSTICS = {
   }
 >
 
+const TOOL_PROGRAM_PUBLIC_MESSAGE_MAX_CHARS = 1024
+
+export function sanitizeToolProgramPublicMessage(text: string): string {
+  const withoutDataUrls = text.replace(
+    /data:[^\s,;'"`]*;base64,[A-Za-z0-9+/=]{16,}/giu,
+    "[data-url]",
+  )
+  const redactedSchemes = withoutDataUrls.replace(
+    /\b(Bearer|Basic)\s+[A-Za-z0-9._+/=-]{8,}/giu,
+    "$1 [redacted]",
+  )
+  const redacted = redactCredentialTextForModel(redactedSchemes)
+  const collapsed = redacted.replace(/\s*\r?\n+\s*/gu, " ").trim()
+  if (collapsed.length <= TOOL_PROGRAM_PUBLIC_MESSAGE_MAX_CHARS) {
+    return collapsed
+  }
+  return `${collapsed.slice(0, TOOL_PROGRAM_PUBLIC_MESSAGE_MAX_CHARS - 3)}...`
+}
+
 export function normalizeToolProgramFailure(input: {
   readonly source: ToolProgramFailureSource
   readonly correlationId?: string
@@ -811,6 +916,12 @@ export function normalizeToolProgramFailure(input: {
     readonly suggestions?: ReadonlyArray<string>
   } = TOOL_PROGRAM_FAILURE_DIAGNOSTICS[input.source]
   const declaredRefusal = input.source === "tool_refusal"
+  const allowsDeclaredMessage =
+    input.source === "tool_refusal" || input.source === "script_error"
+  const sanitizedDeclaredMessage =
+    allowsDeclaredMessage && input.declaredMessage
+      ? sanitizeToolProgramPublicMessage(input.declaredMessage)
+      : ""
   const suggestions = input.suggestions ?? normalized.suggestions
   return {
     kind: normalized.kind,
@@ -819,8 +930,8 @@ export function normalizeToolProgramFailure(input: {
         ? input.declaredCode
         : normalized.code,
     message:
-      declaredRefusal && input.declaredMessage
-        ? input.declaredMessage
+      sanitizedDeclaredMessage.length > 0
+        ? sanitizedDeclaredMessage
         : normalized.message,
     retryable:
       declaredRefusal && typeof input.retryable === "boolean"
@@ -911,6 +1022,11 @@ export interface ToolProgramBridgeExtension {
       readonly callId: string
       readonly executionId: string
       readonly waitsOutside?: (statement: string | null) => void
+      readonly readResources?:
+        | (() => Promise<
+            import("@outer/services/sandbox/runner").RunnerPlaceListResult["resources"]
+          >)
+        | undefined
     },
   ) => Effect.Effect<ToolProgramBridgeValue, ToolProgramPublicDiagnostic>
 }
@@ -1359,6 +1475,7 @@ export const ToolProgramLifecycleObserverEvent = Schema.Union([
   Schema.Struct({
     ...ToolProgramLifecycleObserverEventFields,
     kind: Schema.Literal("opened"),
+    activity: Schema.optionalKey(ProgramActivitySchema),
     limits: Schema.Record(Schema.String, Schema.Unknown),
   }),
   Schema.Struct({
@@ -1369,6 +1486,7 @@ export const ToolProgramLifecycleObserverEvent = Schema.Union([
   Schema.Struct({
     ...ToolProgramLifecycleObserverEventFields,
     kind: Schema.Literal("paused"),
+    activity: Schema.optionalKey(ProgramActivitySchema),
     pauseId: NonEmptyTrimmedString,
     pauseLeaseExpiresAt: Timestamp,
     authority: Schema.Literals(["host", "model"]),
@@ -1394,6 +1512,7 @@ export const ToolProgramLifecycleObserverEvent = Schema.Union([
   Schema.Struct({
     ...ToolProgramLifecycleObserverEventFields,
     kind: Schema.Literal("terminal"),
+    activity: Schema.optionalKey(ProgramActivitySchema),
     status: Schema.Literals(["completed", "failed", "terminated", "expired"]),
     publicTraceRef: Schema.optional(NonEmptyTrimmedString),
     retentionExpiresAt: Timestamp,

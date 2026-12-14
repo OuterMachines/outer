@@ -12,12 +12,18 @@ import {
 import { reviewedPlaceOf } from "#outer/execution-host/reviewed-place"
 import { latestOwnAttempt } from "#outer/task/core/progress"
 import {
+  type TemporaryScratchScope,
   askedCommandsText,
   commandPermission,
   commandSummary,
   rememberCommandPrefixes,
 } from "#outer/execution-host/command-permissions"
 import type { SpaceThreadAskRequest } from "@outer/gate/contracts/space-thread"
+import {
+  approvedForProgram,
+  programCommandGrant,
+  type ProgramCommandReview,
+} from "#outer/runtime/services/program-command-review"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { placeCannot } from "@outer/gate/contracts/space-places"
 import {
@@ -156,6 +162,7 @@ class PermissionRequestDeliveryError extends Data.TaggedError(
 const PermissionSelectionSchema = Schema.Struct({
   optionId: Schema.Literals([
     "approve",
+    "approve_script",
     "approve_task",
     "approve_remember",
     "deny",
@@ -880,6 +887,7 @@ export function attemptHarnessApproval(input: {
 }
 
 export type OuterPermissionReview = {
+  readonly requirePerson?: true
   readonly full?: true
   readonly reuseLag?: number
   readonly context?: { readonly [key: string]: Schema.Json }
@@ -966,9 +974,11 @@ function askedRequest(input: {
 export function authorizeOuterPermission(input: {
   readonly eventBus: GatewayEventBusApi
   readonly request: OuterPermissionAuthorizeInput
+  readonly program?: ProgramCommandReview
   readonly annotations?: ToolAnnotations
   readonly reusesReviewsOf?: string
   readonly review?: OuterPermissionReview
+  readonly scratch?: TemporaryScratchScope
   readonly asksAlways?: boolean
 }) {
   return Effect.gen(function* () {
@@ -1066,9 +1076,14 @@ export function authorizeOuterPermission(input: {
     const ownerAsks = calledPlace?.asks
     const choice = ownerAsks ?? settings.choice
     const commandDecision = command
-      ? yield* commandPermission({ commands: patterns, settings })
+      ? yield* commandPermission({
+          commands: patterns,
+          settings,
+          ...(input.scratch === undefined ? {} : { scratch: input.scratch }),
+        })
       : null
-    const fullReview = input.review?.full === true
+    const requirePerson = input.review?.requirePerson === true
+    const fullReview = requirePerson || input.review?.full === true
     const decidedByHarness =
       metadata.decidedByHarness === true &&
       !fullReview &&
@@ -1100,7 +1115,7 @@ export function authorizeOuterPermission(input: {
         } else if (
           (commandDecision.decision === "allow" ||
             (decidedByHarness && !commandDecision.byRule)) &&
-          (!fullReview || choice === "full_access")
+          (!fullReview || (choice === "full_access" && !requirePerson))
         )
           return { allowed: true }
       } else if (
@@ -1109,7 +1124,10 @@ export function authorizeOuterPermission(input: {
         callRunsUnasked
       )
         return { allowed: true }
-      if (choice === "full_access")
+      if (
+        choice === "full_access" &&
+        !(requirePerson && commandDecision?.decision === "allow")
+      )
         return permissionDenied(
           "Full access asks no one, so a command a Space command rule asks about is refused.",
         )
@@ -1136,6 +1154,45 @@ export function authorizeOuterPermission(input: {
         permission,
         patterns,
       }))
+    )
+      return { allowed: true }
+    const commandScope =
+      input.program &&
+      shell &&
+      !fullReview &&
+      !outside &&
+      !reviewedByHarness &&
+      !input.asksAlways &&
+      ownerAsks === undefined &&
+      choice === "ask_for_approval" &&
+      patterns.length === 1 &&
+      spaceRules !== null
+        ? {
+            program: input.program,
+            personId: request.personId,
+            taskId,
+            attemptId,
+            spaceId,
+            placeId: place.placeId,
+            computerId: computer,
+            deadlineAt: attempt.execution.deadlineAt,
+            policy: canonicalJson([
+              settings,
+              placeCheck.declaration ?? null,
+              placeCheck.managedPolicy ?? null,
+            ]),
+            rules: canonicalJson(spaceRules),
+            permission,
+            patterns,
+          }
+        : undefined
+    const scriptGrant = commandScope
+      ? yield* programCommandGrant(commandScope)
+      : undefined
+    if (
+      commandScope &&
+      scriptGrant &&
+      (yield* approvedForProgram(commandScope, scriptGrant))
     )
       return { allowed: true }
     const author = personRef(request.personId)
@@ -1243,6 +1300,11 @@ export function authorizeOuterPermission(input: {
       placeComputer: computer,
     }
     const optionResolution: GatewayRecord = { approve: { outcome: "grant" } }
+    delete payloadMetadata.scriptGrant
+    if (scriptGrant) {
+      payloadMetadata.scriptGrant = scriptGrant
+      optionResolution.approve_script = { outcome: "grant" }
+    }
     if (!fullReview) optionResolution.approve_task = { outcome: "grant" }
     if (commandPrefixes.length > 0)
       optionResolution.approve_remember = { outcome: "grant", persist: "space" }
@@ -1296,6 +1358,15 @@ export function authorizeOuterPermission(input: {
         ]
       : [
           { id: "approve", label: "Approve", style: "primary" },
+          ...(scriptGrant
+            ? [
+                {
+                  id: "approve_script",
+                  label: "Approve for this script run",
+                  style: "secondary",
+                },
+              ]
+            : []),
           ...(fullReview
             ? []
             : [
@@ -1340,7 +1411,10 @@ export function authorizeOuterPermission(input: {
     if (timeoutMs !== undefined)
       payload.expiresAt = new Date(now + timeoutMs).toISOString()
     const reviewed =
-      choice === "approve_for_me" && !reviewedByHarness && !handOver
+      choice === "approve_for_me" &&
+      !reviewedByHarness &&
+      !handOver &&
+      !requirePerson
     const scope: ReviewScoreScope | undefined =
       input.reusesReviewsOf === undefined || fullReview
         ? undefined
@@ -1438,6 +1512,19 @@ export function authorizeOuterPermission(input: {
       return permissionDenied(
         selection.message ?? "The person denied this request.",
       )
+    if (selection.optionId === "approve_script") {
+      if (
+        !commandScope ||
+        !scriptGrant ||
+        answer.answeredBy !== "person" ||
+        (yield* programCommandGrant(commandScope))?.scope !==
+          scriptGrant.scope ||
+        !(yield* approvedForProgram(commandScope, scriptGrant))
+      )
+        return permissionDenied(
+          "The program, permission or its limits changed. Ask again before running this command.",
+        )
+    }
     if (
       selection.optionId === "approve_remember" &&
       answer.answeredBy === "person" &&

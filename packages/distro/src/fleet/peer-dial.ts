@@ -740,11 +740,18 @@ function makePeerDialIgnoringProbation(): Omit<PeerDialApi, "attemptToLead"> {
         unreachableMessage: message,
         failedAt: now,
       })
-      if (standing.unreachableSince === null)
-        yield* readinessMoved(pair.peer.computerId)
-      if ((warned.get(pair.pairId) ?? 0) <= now) {
+      const newlyUnreachable = standing.unreachableSince === null
+      if (newlyUnreachable) yield* readinessMoved(pair.peer.computerId)
+      if (newlyUnreachable && (warned.get(pair.pairId) ?? 0) <= now) {
         warned.set(pair.pairId, now + UNREACHABLE_LOG_EVERY_MS)
         yield* Effect.logWarning(message).pipe(
+          Effect.annotateLogs({
+            event: "peer.dial_unreachable",
+            pairId: pair.pairId,
+          }),
+        )
+      } else {
+        yield* Effect.logDebug(message).pipe(
           Effect.annotateLogs({
             event: "peer.dial_unreachable",
             pairId: pair.pairId,

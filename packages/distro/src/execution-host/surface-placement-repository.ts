@@ -1,3 +1,4 @@
+import { declaredJobRoom } from "#outer/execution-host/declared-job-capacity"
 import {
   decodeExecutionSurfaceOffer,
   decodeExecutionSurfaceReservationRequest,
@@ -1316,7 +1317,16 @@ export const surfacePlacementRepositoryLayer = Layer.effect(
             at: receipt.issuedAt,
           })
           const resources = request.resources
+          const jobRoom = request.reservationId.startsWith("declared-job:")
+            ? yield* declaredJobRoom(
+                database,
+                request.offer,
+                resources,
+                receipt.issuedAt,
+              )
+            : undefined
           if (
+            jobRoom === 0 ||
             (offer.attempts !== null &&
               used + resources.concurrentAttempts > offer.attempts) ||
             resources.maximumDurationMs > offer.maximumAttemptDurationMs
@@ -1361,19 +1371,20 @@ export const surfacePlacementRepositoryLayer = Layer.effect(
             .insert(outerExecutionSurfaceReservations)
             .values(reservation)
             .run()
-          yield* db
-            .insert(outerExecutionSurfaceSeatResources)
-            .values({
-              taskSeatId: receipt.taskSeat.seatId,
-              taskId: receipt.operationRef.taskId,
-              cpuMillis: receipt.resources.cpuMillis,
-              memoryBytes: receipt.resources.memoryBytes,
-              storageBytes: receipt.resources.storageBytes,
-              concurrentAttempts: receipt.resources.concurrentAttempts,
-              recordedAt: receipt.issuedAt,
-            })
-            .onConflictDoNothing()
-            .run()
+          if (!request.reservationId.startsWith("declared-job:"))
+            yield* db
+              .insert(outerExecutionSurfaceSeatResources)
+              .values({
+                taskSeatId: receipt.taskSeat.seatId,
+                taskId: receipt.operationRef.taskId,
+                cpuMillis: receipt.resources.cpuMillis,
+                memoryBytes: receipt.resources.memoryBytes,
+                storageBytes: receipt.resources.storageBytes,
+                concurrentAttempts: receipt.resources.concurrentAttempts,
+                recordedAt: receipt.issuedAt,
+              })
+              .onConflictDoNothing()
+              .run()
           return { kind: "reserved" as const, receipt }
         }),
         database,

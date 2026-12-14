@@ -16,7 +16,7 @@ import {
 import { HostCredentialAuthority } from "#outer/credentials/host-credential-authority"
 import {
   ProviderCredentialCatalog,
-  type ProviderCredentialCatalogError,
+  ProviderCredentialCatalogError,
 } from "#outer/credentials/provider-credential-catalog"
 import { ProviderCredentialFreshness } from "#outer/credentials/provider-credential-freshness"
 import { makeBearerExchangeHold } from "#outer/model-egress/bearer-exchange"
@@ -43,7 +43,7 @@ export type AuthorizedModelEgressOpenInput = Omit<
   | "effectCrypto"
   | "bearerExchangeHold"
   | "modelCallAnswered"
->
+> & { readonly fixedConnection?: boolean }
 
 export type AuthorizedModelEgressServiceApi = {
   readonly inspect: (input: {
@@ -217,6 +217,7 @@ export const authorizedModelEgressServiceLayer = Layer.effect(
       ) => {
         const held = chosen
         if (
+          input.fixedConnection === true ||
           held === undefined ||
           held.providerId !== request.providerId ||
           missed.reason !== "unavailable"
@@ -252,14 +253,25 @@ export const authorizedModelEgressServiceLayer = Layer.effect(
             : {
                 ...credentialCatalog,
                 get: (request) =>
-                  credentialCatalog
-                    .get({
-                      ...request,
-                      ...connectionFor(request.providerId),
-                    })
-                    .pipe(
-                      Effect.catch((missed) => chooseAgain(request, missed)),
-                    ),
+                  input.fixedConnection === true &&
+                  chosen?.providerId !== request.providerId
+                    ? Effect.fail(
+                        new ProviderCredentialCatalogError({
+                          reason: "chosen_unavailable",
+                          message:
+                            "The selected account is unavailable on this model route.",
+                        }),
+                      )
+                    : credentialCatalog
+                        .get({
+                          ...request,
+                          ...connectionFor(request.providerId),
+                        })
+                        .pipe(
+                          Effect.catch((missed) =>
+                            chooseAgain(request, missed),
+                          ),
+                        ),
               },
         credentialFreshness:
           chosen === undefined

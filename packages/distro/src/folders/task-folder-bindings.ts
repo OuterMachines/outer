@@ -1,4 +1,8 @@
-import { TaskFolderBindingSetSchema } from "@outer/gate/contracts/space-folders"
+import {
+  TaskFolderBindingSetSchema,
+  type SpaceFolderError,
+} from "@outer/gate/contracts/space-folders"
+import { afterSqliteTransactionCommit } from "#outer/database/sqlite-transaction"
 import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
@@ -64,6 +68,26 @@ type TaskBindingFilterSubject = {
   readonly taskId: string
   readonly spaceId: string
   readonly personId: string
+}
+
+type WithdrawFolders = (
+  taskIds: ReadonlyArray<string>,
+) => Effect.Effect<void, SpaceFolderError>
+
+const withdrawals = new WeakMap<object, WithdrawFolders>()
+
+export function handleFolderWithdrawals(
+  database: SqliteGatewayDatabaseService,
+  withdraw: WithdrawFolders,
+) {
+  return Effect.acquireRelease(
+    Effect.sync(() => withdrawals.set(database.db, withdraw)),
+    () =>
+      Effect.sync(() => {
+        if (withdrawals.get(database.db) === withdraw)
+          withdrawals.delete(database.db)
+      }),
+  ).pipe(Effect.asVoid)
 }
 
 export function retractTaskFolderBindings(
@@ -365,6 +389,16 @@ export function retractTaskFolderBindings(
       }
     }
 
+    const withdraw = withdrawals.get(database.db)
+    if (withdraw && input.retireEditCopies && input.taskId === undefined) {
+      const tasks = [...new Set([...withdrawnSet, ...discardedCopyTaskIds])]
+      if (tasks.length)
+        yield* afterSqliteTransactionCommit(
+          withdraw(tasks),
+          database,
+          JSON.stringify(["withdraw-folder-access", tasks]),
+        )
+    }
     return {
       withdrawnTaskIds: [...withdrawnSet],
       discardedCopyTaskIds,

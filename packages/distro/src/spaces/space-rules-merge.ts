@@ -79,14 +79,6 @@ const placeIdentity: Identity = (entry) =>
       )
     : undefined
 
-const managerComputerIdentity: Identity = (entry) => {
-  if (!isJsonRecord(entry)) return undefined
-  if (entry.kind === "lead") return "lead"
-  return entry.kind === "computer" && Predicate.isString(entry.computer)
-    ? `computer:${entry.computer}`
-    : undefined
-}
-
 const commandRuleIdentity: Identity = (entry) =>
   isJsonRecord(entry) && isJsonList(entry.prefix)
     ? canonicalJson(entry.prefix)
@@ -117,7 +109,6 @@ const SPACE_RULES_IDENTITIES: ReadonlyMap<string, Identity> = new Map([
   ["places.attached", placeIdentity],
   ["places.agents", placeIdentity],
   ["places.programs", placeIdentity],
-  ["managerComputers", managerComputerIdentity],
   ["folders", stringField("folderId")],
   ["folderPrewarm", stringField("folderId")],
   ["folderPrewarmPlaces", folderPrewarmPlaceIdentity],

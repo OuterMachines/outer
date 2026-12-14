@@ -339,6 +339,7 @@ export function deliverPersonCommands<
     command: OutboxCommand,
     commit: Effect.Effect<void, LE, LR>,
   ) => Effect.Effect<void, LE, LR>
+  readonly withdrawOnFailure?: (cause: unknown) => boolean
   readonly refused?: (
     command: OutboxCommand,
     message: string,
@@ -371,6 +372,7 @@ export function deliverPersonCommands<
       kind: input.kind,
       commandId: input.commandId,
       withSourceLock: input.withSourceLock,
+      withdrawOnFailure: input.withdrawOnFailure,
       deliver: (command) =>
         Effect.gen(function* () {
           const address = yield* input.address(command)
@@ -444,10 +446,10 @@ export function deliverPersonCommands<
             ),
           ),
         ),
-      ...(refusedResult === undefined
-        ? {}
-        : {
-            finalRefusal: ({ cause, command, firstAttemptAt }) =>
+      finalRefusal:
+        refusedResult === undefined
+          ? undefined
+          : ({ cause, command, firstAttemptAt }) =>
               Effect.gen(function* () {
                 const ending = finalRelayRefusal(cause, firstAttemptAt, {
                   now: yield* Clock.currentTimeMillis,
@@ -476,7 +478,6 @@ export function deliverPersonCommands<
                   ),
                 ),
               ),
-          }),
       recordOutcome: (command, outcome) =>
         Effect.gen(function* () {
           const value = yield* personCommandDeliveredKind.encode({

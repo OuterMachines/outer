@@ -1,10 +1,78 @@
-import type { AccountAgent } from "@outer/gate/contracts/account-settings"
+import type {
+  AccountAgent,
+  AccountAgentHarness,
+} from "@outer/gate/contracts/account-settings"
 import type { ExecutionSelectionTuple } from "@outer/gate/contracts/execution-selection"
 import type { SpaceExecutionSetup } from "@outer/gate/contracts/space-messages"
 
 export type AgentModelCatalog = SpaceExecutionSetup["processors"]
 type CatalogModel = NonNullable<AgentModelCatalog[number]["models"]>[number]
 export type AgentModel = CatalogModel & { readonly processorId: string }
+
+export const withAccount = (
+  harness: AccountAgentHarness,
+  family: string,
+  accountId: string | null | undefined,
+): AccountAgentHarness => {
+  const { [family]: _previous, ...others } = harness.accounts ?? {}
+  const accounts =
+    accountId === undefined ? others : { ...others, [family]: accountId }
+  const { accounts: _accounts, ...rest } = harness
+  return Object.keys(accounts).length === 0 ? rest : { ...rest, accounts }
+}
+
+export const withOption = (
+  harness: AccountAgentHarness,
+  option: string,
+  on: boolean,
+): AccountAgentHarness => ({
+  ...harness,
+  options: { ...harness.options, [option]: on },
+})
+
+export const withRole = (
+  agent: AccountAgent,
+  role: "default" | "permission",
+  execution: ExecutionSelectionTuple | undefined,
+): AccountAgent => {
+  const { [role]: _previous, ...rest } = agent
+  return execution === undefined ? rest : { ...rest, [role]: execution }
+}
+
+export const withOfferedModels = (
+  agent: AccountAgent,
+  allModels: ReadonlyArray<AgentModel>,
+  offered: ReadonlyArray<AgentModel>,
+  keys: ReadonlyArray<string>,
+  on: boolean,
+): AccountAgent => {
+  const current = new Set(offered.map((candidate) => candidate.modelKey))
+  for (const key of keys)
+    if (on) current.add(key)
+    else current.delete(key)
+  const models = allModels
+    .filter((candidate) => current.has(candidate.modelKey))
+    .map((candidate) => candidate.modelRouteRef)
+  const connected = allModels.filter((candidate) => candidate.available)
+  const followsConnected =
+    connected.length === current.size &&
+    connected.every((candidate) => current.has(candidate.modelKey))
+  const { models: _models, ...rest } = agent
+  return followsConnected ? rest : { ...rest, models }
+}
+
+export const agentIdFor = (name: string, taken: ReadonlySet<string>) => {
+  const base =
+    name
+      .toLocaleLowerCase()
+      .replace(/[^a-z0-9]+/gu, "-")
+      .replace(/^-+|-+$/gu, "")
+      .slice(0, 48) || "agent"
+  if (!taken.has(base)) return base
+  let index = 2
+  while (taken.has(`${base}-${index}`)) index += 1
+  return `${base}-${index}`
+}
 
 export const modelKey = (route: {
   readonly accessProviderId: string

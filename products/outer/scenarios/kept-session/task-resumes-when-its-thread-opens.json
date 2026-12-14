@@ -9,7 +9,7 @@
   "artifacts": {
     "suite": "visit-resumes",
     "shows": "The Space's conversation answers a message, so its session is kept and the Space has greeted. A standing Task that is not the conversation then answers a first turn, and its harness process ends between turns, so its session is gone and the Gateway says it closed. The person opens the Space and then the Task's thread, and the app tells the Gateway with the runtime socket's thread.opened. That brings the Task's session back before the person writes: a new harness process starts under the Space's worker, it is the one that serves the next turn, and that turn's request reaches the model with the first reply in it and the whole first request as its unchanged prefix, so the harness picked its own session up. Before the change nothing told the Gateway a thread had opened, and the next turn started the harness itself",
-    "cannotAssert": "How long the turn takes to reach the model; it is reported by to-latency and not asserted. Which listed process is the Task's harness process is taken from its place: the Task's first Attempt runs in the spare place a fresh Task takes, so under that exec server its worker comes first, then the Task's harness process, and last the next spare Claude process the harness keeps; the session thread.opened brings back opens in the Space's place, so under the conversation's exec server its worker comes first, then the conversation's harness process, then the Task's. to-first-settled and to-reading-settled wait three seconds for the short-lived processes a Claude session starts beside itself to end, since no public operation names them",
+    "cannotAssert": "to-latency reports how long the next turn takes to reach the model. The first Attempt can share a worker with the Space conversation or use its own. The process list does not name harnesses. Record the conversation's processes before creating the Task, then exclude its live harness when identifying the Task's harness and spare. Verify the worker and spare survive the interruption. Exclude that spare when checking which new process thread.opened starts, and require that the conversation keeps its original processes.",
     "reports": [
       {
         "step": "to-latency",
@@ -166,6 +166,42 @@
           "pointer": "/attempt/outcome",
           "expect": {
             "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-previous-place",
+      "operation": "process.list",
+      "input": {
+        "taskId": {
+          "$binding": "to-conversation"
+        }
+      },
+      "retain": "/processes/0/pid",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "to-previous-harnesses",
+      "operation": "process.list",
+      "input": {
+        "descendantsOf": {
+          "$binding": "to-previous-place"
+        }
+      },
+      "retain": "/processes",
+      "assert": [
+        {
+          "pointer": "/processes",
+          "expect": {
+            "length": 2
           }
         }
       ]
@@ -357,9 +393,15 @@
       "input": {
         "descendantsOf": {
           "$binding": "to-worker"
-        }
+        },
+        "except": [
+          {
+            "$binding": "to-previous-harnesses",
+            "pointer": "/1/pid"
+          }
+        ]
       },
-      "retain": "/processes/1/processId",
+      "retain": "/processes",
       "assert": [
         {
           "pointer": "/processes",
@@ -396,7 +438,8 @@
       "operation": "process.interrupt",
       "input": {
         "processId": {
-          "$binding": "to-harness-one"
+          "$binding": "to-harness-one",
+          "pointer": "/1/processId"
         },
         "signal": "SIGKILL"
       },
@@ -415,7 +458,8 @@
       "input": {
         "kind": "process",
         "processId": {
-          "$binding": "to-harness-one"
+          "$binding": "to-harness-one",
+          "pointer": "/1/processId"
         },
         "timeoutMs": 20000
       },
@@ -454,7 +498,13 @@
       "input": {
         "descendantsOf": {
           "$binding": "to-worker"
-        }
+        },
+        "except": [
+          {
+            "$binding": "to-previous-harnesses",
+            "pointer": "/1/pid"
+          }
+        ]
       },
       "retain": "/processes",
       "assert": [
@@ -462,6 +512,24 @@
           "pointer": "/processes",
           "expect": {
             "length": 2
+          }
+        },
+        {
+          "pointer": "/processes/0",
+          "expect": {
+            "equals": {
+              "$binding": "to-harness-one",
+              "pointer": "/0"
+            }
+          }
+        },
+        {
+          "pointer": "/processes/1",
+          "expect": {
+            "equals": {
+              "$binding": "to-harness-one",
+              "pointer": "/2"
+            }
           }
         }
       ]
@@ -481,6 +549,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/processes/0/pid",
+          "expect": {
+            "equals": {
+              "$binding": "to-previous-place"
+            }
+          }
         }
       ]
     },
@@ -490,7 +566,13 @@
       "input": {
         "descendantsOf": {
           "$binding": "to-space-place"
-        }
+        },
+        "except": [
+          {
+            "$binding": "to-harness-one",
+            "pointer": "/2/pid"
+          }
+        ]
       },
       "retain": "/processes",
       "assert": [
@@ -498,6 +580,14 @@
           "pointer": "/processes",
           "expect": {
             "length": 2
+          }
+        },
+        {
+          "pointer": "/processes",
+          "expect": {
+            "equals": {
+              "$binding": "to-previous-harnesses"
+            }
           }
         }
       ]
@@ -563,6 +653,10 @@
           {
             "$binding": "to-space-before",
             "pointer": "/1/pid"
+          },
+          {
+            "$binding": "to-harness-one",
+            "pointer": "/2/pid"
           }
         ],
         "present": true,
@@ -636,7 +730,13 @@
       "input": {
         "descendantsOf": {
           "$binding": "to-worker-before"
-        }
+        },
+        "except": [
+          {
+            "$binding": "to-harness-one",
+            "pointer": "/2/pid"
+          }
+        ]
       },
       "retain": "/processes",
       "assert": [
@@ -644,6 +744,24 @@
           "pointer": "/processes",
           "expect": {
             "length": 3
+          }
+        },
+        {
+          "pointer": "/processes/0",
+          "expect": {
+            "equals": {
+              "$binding": "to-previous-harnesses",
+              "pointer": "/0"
+            }
+          }
+        },
+        {
+          "pointer": "/processes/1",
+          "expect": {
+            "equals": {
+              "$binding": "to-previous-harnesses",
+              "pointer": "/1"
+            }
           }
         }
       ]
@@ -708,7 +826,13 @@
       "input": {
         "descendantsOf": {
           "$binding": "to-worker-before"
-        }
+        },
+        "except": [
+          {
+            "$binding": "to-harness-one",
+            "pointer": "/2/pid"
+          }
+        ]
       },
       "assert": [
         {

@@ -1,3 +1,9 @@
+import {
+  transcriptJobs,
+  type JobPage,
+  type JobPageRequest,
+} from "#outer/conversation/job-transcript"
+import { ProgramActivitySchema } from "@outer/gate/contracts/program-activity"
 import { readSpaceIdentity } from "#outer/spaces/space-identity"
 import { withoutHarnessEchoes } from "#outer/conversation/harness-echoes"
 import {
@@ -226,6 +232,7 @@ export type ModelCallResponse = Schema.Schema.Type<
 >
 
 export const ToolCallOutputsSchema = Schema.Struct({
+  program: Schema.optionalKey(ProgramActivitySchema),
   summary: Schema.String,
   result: Schema.NullOr(FleetFactJsonValueSchema),
   body: Schema.optional(Schema.String),
@@ -1557,6 +1564,9 @@ export type ConversationReaderApi = {
     },
     ConversationJournalError
   >
+  readonly jobPage: (
+    input: JobPageRequest,
+  ) => Effect.Effect<JobPage, ConversationJournalError>
   readonly threadConversation: (input: {
     readonly taskId: string
     readonly reader: JournalHistoryReader
@@ -4658,6 +4668,10 @@ export const conversationReaderLayer = Layer.effect(
       messageTail,
       thread,
       threadConversation,
+      jobPage: (input) =>
+        transcriptJobs(database, reader, input).pipe(
+          Effect.mapError(readFailed("The Task jobs could not be read.")),
+        ),
       threadMark,
       threadMarkHolds,
       threadTail,

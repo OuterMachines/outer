@@ -1,7 +1,7 @@
 {
   "id": "harness-enabled-elsewhere-leaves-space-running",
   "lane": "L2",
-  "budgetMs": 130000,
+  "budgetMs": 180000,
   "prerequisites": [
     "The harness's configure unit has run: the Space scenarios, the harness, its provider and local-computer, the sandboxed local place, the model hold",
     "delegation-spaces has run in this environment"
@@ -224,6 +224,46 @@
           "pointer": "",
           "expect": {
             "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "elsewhere-opencode-ready",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/processors",
+          "filter": {
+            "pointer": "/processorId",
+            "equals": "opencode"
+          }
+        },
+        "pointer": "/0/signIn",
+        "expect": {
+          "equals": "signed_in"
+        },
+        "timeoutMs": 90000
+      },
+      "retain": "/0/processorId",
+      "assert": [
+        {
+          "pointer": "/0/models/*/routeId",
+          "expect": {
+            "contains": "anthropic-api-key/claude-haiku-4-5"
+          }
+        },
+        {
+          "pointer": "/0/models/*/available",
+          "expect": {
+            "contains": true
           }
         }
       ]

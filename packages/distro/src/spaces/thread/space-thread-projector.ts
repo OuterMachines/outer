@@ -165,6 +165,7 @@ import {
   indexMembers,
   isCallTask,
   mentionedOf,
+  resolveContinuationChains,
   runningOf,
   startedChildren,
   startedSince,
@@ -1004,12 +1005,38 @@ export const spaceThreadProjectionLayer = Layer.effect(
           )
         return statuses
       })
+    const effectiveStatusesOf = (records: ReadonlyArray<TaskRecord>) =>
+      Effect.gen(function* () {
+        const { latestByHead } = yield* resolveContinuationChains({
+          database,
+          headIds: records.map((task) => task.taskId),
+        })
+        const knownIds = new Set(records.map((task) => task.taskId))
+        const missingLatest = [
+          ...new Set(
+            [...latestByHead.values()]
+              .map((row) => row.taskId)
+              .filter((taskId) => !knownIds.has(taskId)),
+          ),
+        ]
+        const latestRecords =
+          missingLatest.length === 0 ? [] : yield* recordsOf(missingLatest)
+        const statuses = yield* statusesOf([...records, ...latestRecords])
+        return new Map(
+          records.flatMap((task) => {
+            const effectiveId =
+              latestByHead.get(task.taskId)?.taskId ?? task.taskId
+            const status = statuses.get(effectiveId)
+            return status === undefined ? [] : [[task.taskId, status] as const]
+          }),
+        )
+      })
     const startedFactsOf = (
       records: ReadonlyArray<TaskRecord>,
       ownSpaceId: string,
     ) =>
       Effect.gen(function* () {
-        const statuses = yield* statusesOf(records)
+        const statuses = yield* effectiveStatusesOf(records)
         const among = spacesOnce(shortIds)
         const facts: Array<SpaceThreadTaskFacts> = []
         for (const task of records) {
@@ -1711,6 +1738,7 @@ export const spaceThreadProjectionLayer = Layer.effect(
                 authoringAddressRef: null,
                 askLineage: {
                   interactionRequestId: ask.interactionId,
+                  requestTaskId: ask.requestTaskId,
                   rootRef: task.rootRef,
                   taskRef: { kind: "task", taskId: task.taskId },
                   evidenceRefs: [firstAnchor, ...restAnchors],
@@ -1824,6 +1852,7 @@ export const spaceThreadProjectionLayer = Layer.effect(
                 authoringAddressRef: null,
                 askLineage: {
                   interactionRequestId: ask.interactionId,
+                  requestTaskId: ask.requestTaskId,
                   rootRef,
                   taskRef,
                   evidenceRefs: [evidenceRef],
@@ -1898,20 +1927,20 @@ export const spaceThreadProjectionLayer = Layer.effect(
               )
         const indexedOf = (members: ReadonlyArray<IndexMember>) =>
           Effect.gen(function* () {
-            const records = yield* recordsOf(
-              members.map((member) => member.taskId),
-            )
+            const records = yield* recordsOf([
+              ...new Set(members.map((member) => member.latestTaskId)),
+            ])
             const statuses = yield* statusesOf(records)
             const byId = new Map(records.map((task) => [task.taskId, task]))
             return members.flatMap(
               (member): ReadonlyArray<SpaceThreadIndexedTask> => {
-                const task = byId.get(member.taskId)
+                const task = byId.get(member.latestTaskId)
                 if (task === undefined) return []
                 return [
                   {
                     taskId: member.taskId,
                     kind: member.kind,
-                    status: statuses.get(member.taskId) ?? member.status,
+                    status: statuses.get(member.latestTaskId) ?? member.status,
                     settledAt: isTerminal(task)
                       ? (task.settlement?.recordedAt ?? null)
                       : null,
@@ -2366,7 +2395,7 @@ export const spaceThreadProjectionLayer = Layer.effect(
           .where(eq(executionDependencies.dependentTaskId, input.rootId))
           .all()
         const records = yield* recordsOf(sources.map(({ taskId }) => taskId))
-        const statuses = yield* statusesOf(records)
+        const statuses = yield* effectiveStatusesOf(records)
         return records.flatMap((task): ReadonlyArray<StartedEntry> => {
           const started = task.lineage?.find(
             (edge) =>

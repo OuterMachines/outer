@@ -115,9 +115,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "bash -c 'touch temporary/cr-made.txt' cr; env touch temporary/cr-made.txt; echo temporary/cr-made.txt | xargs touch; echo cr-ran"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "bash -c 'touch temporary/cr-made.txt' cr; env touch temporary/cr-made.txt; echo temporary/cr-made.txt | xargs touch; echo cr-ran"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -164,9 +168,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "test -e temporary/cr-made.txt; echo cr-exists-$?"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "test -e temporary/cr-made.txt; echo cr-exists-$?"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -219,7 +227,7 @@
         "select": "/data/items",
         "filter": {
           "pointer": "/name",
-          "equals": "bash"
+          "equals": "program_run"
         }
       },
       "retain": "/0/outputs/result",
@@ -235,6 +243,10 @@
           "expect": {
             "matches": "forbids touch temporary/cr-made\\.txt and env touch temporary/cr-made\\.txt and xargs touch, part of bash -c"
           }
+        },
+        {
+          "pointer": "/0/outputs/program/status",
+          "expect": { "equals": "failed" }
         }
       ]
     },
@@ -253,7 +265,7 @@
         "select": "/data/items",
         "filter": {
           "pointer": "/name",
-          "equals": "bash"
+          "equals": "program_run"
         }
       },
       "retain": "/1/outputs/result",

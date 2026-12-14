@@ -20,7 +20,12 @@ export const LLM_REFUSAL_CODES = [
 export const LlmRefusalCodeSchema = Schema.Literals(LLM_REFUSAL_CODES)
 export type LlmRefusalCode = Schema.Schema.Type<typeof LlmRefusalCodeSchema>
 
+const alias = Schema.optionalKey(
+  Schema.NonEmptyString.check(Schema.isMaxLength(256), Schema.isTrimmed()),
+)
 const LlmExecutorFields = {
+  modelAlias: alias,
+  accountAlias: alias,
   harness: Schema.optional(NonEmptyStringSchema),
   model: Schema.optional(NonEmptyStringSchema),
   thinking: Schema.optional(NonEmptyStringSchema),
@@ -40,7 +45,10 @@ export type LlmProgramRequest = Schema.Schema.Type<
   typeof LlmProgramRequestSchema
 >
 
-export const LlmAdmitRequestSchema = Schema.Struct(LlmExecutorFields)
+export const LlmAdmitRequestSchema = Schema.Struct({
+  ...LlmExecutorFields,
+  executionId: Schema.optionalKey(NonEmptyStringSchema),
+})
 export type LlmAdmitRequest = Schema.Schema.Type<typeof LlmAdmitRequestSchema>
 
 export const LlmEgressRouteSchema = Schema.Struct({

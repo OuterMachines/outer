@@ -1,4 +1,13 @@
 export {
+  formatSelectionQuotes,
+  type SpaceSelectionQuote,
+} from "#internal/space-quotes"
+export { orderSpaces, reorderedSpaces } from "#internal/space-order"
+export {
+  collectSharedChatFiles,
+  type SharedChatFileItem,
+} from "#internal/shared-chat-files"
+export {
   OuterClientSpaceThread,
   OuterSpaceThreadResource,
   OuterClientSpaceThreadUnavailable,
@@ -19,6 +28,10 @@ export {
   type SpaceThreadMessageTarget,
   SpaceThreadMessageTargetSchema,
   projectSpaceThreadTarget,
+  resolveSpaceThreadEmbeddedAttachment,
+  resolveSpaceThreadEmbeddedLink,
+  spaceThreadEmbeddedAttachmentIds,
+  spaceThreadEmbeddedLinkIds,
   spaceThreadMessageTargets,
   spaceThreadMessageSpacing,
   spaceThreadTargetKey,
@@ -60,6 +73,10 @@ export {
 } from "#internal/space-thread-fold"
 export { identityColorValue } from "#internal/identity-palette"
 export {
+  keepSpaceSelections,
+  processorAllowed,
+  modelKey as spaceModelKey,
+  spaceModelOptions,
   spaceExecutionRoleChoices,
   spaceExecutionRoleSelected,
   withSpaceExecutionRole,

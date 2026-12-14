@@ -52,10 +52,9 @@ export function selectedSkillRuntimePacks(input: {
         return yield* Effect.fail(
           new SkillRuntimePackError({
             message:
-              "Selected Skill runtime-pack requirements no longer match their prepared source.",
+              "A selected skill no longer matches its prepared plugin source.",
           }),
         )
-      requirements.push(...(source.runtimePacks ?? []))
     }
     const selected = new Map<string, RuntimePackRequirement>()
     for (const requirement of requirements) {
@@ -71,8 +70,7 @@ export function selectedSkillRuntimePacks(input: {
       )
         return yield* Effect.fail(
           new SkillRuntimePackError({
-            message:
-              "Selected Skill runtime-pack requirements conflict with another committed source.",
+            message: "The Attempt has conflicting runtime-pack requirements.",
           }),
         )
       const environment = yield* mergeRuntimePackChildEnvironments({

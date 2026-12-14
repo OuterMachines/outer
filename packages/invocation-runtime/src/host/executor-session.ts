@@ -1,4 +1,4 @@
-import type { PlaceInUse } from "#runner-host/place-in-use"
+import { taskCapabilities } from "#runner-host/program-discovery"
 import {
   CUT_OFF_REPLY_ANSWERED_INPUTS,
   runnerPromptText,
@@ -14,7 +14,6 @@ import type {
   RunnerReadOnlyCommandResult,
 } from "@outer/invocation-runtime-protocol"
 import {
-  CODE_MODE_PROGRAM_TOOL,
   HISTORY_AFTER_COMPACTION,
   OuterTaskToolNames,
 } from "@outer/gate/contracts/task-tools"
@@ -53,9 +52,9 @@ import { canonicalJson } from "@outer/utils/canonical-json"
 import { BunPath } from "@effect/platform-bun"
 import { Data, Deferred, Effect, Option, Path, Predicate, Schema } from "effect"
 import {
-  executionSurfaceProgramCatalog,
   executionSurfaceProgramStatus,
   executionSurfaceProgramStop,
+  executionSurfaceProgramYield,
 } from "@outer/invocation-runtime/host/execution-surface-host-control"
 import { adoptGuestAttemptApi } from "@outer/invocation-runtime/host/guest-runtime-packs"
 import type { ExecutorHosts } from "#runner-host/executor-hosts"
@@ -105,6 +104,7 @@ import {
   onDiskTaskFolder,
   commandSandboxWritableRoots,
   nativeHarnessTools,
+  workspaceToolsFor,
   nativeToolAuthority,
 } from "@outer/invocation-runtime/host/native-harness-runtime"
 import type { RunnerHostSessionBootstrapApi } from "#runner-host/session-bootstrap"
@@ -218,8 +218,8 @@ function skillsInstruction(state: HostSessionState, inPlace: boolean) {
         id: "skills",
         text: [
           inPlace
-            ? `Skills you can use, in ${PLACE_SKILLS_DIRECTORY}/. Pick one only when its description matches the goal, and read its SKILL.md with task_files read before you apply it; checkout puts them where your tools work:`
-            : "Skills you can use. Pick one only when its description matches the goal, and read its SKILL.md before you apply it:",
+            ? `Skills in ${PLACE_SKILLS_DIRECTORY}/. Read the matching SKILL.md with the Task file tool before use.`
+            : "Read the matching SKILL.md before using a skill.",
           ...entries.map((entry) => `- ${entry.text}`),
         ].join("\n"),
         change: "told",
@@ -417,46 +417,6 @@ function handsFolderInstructions(
       return text === undefined ? result : withHandedText(result, text)
     },
   }
-}
-
-const PlacesUseCallSchema = Schema.Struct({ use: Schema.Unknown })
-
-const PlaceInUseAnswerSchema = Schema.Struct({
-  details: Schema.Struct({
-    output: Schema.Struct({
-      result: Schema.Struct({ placeInUse: Schema.NullOr(Schema.String) }),
-    }),
-  }),
-})
-
-function followsPlacesUse<
-  Tool extends Pick<ProcessorHarnessToolDefinition, "name" | "execute">,
->(placeInUse: PlaceInUse, tool: Tool): Tool {
-  const execute = tool.execute
-  if (execute === undefined || tool.name !== OuterTaskToolNames.places)
-    return tool
-  return {
-    ...tool,
-    execute: async (...input) => {
-      const result = await execute(...input)
-      if (
-        Option.isNone(Schema.decodeUnknownOption(PlacesUseCallSchema)(input[1]))
-      )
-        return result
-      const answered = Schema.decodeUnknownOption(PlaceInUseAnswerSchema)(
-        result,
-      )
-      if (Option.isSome(answered))
-        placeInUse.use(
-          answered.value.details.output.result.placeInUse ?? undefined,
-        )
-      return result
-    },
-  }
-}
-
-function placeInUseOr(state: HostSessionState, opened: string) {
-  return () => state.placeInUse.current() ?? opened
 }
 
 function folderInstructionsSessionOf(
@@ -668,13 +628,6 @@ function workspaceTaskFolder(input: SandboxRunInput) {
   return taskFolder === undefined ? {} : { taskFolder }
 }
 
-function ownCodeMode(state: HostSessionState) {
-  return (
-    state.normalizedThreadPrompt?.processorExecutionCommit?.harnessCodeMode ===
-    true
-  )
-}
-
 function toolSpec(tool: ProcessorHarnessToolDefinition): ExecutorToolSpec {
   return {
     name: tool.name,
@@ -711,6 +664,7 @@ export function makeExecutorSessionHost(deps: {
     "turnLlmHost" | "modelTransport"
   >
   readonly bootstrapState: (input: {
+    readonly workspaceTools: HostToolInventoryEntry[]
     readonly sandboxInput: SandboxRunInput
     readonly sessionId: string
     readonly modelRequired: boolean
@@ -832,20 +786,15 @@ export function makeExecutorSessionHost(deps: {
 
   const harnessTools = (
     state: HostSessionState,
-    input: SandboxRunInput,
     entries: ReadonlyArray<HostToolInventoryEntry>,
   ) =>
     harnessToolPort({
       toolInventory: state.toolInventory,
-      tools: adaptEnabledToolsForSession(
-        [...entries],
-        state.toolAdaptation,
-      ).map((tool) => followsPlacesUse(state.placeInUse, tool)),
-      threadPrompt: state.normalizedThreadPrompt,
-      operations: input.programOperations ?? [],
-      llmHost: state.llmHost,
-      place: state.programPlaceHost,
-    }).tools
+      tools: adaptEnabledToolsForSession([...entries], state.toolAdaptation),
+    })
+
+  const showToolResult = (result: Schema.Json, turn: LiveTurn) =>
+    shownToolResult(result, session?.state?.toolFiles, turn.imagesShown)
 
   const callTool = async (call: ExecutorToolCall) => {
     const turn = live(`the ${call.name} tool`)
@@ -865,10 +814,7 @@ export function makeExecutorSessionHost(deps: {
     const decoded = Schema.decodeUnknownSync(JsonResultSchema)(
       JSON.stringify(result ?? null),
     )
-    const files = session?.state?.toolFiles
-    return files === undefined
-      ? decoded
-      : shownToolResult(decoded, files, turn.imagesShown)
+    return showToolResult(decoded, turn)
   }
 
   const runtimePacksOf = (current: OpenSession) =>
@@ -925,7 +871,7 @@ export function makeExecutorSessionHost(deps: {
         })
       },
       get defaultPlace() {
-        return state.placeInUse.current()
+        return state.input.programPlace
       },
       list: async () => {
         if (deps.channel.cancellationSignal().aborted)
@@ -1013,6 +959,8 @@ export function makeExecutorSessionHost(deps: {
           : undefined,
       outerMcp,
       callTool,
+      shownToolResult: (result) =>
+        showToolResult(result, live("a tool result")),
       authorizeNativeTool: async (request) => {
         const turn = live("a native tool")
         turn.toolCalls.count += 1
@@ -1116,7 +1064,6 @@ export function makeExecutorSessionHost(deps: {
       : {
           hostingPlaces: current.execution.harnessToolAuthority.hostingPlaces,
         }),
-    ownCodeMode: ownCodeMode(state),
     settings: nativeHarnessSettings(current.execution),
     approval: harnessApprovalOf(state.input),
     attemptApiEnvironment: withAttemptApiPath(current.attemptApi),
@@ -1136,6 +1083,7 @@ export function makeExecutorSessionHost(deps: {
       model: metadata?.input && { id: metadata.modelID, input: metadata.input },
       executorClass: configuration.executorClass,
       offersTools: current.input.processorToolBoundary !== "none",
+      options: nativeHarnessSettings(current.execution).options,
     }
     return configuration.route === undefined
       ? base
@@ -1257,6 +1205,26 @@ export function makeExecutorSessionHost(deps: {
     const cutOff = current.resume
     current.resume = false
     const state = await deps.bootstrapState({
+      workspaceTools: workspaceToolsFor({
+        workspace: current.executor.workspace,
+        settings: nativeHarnessSettings(current.execution),
+        authority: current.execution.harnessToolAuthority,
+        active: () => {
+          if (
+            !current.live ||
+            current.ended !== undefined ||
+            current.handle === undefined
+          )
+            return undefined
+          const execution =
+            current.live.input.processorExecution ?? current.execution
+          return {
+            handle: current.handle,
+            authority: execution.harnessToolAuthority,
+            settings: nativeHarnessSettings(execution),
+          }
+        },
+      }),
       sandboxInput: input,
       sessionId: current.open.harnessSessionId,
       modelRequired: current.executor.runsWithoutModel !== true,
@@ -1281,9 +1249,9 @@ export function makeExecutorSessionHost(deps: {
             started.blockReason ||
             "Blocked by service hook before starting session.",
         })
-      const tools = harnessTools(state, state.input, state.toolInventory)
+      const tools = harnessTools(state, state.toolInventory)
         .map(toolSpec)
-        .filter((tool) => ownCodeMode(state) || tool.exposure !== "code_mode")
+        .filter((tool) => tool.exposure !== "code_mode")
       const outerMcp = makeOuterMcp({
         tools,
         callTool,
@@ -1296,7 +1264,7 @@ export function makeExecutorSessionHost(deps: {
           ? undefined
           : makePlaceContext({
               places: current.contextPlaces,
-              place: placeInUseOr(state, input.programPlace),
+              place: input.programPlace,
               run: input,
               log,
             })
@@ -1311,11 +1279,6 @@ export function makeExecutorSessionHost(deps: {
           ? {}
           : { checkpoint: handOver.checkpoint }),
       }
-      const programCatalog = tools.some(
-        (tool) => tool.name === CODE_MODE_PROGRAM_TOOL,
-      )
-        ? executionSurfaceProgramCatalog(state.executionSurfaceRuntimeState)
-        : undefined
       const partsAtOpen = distinctParts([
         ...current.open.configuration.prompt,
         ...(started?.additionalContexts ?? []).flatMap((text, index) =>
@@ -1364,10 +1327,6 @@ export function makeExecutorSessionHost(deps: {
             Effect.provide(BunPath.layer),
           ),
         )),
-        ...promptSlot("program.catalog", programCatalog?.namespaces),
-        ...promptSlot("program.signatures", programCatalog?.signatures, {
-          change: "untold",
-        }),
         ...(current.executor.instructions?.(configuredBefore, ports) ?? []),
       ])
       const reaches = current.executor.promptReaches ?? "each_request"
@@ -1582,7 +1541,6 @@ export function makeExecutorSessionHost(deps: {
   ) => {
     state.input = input
     about = { taskId: input.taskId ?? about.taskId, attemptId }
-    state.placeInUse.given(input.programPlace)
     state.resourceController = turnResourceController({
       attemptId,
       cancellationSignal: deps.channel.cancellationSignal(),
@@ -1597,7 +1555,6 @@ export function makeExecutorSessionHost(deps: {
     )
     const tools = harnessTools(
       state,
-      input,
       state.toolInventory.filter((entry) => grantAllows(entry, input)),
     )
       .map(settleRule.track)
@@ -1621,7 +1578,6 @@ export function makeExecutorSessionHost(deps: {
         folders: harnessFolderViews(input),
         sourceSpace: input.spaceId,
         workspaceDirectory: state.directories.workspacePrimaryDir,
-        ownCodeMode: ownCodeMode(state),
         approval: harnessApprovalOf(input),
         commandSandbox: {
           platform: process.platform,
@@ -1678,10 +1634,13 @@ export function makeExecutorSessionHost(deps: {
     harnessApproval: turn.input.approval ?? current.input.harnessApproval,
   })
 
-  const stopPrograms = async (current: OpenSession) => {
+  const stopPrograms = async (
+    current: OpenSession,
+    reason = "The turn was interrupted.",
+  ) => {
     await executionSurfaceProgramStop(
       current.state?.executionSurfaceRuntimeState,
-    )?.("The turn was interrupted.")
+    )?.(reason)
   }
 
   const stopProgramsLeftByInterrupt = async (
@@ -2032,6 +1991,18 @@ export function makeExecutorSessionHost(deps: {
       })
     }
     const turnLive = bindTurn(current, state, input, turn.attemptId)
+    const pendingGuide =
+      current.opening === undefined &&
+      !current.historyLineOwed &&
+      !turn.compactFirst
+        ? undefined
+        : taskCapabilities(
+            input,
+            state.rawToolInventory.filter((entry) => grantAllows(entry, input)),
+            turnLive.tools,
+            state.hostBridge,
+            state.programPlaceHost,
+          )
     let wakeGiven = current.woke
     current.heard = wakeGiven?.text
     state.modelTransportEndpoints.resume()
@@ -2218,6 +2189,7 @@ export function makeExecutorSessionHost(deps: {
               ),
               attachedFresh.sentences,
             )
+      const taskGuide = pendingGuide && (await pendingGuide)
       const takeTurn = () => {
         const openingFolder =
           opening === undefined
@@ -2250,6 +2222,7 @@ export function makeExecutorSessionHost(deps: {
         const said = openingFolderText([
           opening?.resumed === false ? toldFresh : toldPrompt,
           changes,
+          taskGuide,
           openingFolder,
           historyLine,
         ])
@@ -2519,6 +2492,14 @@ export function makeExecutorSessionHost(deps: {
         },
       })
     } finally {
+      await Effect.runPromise(
+        Effect.promise(() =>
+          stopPrograms(
+            current,
+            "The turn ended before the Tool Program finished.",
+          ).catch(() => undefined),
+        ).pipe(Effect.timeoutOption(INTERRUPT_BOUND_MS)),
+      )
       await state.llmHost.close()
     }
   }
@@ -2900,6 +2881,16 @@ export function makeExecutorSessionHost(deps: {
         current.live?.attemptId !== steer.attemptId
       )
         return "refused"
+      const fromPerson = steer.byPerson && !steer.backgroundNotice
+      if (
+        (fromPerson || steer.wakeForegroundCommand) &&
+        !deps.channel.cancellationSignal().aborted
+      )
+        current.state?.steerForeground()
+      if (fromPerson)
+        executionSurfaceProgramYield(
+          current.state?.executionSurfaceRuntimeState,
+        )
       const attached = await attachedMedia(
         current,
         current.live?.input === undefined

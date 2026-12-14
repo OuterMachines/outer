@@ -24,6 +24,7 @@ import {
   releaseProcessTreeAtExit,
 } from "@outer/process-environment/process-tree"
 import {
+  placeDriverControlSocketName,
   placeError,
   placeErrorFromVisor,
   type PlaceError,
@@ -98,6 +99,7 @@ import {
   closeVmRelay,
   type AdoptedVmStream,
   openVmDialIn,
+  ownSocketAt,
   serveVmRelay,
 } from "#outer/local-places/vm-dial-in"
 import {
@@ -105,6 +107,7 @@ import {
   forgetPlaceExecLaunch,
   forgetPlaceRelayLaunch,
   forgetPlaceRelaysOf,
+  forgetUnusedPlaceRelays,
   insertPlaceExecLaunch,
   insertPlaceRelay,
   insertPlaceRelayLaunch,
@@ -112,6 +115,7 @@ import {
   placeRelayById,
   placeRelayLaunchesOf,
   placeRelaysOf,
+  unusedPlaceRelays,
 } from "#outer/local-places/relay-repository"
 import {
   placeRelaySealKey,
@@ -130,6 +134,8 @@ const CONNECT_WAIT = Duration.seconds(10)
 const VM_CONNECT_WAIT = Duration.minutes(3)
 const RECONNECT_WINDOW = Duration.minutes(15)
 const ADOPTED_IDLE = Duration.minutes(2)
+const privateJob = (key: string | null | undefined) =>
+  key?.startsWith("declared-job:") === true
 const RETURN_WAIT = Duration.seconds(2)
 const RELEASED_EXIT_WAIT = Duration.seconds(6)
 const ENDED_PROCESSES_KEPT = Duration.minutes(10)
@@ -168,6 +174,59 @@ const fitsSocket = (folder: string) =>
 
 const ownedBySelf = (info: FileSystem.File.Info) =>
   Option.getOrUndefined(info.uid) === process.getuid?.()
+
+const stoppedPlaceSocket = (socketPath: string) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = Net.createConnection(socketPath)
+    const finish = (stopped: boolean) => {
+      socket.destroy()
+      resume(Effect.succeed(stopped))
+    }
+    socket.once("connect", () => finish(false))
+    socket.once("error", (cause: NodeJS.ErrnoException) =>
+      finish(cause.code === "ECONNREFUSED"),
+    )
+    return Effect.sync(() => socket.destroy())
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "250 millis",
+      orElse: () => Effect.succeed(false),
+    }),
+  )
+
+const retirePlaceSocket = (fs: FileSystem.FileSystem, socketPath: string) =>
+  Effect.gen(function* () {
+    const info = yield* fs.lstat(socketPath)
+    if (
+      info.type !== "Socket" ||
+      !ownedBySelf(info) ||
+      (info.mode & 0o777) !== 0o600 ||
+      Option.isNone(info.ino) ||
+      !(yield* stoppedPlaceSocket(socketPath))
+    )
+      return
+    const checked = yield* fs.lstat(socketPath)
+    if (
+      checked.type === "Socket" &&
+      ownedBySelf(checked) &&
+      checked.mode === info.mode &&
+      checked.dev === info.dev &&
+      Option.getOrUndefined(checked.ino) === info.ino.value
+    )
+      yield* fs.remove(socketPath)
+  }).pipe(Effect.ignore)
+
+const retireVmRelays = (folder: string, epoch: number) =>
+  Effect.gen(function* () {
+    if (epoch <= 1) return
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    for (const name of yield* fs.readDirectory(folder)) {
+      const old = /^[rj]([1-9][0-9]*)-[1-9][0-9]*$/u.exec(name)
+      if (old && Number(old[1]) < epoch)
+        yield* retirePlaceSocket(fs, path.join(folder, name))
+    }
+  }).pipe(Effect.ignore)
 
 const privateFolder = (candidate: string) =>
   Effect.gen(function* () {
@@ -268,6 +327,7 @@ export const startLocalPlaces = Effect.gen(function* () {
   const epoch = yield* nextPlaceSessionEpoch(database, PLACE_SESSION_SCOPE)
   const runtimeRoot = outerRuntimeRoots(path).root
   const folder = yield* placesFolder(runtimeRoot)
+  yield* retireVmRelays(folder, epoch)
   const socketPath = path.join(folder, LOCAL_PLACES_SOCKET_NAME)
   const handover = yield* openDescriptorHandover(
     path.join(folder, HANDOVER_SOCKET_NAME),
@@ -297,7 +357,10 @@ export const startLocalPlaces = Effect.gen(function* () {
       ).pipe(Effect.as(Option.none())),
     ),
   )
-  const vmRelays = new Map<string, Scope.Closeable>()
+  const vmRelays = new Map<
+    string,
+    { readonly scope: Scope.Closeable; readonly socketPath: string }
+  >()
   let vmRelayCount = 0
   const links = new Map<string, Live>()
   const quietSince = new Map<string, number>()
@@ -307,6 +370,7 @@ export const startLocalPlaces = Effect.gen(function* () {
   const claimed = new Set<string>()
   const adopted = new Map<string, Adopted>()
   const ending = new Map<string, Deferred.Deferred<void>>()
+  const unconfirmed = new Map<string, string>()
   const quitting = yield* Ref.make<string | null>(null)
   const quitStarted = Deferred.makeUnsafe<string>()
   const returning = new Set<string>()
@@ -970,6 +1034,32 @@ export const startLocalPlaces = Effect.gen(function* () {
               : yield* exited(record, RELEASED_EXIT_WAIT)
           if (!left) yield* endByProcess(record)
           yield* endTree(tree, instanceId)
+          if (privateJob(record.instanceKey) && record.processId !== null) {
+            const stopped =
+              record.birthIdentity !== null &&
+              (yield* observeLocalProcessBirth(record.processId).pipe(
+                Effect.map((birth) => birth !== record.birthIdentity),
+                Effect.orElseSucceed(() => false),
+              ))
+            if (!stopped) {
+              if (!unconfirmed.has(instanceId))
+                yield* Effect.logWarning(
+                  "Outer could not confirm the end of a private job's Place.",
+                  { instanceId },
+                )
+              unconfirmed.set(instanceId, record.executablePath)
+              return
+            }
+            if (
+              instanceId.startsWith(INSTANCE_ID_PREFIX) &&
+              path.basename(instanceId) === instanceId &&
+              instanceId.length + 1 === LETTER_AND_INSTANCE_ID_BYTES
+            )
+              yield* retirePlaceSocket(
+                fs,
+                path.join(folder, placeDriverControlSocketName(instanceId)),
+              )
+          }
           yield* setPlaceInstanceState(database, {
             instanceId,
             state: "gone",
@@ -996,6 +1086,7 @@ export const startLocalPlaces = Effect.gen(function* () {
           })
           .pipe(Effect.ignore)
         endsWhenFree.delete(instanceId)
+        unconfirmed.delete(instanceId)
         if (record?.processId != null)
           yield* releaseProcessTreeAtExit(record.processId)
         forget(instanceId)
@@ -1568,6 +1659,14 @@ export const startLocalPlaces = Effect.gen(function* () {
           yield* endRestoredExecLaunchesOf(instanceId)
           if (why.kind === "replaced" || why.kind === "released") return
           if (why.kind === "left") {
+            const record = yield* placeInstanceById(database, instanceId)
+            if (privateJob(record?.instanceKey)) {
+              yield* Effect.forkIn(
+                endInstance(instanceId, "its private job server stopped"),
+                scope,
+              )
+              return
+            }
             yield* setPlaceInstanceState(database, {
               instanceId,
               state: "gone",
@@ -1653,7 +1752,11 @@ export const startLocalPlaces = Effect.gen(function* () {
       else handlers.egress(socket)
     })
 
-  const onSocket = (socket: Net.Socket, adopted?: AdoptedVmStream) => {
+  const onSocket = (
+    socket: Net.Socket,
+    adopted?: AdoptedVmStream,
+    expectedInstance = adopted?.instanceId,
+  ) => {
     let control = true
     let openingRead = false
     run(
@@ -1670,9 +1773,9 @@ export const startLocalPlaces = Effect.gen(function* () {
           ),
         )
         if (
-          adopted !== undefined &&
+          expectedInstance !== undefined &&
           opening.kind !== "hello" &&
-          opening.instanceId !== adopted.instanceId
+          opening.instanceId !== expectedInstance
         )
           yield* placeError({
             code: "validation_failed",
@@ -1731,6 +1834,14 @@ export const startLocalPlaces = Effect.gen(function* () {
   const sweep = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
     for (const record of yield* livePlaceInstances(database)) {
+      if (unconfirmed.has(record.instanceId)) {
+        if (!ending.has(record.instanceId))
+          yield* Effect.forkIn(
+            endInstance(record.instanceId, "its private job ended"),
+            scope,
+          )
+        continue
+      }
       if (links.has(record.instanceId) && !ending.has(record.instanceId)) {
         yield* keeper.expireServers(
           instanceOf(record),
@@ -1791,11 +1902,70 @@ export const startLocalPlaces = Effect.gen(function* () {
     },
   ) =>
     Effect.gen(function* () {
+      yield* insertPlaceRelay(database, {
+        relayId: relay.relayId,
+        instanceId,
+        port: relay.port,
+        socketPath: relay.socketPath,
+        madeAtMillis: yield* Clock.currentTimeMillis,
+      }).pipe(
+        Effect.mapError((cause) =>
+          placeError({
+            code: "transport_failed",
+            message: "Outer could not record where a place listens.",
+            cause,
+          }),
+        ),
+      )
+      const retired = yield* unusedPlaceRelays(
+        database,
+        instanceId,
+        gatewayStartedAt,
+      ).pipe(
+        Effect.map((records) =>
+          records.filter(
+            ({ relayId }) =>
+              relayId !== relay.relayId &&
+              !relayUnits.has(relayId) &&
+              !restoringRelays.has(relayId),
+          ),
+        ),
+        Effect.mapError((cause) =>
+          placeError({
+            code: "transport_failed",
+            message:
+              "Outer could not check which listeners this place still needs.",
+            cause,
+          }),
+        ),
+      )
+      for (const old of retired) {
+        yield* live.link.relayClose(old.relayId)
+        if (old.socketPath !== null)
+          yield* live.link.relayClose(`${old.relayId}${RELAY_API_SUFFIX}`)
+      }
       yield* live.link.relayListen({
         relayId: relay.relayId,
         network: "tcp",
         address: String(relay.port),
       })
+      if (retired.length > 0)
+        yield* forgetUnusedPlaceRelays(
+          database,
+          instanceId,
+          gatewayStartedAt,
+          retired.map(({ relayId }) => relayId),
+        ).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "Outer could not forget retired place listeners.",
+              {
+                instanceId,
+                cause,
+              },
+            ),
+          ),
+        )
       if (relay.socketPath !== null)
         yield* live.link
           .relayListen({
@@ -1818,21 +1988,6 @@ export const startLocalPlaces = Effect.gen(function* () {
           ...unit,
           apiSocket: relay.socketPath !== null,
         })
-      yield* insertPlaceRelay(database, {
-        relayId: relay.relayId,
-        instanceId,
-        port: relay.port,
-        socketPath: relay.socketPath,
-        madeAtMillis: yield* Clock.currentTimeMillis,
-      }).pipe(
-        Effect.mapError((cause) =>
-          placeError({
-            code: "transport_failed",
-            message: "Outer could not record where a place listens.",
-            cause,
-          }),
-        ),
-      )
     })
 
   const hubTakeAdopted = (instanceKey: string) =>
@@ -1857,13 +2012,14 @@ export const startLocalPlaces = Effect.gen(function* () {
       }
       return Option.none<LocalPlaceInstance>()
     })
-  const serveRelayOf = (instanceId: string) =>
+  const serveRelayOf = (instanceId: string, jobSocket = false) =>
     Effect.gen(function* () {
       vmRelayCount += 1
-      const relaySocketPath = path.join(
-        folder,
-        `r${String(epoch)}-${String(vmRelayCount)}`,
-      )
+      const suffix = String(epoch) + "-" + String(vmRelayCount)
+      const relaySocketPath = path.join(folder, "r" + suffix)
+      const jobSocketPath = jobSocket
+        ? path.join(folder, "j" + suffix)
+        : undefined
       const relayScope = yield* Scope.fork(scope)
       yield* serveVmRelay({
         socketPath: relaySocketPath,
@@ -1873,6 +2029,13 @@ export const startLocalPlaces = Effect.gen(function* () {
           run(effect)
         },
       }).pipe(
+        Effect.andThen(
+          jobSocketPath
+            ? ownSocketAt(jobSocketPath, (socket) =>
+                onSocket(socket, undefined, instanceId),
+              )
+            : Effect.void,
+        ),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
         Scope.provide(relayScope),
@@ -1880,9 +2043,12 @@ export const startLocalPlaces = Effect.gen(function* () {
         Effect.onInterrupt(() => Scope.close(relayScope, Exit.void)),
       )
       const previous = vmRelays.get(instanceId)
-      vmRelays.set(instanceId, relayScope)
-      if (previous !== undefined) yield* Scope.close(previous, Exit.void)
-      return relaySocketPath
+      vmRelays.set(instanceId, {
+        scope: relayScope,
+        socketPath: relaySocketPath,
+      })
+      if (previous !== undefined) yield* Scope.close(previous.scope, Exit.void)
+      return { relaySocketPath, ...(jobSocketPath ? { jobSocketPath } : {}) }
     })
   const hub: LocalPlaceHubApi = {
     socketPath,
@@ -1907,14 +2073,16 @@ export const startLocalPlaces = Effect.gen(function* () {
           }),
       ),
     relayListen: (instanceId, relay) =>
-      Effect.gen(function* () {
-        const live = links.get(instanceId)
-        if (live === undefined) yield* notConnected(instanceId)
-        else if (live.relays) {
-          yield* listenThrough(live, instanceId, relay)
-          yield* handOverRelay(instanceId, relay.relayId)
-        }
-      }),
+      handoverTurnOf(instanceId).withPermits(1)(
+        Effect.gen(function* () {
+          const live = links.get(instanceId)
+          if (live === undefined) yield* notConnected(instanceId)
+          else if (live.relays) {
+            yield* listenThrough(live, instanceId, relay)
+            yield* handOverRelayNow(instanceId, relay.relayId)
+          }
+        }),
+      ),
     keepRelayLaunch: (input) =>
       Effect.gen(function* () {
         const instanceId = relayInstances.get(input.relayId)
@@ -2085,6 +2253,14 @@ export const startLocalPlaces = Effect.gen(function* () {
               "Outer cannot take this computer's VMs' connections, so a VM cannot reach it.",
           })
         yield* refuseWhenQuitting(input.instanceKey)
+        if (
+          privateJob(input.instanceKey) &&
+          [...unconfirmed.values()].includes(input.owner)
+        )
+          return yield* placeError({
+            code: "resource_exhausted",
+            message: "A previous private job's Place has not yet stopped.",
+          })
         const instanceFolder = yield* fs
           .makeTempDirectory({ prefix: "vm-" })
           .pipe(
@@ -2101,14 +2277,39 @@ export const startLocalPlaces = Effect.gen(function* () {
           executablePath: input.owner,
           instanceKey: input.instanceKey,
         })
-        const relaySocketPath = yield* serveRelayOf(minted.instanceId)
+        const relay = yield* serveRelayOf(
+          minted.instanceId,
+          input.jobSocket && privateJob(input.instanceKey),
+        )
         return {
           ...minted,
           handoverSocketPath: vmDialIn.value.handoverSocketPath,
           notifySocketPath: vmDialIn.value.notifySocketPath,
-          relaySocketPath,
+          ...relay,
         }
       }),
+    retireJob: (reservationId) =>
+      Effect.gen(function* () {
+        if (!privateJob(reservationId)) return false
+        const live = livePlaceInstances(database, reservationId)
+        const records = yield* live
+        for (const record of records)
+          yield* endInstance(record.instanceId, "its private job ended")
+        return records.length === 0 || (yield* live).length === 0
+      }).pipe(Effect.orElseSucceed(() => false)),
+    ownsJobRelay: ({ instanceId, reservationId, providerId, socketPath }) =>
+      Effect.gen(function* () {
+        const record = yield* placeInstanceById(database, instanceId)
+        return (
+          privateJob(reservationId) &&
+          record?.instanceKey === reservationId &&
+          record.executablePath === providerId &&
+          record.state !== "gone" &&
+          (record.processId === null || (yield* alive(record))) &&
+          links.has(instanceId) &&
+          vmRelays.get(instanceId)?.socketPath === socketPath
+        )
+      }).pipe(Effect.orElseSucceed(() => false)),
     resumeDialIn: (instanceKey) =>
       Effect.gen(function* () {
         const taken = yield* hubTakeAdopted(instanceKey)
@@ -2126,7 +2327,7 @@ export const startLocalPlaces = Effect.gen(function* () {
           ),
         )
         if (record === undefined) return null
-        const relaySocketPath = yield* serveRelayOf(taken.value.instanceId)
+        const { relaySocketPath } = yield* serveRelayOf(taken.value.instanceId)
         return {
           instanceId: taken.value.instanceId,
           relaySocketPath,
@@ -2224,6 +2425,13 @@ export const startLocalPlaces = Effect.gen(function* () {
       Effect.gen(function* () {
         if ((yield* gatewayIsStopping) && (yield* Ref.get(quitting)) === null) {
           const live = links.get(instanceId)
+          const instance = yield* placeInstanceById(database, instanceId).pipe(
+            Effect.orElseSucceed(() => undefined),
+          )
+          if (privateJob(instance?.instanceKey)) {
+            yield* endInstance(instanceId, reason)
+            return
+          }
           if (live !== undefined) yield* live.link.replace
           return
         }
@@ -2326,6 +2534,13 @@ export const startLocalPlaces = Effect.gen(function* () {
   yield* forgetOrphanPlaceRelays(database)
   const startedAt = yield* Clock.currentTimeMillis
   for (const record of yield* livePlaceInstances(database)) {
+    if (privateJob(record.instanceKey)) {
+      yield* endInstance(
+        record.instanceId,
+        "the worker lost its private job on restart",
+      )
+      continue
+    }
     yield* setPlaceInstanceState(database, {
       instanceId: record.instanceId,
       state: "away",

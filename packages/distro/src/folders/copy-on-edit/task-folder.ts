@@ -987,8 +987,7 @@ export function makeTaskFolders(deps: {
       })
     })
 
-  const clearedForCopy = (input: {
-    readonly taskId: string
+  const clearRetiredAt = (input: {
     readonly folderId: SpaceFolderId
     readonly target: string
   }) =>
@@ -1009,11 +1008,20 @@ export function makeTaskFolders(deps: {
         ),
       )
       if (unswept.length > 0)
-        return yield* new SpaceFolderError({
+        yield* new SpaceFolderError({
           code: "provider_unavailable",
           message: `The Task's earlier copy of this Folder at ${input.target} is not removed yet, so no new copy was made there; try again in a moment.`,
           folderId: input.folderId,
         })
+    })
+
+  const clearedForCopy = (input: {
+    readonly taskId: string
+    readonly folderId: SpaceFolderId
+    readonly target: string
+  }) =>
+    Effect.gen(function* () {
+      yield* clearRetiredAt(input)
       yield* setAsideForTask({
         entry: input.target,
         taskFolder: yield* folderOf(input.taskId),
@@ -1785,6 +1793,25 @@ export function makeTaskFolders(deps: {
   })
   const sweepRetired = sweeping.withPermit(sweepRetiredUnheld)
 
+  const withdrawReleasedFolders = (taskIds: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      if (!taskIds.length) return
+      const affected = new Set(taskIds)
+      yield* Effect.forEach(affected, dropReleasedLinks, { discard: true })
+      yield* sweeping.withPermit(
+        Effect.gen(function* () {
+          const retired = yield* copies(
+            retiredCopiesOn(deps.computer.computerId),
+          )
+          yield* Effect.forEach(
+            retired.filter((copy) => affected.has(copy.taskId)),
+            sweepCopy,
+            { discard: true },
+          )
+        }),
+      )
+    })
+
   const removeFolder = (taskId: string) =>
     Effect.gen(function* () {
       yield* releaseReadOnlyCheckouts(taskId, () => true)
@@ -1850,6 +1877,8 @@ export function makeTaskFolders(deps: {
     retire,
     removeFolder,
     sweepRetired,
+    withdrawReleasedFolders,
+    clearRetiredAt,
     takeCopySwept,
     folderOf,
     privateFolderOf,
@@ -1865,7 +1894,6 @@ export function makeTaskFolders(deps: {
     holdCopies,
     copiesHeld,
     readViewAhead,
-    dropReleasedLinks,
     editCopy,
     branchCopy,
     readOnlyCheckout,

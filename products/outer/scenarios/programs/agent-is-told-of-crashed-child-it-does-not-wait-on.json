@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "programs",
-    "shows": "A restart cuts off a child its agent parent does not wait on, while the parent's first turn has left it finishing. The crash makes the parent wait on the child, so the parent gets a second Attempt whose model request carries the crash; it leaves the child and settles itself with update_task settle, and the child is canceled with it, its crash still on its Attempt."
+    "shows": "The Gateway starts an independent shell program under an agent Task. When the child crashes, its parent receives the failure even though it had no dependency on that child."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -54,7 +54,7 @@
               {
                 "key": "ca-task",
                 "goal": {
-                  "statement": "Start one child you do not wait on, then say you started it.",
+                  "statement": "A child will start independently. Report that it started without waiting.",
                   "details": null
                 },
                 "executionSelection": {
@@ -84,8 +84,8 @@
         "kind": "model",
         "taskId": { "$binding": "ca-task" },
         "match": {
-          "$binding": "harness",
-          "pointer": "/turn"
+          "toolName": "mcp__outer__program_run",
+          "messageIncludes": ["A child will start independently."]
         },
         "timeoutMs": 20000
       },
@@ -123,7 +123,36 @@
       ]
     },
     {
-      "id": "ca-creates-child",
+      "id": "ca-child",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ca-child",
+            "space": { "$binding": "space" },
+            "parent": { "$binding": "ca-task" },
+            "trees": [
+              {
+                "key": "child",
+                "goal": { "statement": "Hold, then report.", "details": null },
+                "executor": {
+                  "kind": "program",
+                  "language": "shell",
+                  "source": "printf x >> temporary/ca-runs.txt; sleep 25; printf child-done"
+                },
+                "place": "local-computer-sandboxed",
+                "parentWaits": false
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [{ "pointer": "", "expect": { "present": true } }]
+    },
+    {
+      "id": "ca-ends-turn",
       "operation": "model.respond",
       "input": {
         "requestId": {
@@ -131,80 +160,7 @@
         },
         "actions": [
           {
-            "tool": "create_task",
-            "input": {
-              "nodes": [
-                {
-                  "key": "child",
-                  "goal": {
-                    "statement": "Hold, then report.",
-                    "details": null
-                  },
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "printf x >> temporary/ca-runs.txt; sleep 25; printf child-done"
-                  },
-                  "place": "local-computer-sandboxed",
-                  "resultsTo": "nobody"
-                }
-              ]
-            }
-          }
-        ]
-      },
-      "assert": [
-        {
-          "pointer": "/responded",
-          "expect": {
-            "equals": true
-          }
-        }
-      ]
-    },
-    {
-      "id": "ca-after-create",
-      "operation": "wait",
-      "input": {
-        "kind": "model",
-        "match": {
-          "messageIncludes": [
-            "Start one child you do not wait on, then say you started it."
-          ],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
-        },
-        "timeoutMs": 20000
-      },
-      "retain": "/0/requestId",
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "length": 1
-          }
-        }
-      ],
-      "capture": [
-        {
-          "as": "ca-child",
-          "pointer": "/0/conversation/messages/*/parts/*/text",
-          "pattern": "\"key\":\"child\",[^}]*\"taskId\":\"(task:[^\"]+)\""
-        }
-      ]
-    },
-    {
-      "id": "ca-ends-turn",
-      "operation": "model.respond",
-      "input": {
-        "requestId": {
-          "$binding": "ca-after-create"
-        },
-        "actions": [
-          {
-            "say": "Started the child."
+            "say": "The child is running independently."
           }
         ]
       },
@@ -437,10 +393,7 @@
         "taskId": { "$binding": "ca-task" },
         "match": {
           "messageIncludes": ["cannot pick up where it left off"],
-          "toolName": {
-            "$binding": "harness",
-            "pointer": "/turn/toolName"
-          }
+          "toolName": "mcp__outer__program_run"
         },
         "timeoutMs": 60000
       },
@@ -451,6 +404,14 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "did not settle: its Attempt crashed." }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "cannot pick up where it left off" }
         }
       ]
     },
@@ -499,7 +460,16 @@
       "operation": "model.respond",
       "input": {
         "requestId": { "$binding": "ca-told" },
-        "actions": { "$binding": "harness", "pointer": "/outer/settle/actions" }
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.update(input) }",
+              "input": { "action": "settle" },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
       },
       "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
     },
@@ -509,7 +479,7 @@
       "input": {
         "kind": "model",
         "taskId": { "$binding": "ca-task" },
-        "match": { "$binding": "harness", "pointer": "/turn" },
+        "match": { "toolName": "mcp__outer__program_run" },
         "timeoutMs": 30000
       },
       "retain": "/0/requestId",

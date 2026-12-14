@@ -165,7 +165,7 @@ export function exportSpans(
 
 export type SpanReceiver = Effect.Success<ReturnType<typeof makeSpanReceiver>>
 
-export function makeSpanReceiver(enabled: boolean) {
+export function makeSpanReceiver(enabled: boolean | "agents") {
   return Effect.gen(function* () {
     const refuse = Effect.fail(
       driverError(
@@ -282,6 +282,7 @@ export function makeSpanReceiver(enabled: boolean) {
     return {
       endpoint,
       gatewayEnvironment: {
+        ...(enabled === true ? { OUTER_TRACE_SCOPE: "all" } : {}),
         OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
         OTEL_BSP_MAX_QUEUE_SIZE: GATEWAY_SPAN_QUEUE,
         OTEL_BSP_SCHEDULE_DELAY: GATEWAY_SPAN_DELAY_MS,

@@ -782,6 +782,16 @@ function declaredPaths(
   return found
 }
 
+function orderedVariantPayloads(variants: ReadonlyArray<JsonObject>) {
+  return JSON.stringify(
+    variants.map((variant) =>
+      Object.fromEntries(
+        Object.entries(variant).filter(([key]) => !UNADDRESSED.has(key)),
+      ),
+    ),
+  )
+}
+
 function compareObjectVariants(
   comparison: Comparison,
   tokens: ReadonlyArray<string>,
@@ -832,7 +842,7 @@ function compareObjectVariants(
             comparison.current,
             new Set(),
           )
-        : JSON.stringify(old) !== JSON.stringify(current)
+        : orderedVariantPayloads(old) !== orderedVariantPayloads(current)
     )
       report(comparison, tokens, "type change")
     return

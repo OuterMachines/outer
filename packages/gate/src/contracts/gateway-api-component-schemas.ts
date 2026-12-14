@@ -1,3 +1,11 @@
+import { VolumeInputSchema } from "@outer/gate/contracts/volume"
+import { CommittedFolderFilesInputSchema } from "@outer/gate/contracts/committed-folder-files"
+import {
+  BoundFolderReadSchema,
+  SpaceResourcePlanSchema,
+  SpaceResourceProposalSchema,
+  SpaceTemplateExportSchema,
+} from "@outer/gate/contracts/space-resources"
 import { GATEWAY_API_APPS_COMPONENT_SCHEMAS } from "@outer/gate/contracts/gateway-api-apps-schemas"
 import { GATEWAY_API_PEER_COMPONENT_SCHEMAS } from "@outer/gate/contracts/gateway-api-peer-schemas"
 import { GATEWAY_API_SHELL_COMPONENT_SCHEMAS } from "@outer/gate/contracts/gateway-api-shell-schemas"
@@ -5,6 +13,7 @@ import { GATEWAY_API_TASKS_COMPONENT_SCHEMAS } from "@outer/gate/contracts/gatew
 import { GATEWAY_API_WORKSPACE_COMPONENT_SCHEMAS } from "@outer/gate/contracts/gateway-api-workspace-schemas"
 import { ConversationReactionInputSchema } from "@outer/gate/contracts/message-send"
 import {
+  AppAgentCommandSchema,
   AppFolderCommandSchema,
   AppSpaceProfilePatchSchema,
   AppSpaceExecutionSettingsInputSchema,
@@ -135,6 +144,7 @@ export const GATEWAY_API_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
   TaskEndWaitRequest: TaskEndWaitRequestSchema,
   TaskIdleCompactionRequest: TaskIdleCompactionRequestSchema,
   ProductPluginLifecycleCommandInput: ProductPluginLifecycleCommandInputSchema,
+  AppAgentCommand: AppAgentCommandSchema,
   AppFolderCommand: AppFolderCommandSchema,
   AppSpaceProfilePatch: AppSpaceProfilePatchSchema,
   AppSpaceExecutionSettingsInput: AppSpaceExecutionSettingsInputSchema,
@@ -164,12 +174,18 @@ export const GATEWAY_API_COMPONENT_SCHEMAS = gatewayApiComponentBindings({
   PersonNameUpdateInput: PersonNameUpdateInputSchema,
   IssueFolderFetchGrantInput: IssueFolderFetchGrantInputSchema,
   FolderAuthoritySetInput: FolderAuthoritySetInputSchema,
+  VolumeInput: VolumeInputSchema,
+  CommittedFolderFilesInput: CommittedFolderFilesInputSchema,
   FolderFilesMutateInput: FolderFilesMutateInputSchema,
   FolderMirrorInspectInput: FolderMirrorInspectInputSchema,
   FolderMirrorBindInput: FolderMirrorBindInputSchema,
   FolderMirrorUnbindInput: FolderMirrorUnbindInputSchema,
   FolderMirrorUpdateInput: FolderMirrorUpdateInputSchema,
   FolderMirrorSyncInput: FolderMirrorSyncInputSchema,
+  BoundFolderRead: BoundFolderReadSchema,
+  SpaceResourcePlan: SpaceResourcePlanSchema,
+  SpaceResourceProposal: SpaceResourceProposalSchema,
+  SpaceTemplateExport: SpaceTemplateExportSchema,
   SpaceFolderAttachmentInput: SpaceFolderAttachmentInputSchema,
   SpaceFolderMentionRenameInput: SpaceFolderMentionRenameInputSchema,
   SpaceFolderRegistrationInput: SpaceFolderRegistrationInputSchema,

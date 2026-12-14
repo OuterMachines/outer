@@ -169,6 +169,7 @@ function verifyDesktopReleaseRoot(releaseRoot) {
     THIRD_PARTY_NOTICES_FILE_NAME,
     "out/main/index.js",
     "out/preload/web.js",
+    "out/preload/browser-preview-guest.js",
     "package.json",
   ]) {
     if (!fs.existsSync(path.join(releaseRoot, requiredPath))) {

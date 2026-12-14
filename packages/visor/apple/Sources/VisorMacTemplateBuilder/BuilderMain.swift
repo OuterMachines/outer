@@ -159,6 +159,123 @@ private func install(arguments: [String]) async throws {
   )
 }
 
+private let templateStorageUnlockTimeoutSeconds = 30.0
+private let templateStorageUnlockPollNanoseconds: UInt64 = 250_000_000
+private let templateErrorChainLimit = 16
+
+private func fileAcceptsExclusiveLock(_ url: URL) -> Bool {
+  let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
+  guard descriptor >= 0 else { return errno == ENOENT }
+  defer { Darwin.close(descriptor) }
+  guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+    return errno != EWOULDBLOCK && errno != EAGAIN
+  }
+  _ = flock(descriptor, LOCK_UN)
+  return true
+}
+
+@MainActor
+private func isTemporaryStorageLockError(_ error: any Error, for template: MacTemplate) -> Bool {
+  let nsError = error as NSError
+  guard
+    nsError.domain == VZErrorDomain,
+    nsError.code == VZError.Code.invalidVirtualMachineConfiguration.rawValue
+  else {
+    return false
+  }
+  var seen = 0
+  var pending = nsError.underlyingErrors.map { $0 as NSError }
+  while !pending.isEmpty, seen < templateErrorChainLimit {
+    let next = pending.removeFirst()
+    seen += 1
+    if next.domain == NSPOSIXErrorDomain && next.code == Int(EAGAIN) {
+      return true
+    }
+    pending.append(contentsOf: next.underlyingErrors.map { $0 as NSError })
+  }
+  return [template.auxiliaryStorage, template.disk].contains { !fileAcceptsExclusiveLock($0) }
+}
+
+@MainActor
+func waitForTemplateStorageUnlocked(
+  _ template: MacTemplate,
+  until deadline: Date? = nil
+) async throws {
+  let limit = deadline ?? Date().addingTimeInterval(templateStorageUnlockTimeoutSeconds)
+  let files = [template.auxiliaryStorage, template.disk]
+  while files.contains(where: { !fileAcceptsExclusiveLock($0) }) {
+    guard Date() < limit else { return }
+    try await Task.sleep(nanoseconds: templateStorageUnlockPollNanoseconds)
+  }
+}
+
+@MainActor
+func startTemplateMachine<Attached>(
+  template: MacTemplate,
+  makeConfiguration: () throws -> VZVirtualMachineConfiguration,
+  attach: (VZVirtualMachine) -> Attached
+) async throws -> (VZVirtualMachine, Attached) {
+  let deadline = Date().addingTimeInterval(templateStorageUnlockTimeoutSeconds)
+  while true {
+    try await waitForTemplateStorageUnlocked(template, until: deadline)
+    do {
+      let configuration = try makeConfiguration()
+      let machine = VZVirtualMachine(configuration: configuration)
+      let attached = attach(machine)
+      try await machine.start()
+      return (machine, attached)
+    } catch where Date() < deadline && isTemporaryStorageLockError(error, for: template) {
+      try await Task.sleep(nanoseconds: templateStorageUnlockPollNanoseconds)
+    }
+  }
+}
+
+@MainActor
+private func runMacInstaller(
+  template: MacTemplate,
+  ipsw: URL,
+  requirements: VZMacOSConfigurationRequirements,
+  cpuCount: Int,
+  memoryBytes: UInt64,
+  imageBuild: String,
+  imageMajorVersion: Int
+) async throws {
+  let auxiliary = try VZMacAuxiliaryStorage(
+    creatingStorageAt: template.auxiliaryStorage,
+    hardwareModel: requirements.hardwareModel,
+    options: []
+  )
+  let configuration = try template.configuration(
+    cpuCount: cpuCount, memoryBytes: memoryBytes, auxiliary: auxiliary, bootScope: nil)
+  let machine = VZVirtualMachine(configuration: configuration)
+  let installer = VZMacOSInstaller(virtualMachine: machine, restoringFromImageAt: ipsw)
+  let installProgress = installer.progress
+  report([
+    "event": "install_started", "build": imageBuild,
+    "version": imageMajorVersion,
+  ])
+  let progress = Task { @MainActor in
+    while !Task.isCancelled {
+      report(["event": "install_progress", "fraction": installProgress.fractionCompleted])
+      try await Task.sleep(nanoseconds: 5_000_000_000)
+    }
+  }
+  do {
+    try await withCheckedThrowingContinuation {
+      (continuation: CheckedContinuation<Void, any Error>) in
+      installer.install { continuation.resume(with: $0) }
+    }
+    progress.cancel()
+    _ = await progress.result
+    try? await stop(machine)
+  } catch {
+    progress.cancel()
+    _ = await progress.result
+    try? await stop(machine)
+    throw error
+  }
+}
+
 @MainActor
 func installGuest(
   template: MacTemplate,
@@ -177,35 +294,22 @@ func installGuest(
     at: template.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
   try requirements.hardwareModel.dataRepresentation.write(to: template.hardwareModel)
   try VZMacMachineIdentifier().dataRepresentation.write(to: template.machineIdentifier)
-  let auxiliary = try VZMacAuxiliaryStorage(
-    creatingStorageAt: template.auxiliaryStorage,
-    hardwareModel: requirements.hardwareModel,
-    options: []
-  )
   guard FileManager.default.createFile(atPath: template.disk.path, contents: nil) else {
     throw BuilderFailure(description: "The base disk could not be created")
   }
   let handle = try FileHandle(forWritingTo: template.disk)
   try handle.truncate(atOffset: UInt64(diskBytes))
   try handle.close()
-  let configuration = try template.configuration(
-    cpuCount: cpuCount, memoryBytes: memoryBytes, auxiliary: auxiliary, bootScope: nil)
-  let machine = VZVirtualMachine(configuration: configuration)
-  let installer = VZMacOSInstaller(virtualMachine: machine, restoringFromImageAt: ipsw)
-  report([
-    "event": "install_started", "build": image.buildVersion,
-    "version": image.operatingSystemVersion.majorVersion,
-  ])
-  let progress = Task { @MainActor in
-    while !Task.isCancelled {
-      report(["event": "install_progress", "fraction": installer.progress.fractionCompleted])
-      try await Task.sleep(nanoseconds: 5_000_000_000)
-    }
-  }
-  defer { progress.cancel() }
-  try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-    installer.install { continuation.resume(with: $0) }
-  }
+  try await runMacInstaller(
+    template: template,
+    ipsw: ipsw,
+    requirements: requirements,
+    cpuCount: cpuCount,
+    memoryBytes: memoryBytes,
+    imageBuild: image.buildVersion,
+    imageMajorVersion: image.operatingSystemVersion.majorVersion
+  )
+  try await waitForTemplateStorageUnlocked(template)
   report(["event": "install_finished", "build": image.buildVersion])
 }
 
@@ -232,24 +336,44 @@ private func firstBoot(arguments: [String]) async throws {
 }
 
 @MainActor
+private func runBootOnce(
+  template: MacTemplate,
+  cpuCount: Int,
+  memoryBytes: UInt64,
+  seconds: Int
+) async throws {
+  let (machine, _) = try await startTemplateMachine(
+    template: template,
+    makeConfiguration: {
+      try template.configuration(
+        cpuCount: cpuCount,
+        memoryBytes: memoryBytes,
+        auxiliary: VZMacAuxiliaryStorage(url: template.auxiliaryStorage),
+        bootScope: nil
+      )
+    },
+    attach: { _ in () }
+  )
+  report(["event": "first_boot_started"])
+  try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+  try await stop(machine)
+  report(["event": "first_boot_stopped"])
+}
+
+@MainActor
 func bootOnce(
   template: MacTemplate,
   cpuCount: Int,
   memoryBytes: UInt64,
   seconds: Int
 ) async throws {
-  let configuration = try template.configuration(
+  try await runBootOnce(
+    template: template,
     cpuCount: cpuCount,
     memoryBytes: memoryBytes,
-    auxiliary: VZMacAuxiliaryStorage(url: template.auxiliaryStorage),
-    bootScope: nil
+    seconds: seconds
   )
-  let machine = VZVirtualMachine(configuration: configuration)
-  try await machine.start()
-  report(["event": "first_boot_started"])
-  try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
-  try await stop(machine)
-  report(["event": "first_boot_stopped"])
+  try await waitForTemplateStorageUnlocked(template)
 }
 
 private func patch(arguments: [String]) throws {
@@ -316,24 +440,34 @@ private func boot(arguments: [String]) async throws {
   let template = MacTemplate(
     root: URL(fileURLWithPath: try option("root", in: arguments)),
     names: try guestNames(in: arguments))
+  let cpuCount = try intOption("cpu", in: arguments)
+  let memoryBytes = UInt64(try intOption("memory-bytes", in: arguments))
+  let scope = try option("scope", in: arguments)
+  let attachedDisk = URL(fileURLWithPath: try option("attached-disk", in: arguments))
   let port = UInt32(try intOption("exec-port", in: arguments))
   let stopFile = try option("stop-file", in: arguments)
   let freshIdentifier = arguments.contains("--fresh-machine-identifier")
     ? VZMacMachineIdentifier() : nil
-  let configuration = try template.configuration(
-    cpuCount: try intOption("cpu", in: arguments),
-    memoryBytes: UInt64(try intOption("memory-bytes", in: arguments)),
-    auxiliary: VZMacAuxiliaryStorage(url: template.auxiliaryStorage),
-    bootScope: try option("scope", in: arguments),
-    identifier: freshIdentifier,
-    attachedDisk: URL(fileURLWithPath: try option("attached-disk", in: arguments)),
-    dialPort: port
+  let (machine, watch) = try await startTemplateMachine(
+    template: template,
+    makeConfiguration: {
+      try template.configuration(
+        cpuCount: cpuCount,
+        memoryBytes: memoryBytes,
+        auxiliary: VZMacAuxiliaryStorage(url: template.auxiliaryStorage),
+        bootScope: scope,
+        identifier: freshIdentifier,
+        attachedDisk: attachedDisk,
+        dialPort: port
+      )
+    },
+    attach: { machine in
+      let watch = MacTemplateGuestDialWatch()
+      watch.attach(to: machine)
+      return watch
+    }
   )
-  let machine = VZVirtualMachine(configuration: configuration)
-  let watch = MacTemplateGuestDialWatch()
-  watch.attach(to: machine)
   let startedAt = Date()
-  try await machine.start()
   report(["event": "boot_started", "freshIdentifier": freshIdentifier != nil])
   let deadline = Date().addingTimeInterval(Double(try intOption("boot-seconds", in: arguments)))
   while !watch.dialed {

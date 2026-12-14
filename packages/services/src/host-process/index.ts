@@ -1,4 +1,5 @@
 export * from "#services/host-process/desktop-session"
+export { hostJobGpu, hostJobGpus } from "#services/host-process/job-gpu"
 export * from "#services/host-process/process-identity"
 export {
   observeDarwinSandbox,

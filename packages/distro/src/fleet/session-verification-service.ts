@@ -1352,6 +1352,34 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
               )
             }
           }
+          const managedSlotKeys = (["http", "socket"] as const).map(
+            (transportClass) =>
+              sessionSlotKey({
+                computerId: computer.computerId,
+                principalKind: "managed_workload",
+                appConnectionId: connection.id,
+                subjectId: input.runtimeInstanceId,
+                transportClass,
+              }),
+          )
+          const retainedSourceGeneration = yield* sessions.maxSourceGeneration({
+            slotKeys: managedSlotKeys,
+          })
+          const priorCredentialGeneration = Math.max(
+            previous?.payload.credentialGeneration ?? 0,
+            retainedSourceGeneration,
+          )
+          if (
+            input.credentialGeneration !== undefined &&
+            input.credentialGeneration < priorCredentialGeneration
+          ) {
+            return yield* Effect.fail(
+              serviceError(
+                "credential_rotation_invalid",
+                "Managed workload credential rotation must advance monotonically.",
+              ),
+            )
+          }
           const author = yield* localAuthorFor(
             {
               kind: "context_identity",
@@ -1404,8 +1432,7 @@ export const fleetSessionVerificationServiceLayer = Layer.effect(
             scopes: yield* canonicalScopes(connection.scopes),
             approvedSpaces: canonicalSpaces(input.approvedSpaces),
             credentialGeneration:
-              input.credentialGeneration ??
-              (previous?.payload.credentialGeneration ?? 0) + 1,
+              input.credentialGeneration ?? priorCredentialGeneration + 1,
             rotationGeneration:
               input.rotationGeneration ??
               (previous?.payload.rotationGeneration ?? 0) + 1,

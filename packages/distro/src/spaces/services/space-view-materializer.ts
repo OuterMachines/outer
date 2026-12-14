@@ -1,5 +1,5 @@
 import { projectionSpaceId } from "#outer/spaces/services/space-projection-data"
-import { OuterMcpRuntime } from "#outer/apps/mcp-runtime"
+import { mcpInventoryRevision, OuterMcpRuntime } from "#outer/apps/mcp-runtime"
 import { OuterAppToolProviderRegistry } from "#outer/apps/tool-provider-registry"
 import { stringField } from "#outer/gateway/http/fields"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
@@ -91,7 +91,17 @@ export const makeSpaceViewMaterializer = Effect.sync(() => {
     readonly build: () => Effect.Effect<A, E, R>
   }) =>
     Effect.gen(function* () {
-      const key = materializedViewCacheKey(input)
+      const dynamic =
+        input.viewKind === "capabilities" || input.viewKind === "prompt-context"
+      const current = dynamic
+        ? yield* mcpInventoryRevision(
+            input.snapshot.personId,
+            projectionSpaceId(input.snapshot.data, input.snapshot.spaceSlug),
+          )
+        : null
+      const key =
+        materializedViewCacheKey(input) +
+        (current ? "\0" + canonicalJson(current) : "")
       const live =
         input.viewKind === "mcp-servers" ||
         input.viewKind === "mcp-capabilities"

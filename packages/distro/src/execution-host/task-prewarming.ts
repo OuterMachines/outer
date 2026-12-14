@@ -1,3 +1,4 @@
+import { automaticChild } from "#outer/task/core/agent-child"
 import { NO_DUE_TIME, roundsOnTableWrites } from "#outer/database/table-writes"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, inArray, isNotNull, isNull, max } from "drizzle-orm"
@@ -133,7 +134,11 @@ export const taskPlacePrewarmingLayer = Layer.effect(
         .getTask(taskId)
         .pipe(
           Effect.map((record) =>
-            Option.map(record, (found) => found.identity.spaceId),
+            Option.flatMap(record, (found) =>
+              automaticChild(found.origin) && found.attempts.length === 0
+                ? Option.none()
+                : Option.some(found.identity.spaceId),
+            ),
           ),
         )
     const runsHere = (taskId: string) =>

@@ -258,6 +258,7 @@ export function endPlaceHandlesOfServer(
       .select({
         taskId: outerHandleAttachments.taskId,
         handleId: outerHandleAttachments.handleId,
+        blocksSettle: outerHandles.blocksSettle,
       })
       .from(outerHandleAttachments)
       .innerJoin(

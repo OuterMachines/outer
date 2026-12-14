@@ -13,6 +13,8 @@ import {
   sectionMotionKeys,
 } from "#components/settings-panel/section-motion"
 import { IconButton } from "#components/icon-button/icon-button"
+import { SearchField } from "#components/search-field/search-field"
+import { type UiIconName } from "#icons/types"
 import { Text } from "#components/text/text"
 import {
   SegmentedControl,
@@ -207,14 +209,42 @@ export function SettingsPanelSurface({
   )
 }
 
-export function SettingsPanelFloat({
-  children,
+export type SettingsPanelSearchAction = {
+  readonly icon: UiIconName
+  readonly label: string
+  readonly onPress: () => void
+}
+
+export function SettingsPanelSearch({
+  label,
+  value,
+  onValueChange,
+  action,
 }: {
-  readonly children: ReactNode
+  readonly label: string
+  readonly value: string
+  readonly onValueChange: (value: string) => void
+  readonly action?: SettingsPanelSearchAction
 }) {
   return (
-    <div {...stylex.props(s0.float)}>
-      <div {...stylex.props(s0.floatContent)}>{children}</div>
+    <div {...stylex.props(s0.search)}>
+      <div {...stylex.props(s0.searchField)}>
+        <SearchField
+          presentation="glass"
+          label={label}
+          value={value}
+          onValueChange={onValueChange}
+        />
+      </div>
+      {action === undefined ? null : (
+        <IconButton
+          icon={action.icon}
+          label={action.label}
+          round
+          material
+          onPress={action.onPress}
+        />
+      )}
     </div>
   )
 }

@@ -62,7 +62,7 @@
         },
         "match": {
           "messageIncludes": ["[cr]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 15000
       },
@@ -85,9 +85,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo places-here-$(uname -s)"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo places-here-$(uname -s)" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -133,10 +135,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo places-there-$(uname -s)",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo places-there-$(uname -s)",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -190,7 +196,7 @@
           "select": "/data/items",
           "filter": {
             "pointer": "/name",
-            "equals": "bash"
+            "equals": "program_run"
           }
         },
         "pointer": "/1/outputs/result",
@@ -202,19 +208,19 @@
       "retain": "/0/status",
       "assert": [
         {
-          "pointer": "/0/inputs/place",
+          "pointer": "/0/inputs/input/place",
           "expect": {
-            "equals": null
+            "present": false
           }
         },
         {
           "pointer": "/0/outputs/result",
           "expect": {
-            "equals": "places-here-Darwin\n"
+            "contains": "\"stdout\": \"places-here-Darwin\\n\""
           }
         },
         {
-          "pointer": "/1/inputs/place",
+          "pointer": "/1/inputs/input/place",
           "expect": {
             "equals": "apple-virtualization-linux"
           }
@@ -222,8 +228,16 @@
         {
           "pointer": "/1/outputs/result",
           "expect": {
-            "equals": "places-there-Linux\n"
+            "contains": "\"stdout\": \"places-there-Linux\\n\""
           }
+        },
+        {
+          "pointer": "/0/outputs/result",
+          "expect": { "contains": "\"exitCode\": 0" }
+        },
+        {
+          "pointer": "/1/outputs/result",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },

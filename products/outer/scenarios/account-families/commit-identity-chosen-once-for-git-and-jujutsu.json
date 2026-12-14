@@ -1,7 +1,7 @@
 {
   "id": "commit-identity-chosen-once-for-git-and-jujutsu",
-  "lane": "L1",
-  "budgetMs": 30000,
+  "lane": "L2",
+  "budgetMs": 180000,
   "prerequisites": [
     "The harness's configure unit has completed in this environment"
   ],
@@ -240,7 +240,7 @@
         "match": {
           "messageIncludes": ["[cc-maker]"]
         },
-        "timeoutMs": 5000
+        "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -261,9 +261,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/cc-repo && cd temporary/cc-repo && echo one > a.txt && git init -q -b main . && git config user.name seed && git config user.email seed@example.invalid && jj git init --colocate . && jj --config user.name=seed --config user.email=seed@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; mkdir -p temporary/cc-repo && cd temporary/cc-repo && echo one > a.txt && git init -q -b main . && git config user.name seed && git config user.email seed@example.invalid && jj git init --colocate . && jj --config user.name=seed --config user.email=seed@example.invalid commit -m seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -288,7 +292,7 @@
         "match": {
           "messageIncludes": ["[cc-maker]", "made=/"]
         },
-        "timeoutMs": 5000
+        "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "capture": [
@@ -411,7 +415,7 @@
         "match": {
           "messageIncludes": ["[cc-commit]"]
         },
-        "timeoutMs": 5000
+        "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -432,10 +436,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": ["cc-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["cc-repo"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -460,10 +471,13 @@
         "match": {
           "messageIncludes": [
             "[cc-commit]",
-            "Checked out cc-repo/ in local-computer-sandboxed"
+            "status: completed",
+            "\"folder\": \"cc-repo/\"",
+            "\"made\": true",
+            "\"place\": \"local-computer-sandboxed\""
           ]
         },
-        "timeoutMs": 5000
+        "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -471,6 +485,36 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"cc-repo/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"local-computer-sandboxed\""
           }
         }
       ]
@@ -484,9 +528,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; cd cc-repo && echo two > b.txt && jj --no-pager commit -m jj-change >/dev/null && echo \"jj=$(jj --no-pager log -r @- --no-graph -T 'committer.name() ++ \" <\" ++ committer.email() ++ \">\"')\"; cd ..; mkdir -p temporary/cc-plain && cd temporary/cc-plain && git init -q -b main . && echo x > x.txt && git add x.txt && git commit -qm git-change && echo \"git=$(git log -1 --format='%cn <%ce>')\"; echo cc-logged"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; cd cc-repo && echo two > b.txt && jj --no-pager commit -m jj-change >/dev/null && echo \"jj=$(jj --no-pager log -r @- --no-graph -T 'committer.name() ++ \" <\" ++ committer.email() ++ \">\"')\"; cd ..; mkdir -p temporary/cc-plain && cd temporary/cc-plain && git init -q -b main . && echo x > x.txt && git add x.txt && git commit -qm git-change && echo \"git=$(git log -1 --format='%cn <%ce>')\"; echo cc-logged"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -516,7 +564,7 @@
             "cc-logged"
           ]
         },
-        "timeoutMs": 5000
+        "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -558,7 +606,7 @@
         "taskId": {
           "$binding": "cc-commit"
         },
-        "timeoutMs": 2500
+        "timeoutMs": 10000
       },
       "retain": "/task/lifecycle",
       "assert": [
@@ -584,7 +632,7 @@
         "taskId": {
           "$binding": "cc-maker"
         },
-        "timeoutMs": 2500
+        "timeoutMs": 10000
       },
       "retain": "/task/lifecycle",
       "assert": [

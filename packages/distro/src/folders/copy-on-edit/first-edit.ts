@@ -7,7 +7,15 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { TaskPlaceBinding } from "@outer/gate/contracts/place"
 import type { FolderProviderOpaqueValue } from "@outer/gate/contracts/folder-kind-provider"
 import type { SpaceFolderVersionRef } from "@outer/gate/contracts/space-folders"
-import { Context, Data, Effect, FileSystem, Option, Path } from "effect"
+import {
+  Context,
+  Data,
+  Duration,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+} from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import {
   TurnKeptForPublish,
@@ -146,7 +154,7 @@ export class CheckoutRefused extends Data.TaggedError("CheckoutRefused")<{
 
 function startKept(copy: EditCopy) {
   const start = startOf(copy)
-  return `This Task already has a branch that started from ${start === null ? "the Folder" : startSaid(start)}, and a checkout cannot change where a branch started, so nothing was checked out. Throw its changes away with task_files restore to "base", or merge them, and settle; a new Task can start elsewhere.`
+  return `This Task already has a branch that started from ${start === null ? "the Folder" : startSaid(start)}, and a checkout cannot change where a branch started, so nothing was checked out. Throw its changes away with tools.files.task action restore to "base", or merge them, and settle; a new Task can start elsewhere.`
 }
 
 function inFolder(path: string, folderPath: string) {
@@ -190,6 +198,8 @@ export class CopyOnEdit extends Context.Service<
   }
 >()("@outer/distro/CopyOnEdit") {}
 
+export const COPY_EDIT_LOCK_WITHIN = Duration.seconds(20)
+
 export class CopyOnEditLocks extends Context.Service<
   CopyOnEditLocks,
   {
@@ -197,6 +207,11 @@ export class CopyOnEditLocks extends Context.Service<
       key: string,
       body: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E>
+    readonly oneAtATimeWithin: <A, E>(
+      key: string,
+      within: Duration.Input,
+      body: Effect.Effect<A, E>,
+    ) => Effect.Effect<Option.Option<A>, E>
   }
 >()("@outer/distro/CopyOnEditLocks") {}
 
@@ -204,6 +219,8 @@ function newCopyOnEditLocks() {
   const held = makeKeyedPermits()
   return CopyOnEditLocks.of({
     oneAtATime: (key, body) => held.withPermit(key, body),
+    oneAtATimeWithin: (key, within, body) =>
+      held.withPermitWithin(key, within, body),
   })
 }
 

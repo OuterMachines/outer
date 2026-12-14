@@ -8,6 +8,10 @@ const PROGRAM_RUN_TOOL_NAME = "program_run"
 const PROGRAM_RESUME_TOOL_NAME = "program_resume"
 const PROGRAM_RUNNING_REFUSAL_CODE = "program_running"
 
+export function isProgramTool(name: string) {
+  return name === PROGRAM_RUN_TOOL_NAME || name === PROGRAM_RESUME_TOOL_NAME
+}
+
 const ProgramStatusSchema = Schema.Literals([
   "pending",
   "running",
@@ -53,12 +57,7 @@ export function makeProgramSettleRule(programStatus?: ProgramStatusPort) {
       tool: ProcessorHarnessToolDefinition,
     ): ProcessorHarnessToolDefinition => {
       const execute = tool.execute
-      if (
-        execute === undefined ||
-        (tool.name !== PROGRAM_RUN_TOOL_NAME &&
-          tool.name !== PROGRAM_RESUME_TOOL_NAME)
-      )
-        return tool
+      if (execute === undefined || !isProgramTool(tool.name)) return tool
       return {
         ...tool,
         execute: async (...input) => {

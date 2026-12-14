@@ -4,7 +4,10 @@ import {
   withoutAccountCopyEntries,
 } from "#outer/folders/account-copy-materialization"
 import { makeCopyBases } from "#outer/folders/service/copy-bases"
-import { processCopyOnEditLocks } from "#outer/folders/copy-on-edit/first-edit"
+import {
+  COPY_EDIT_LOCK_WITHIN,
+  processCopyOnEditLocks,
+} from "#outer/folders/copy-on-edit/first-edit"
 import type { PlaceSparePrewarmRead } from "@outer/services/place"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { ACCOUNT_COPY_DIRECTORY } from "@outer/gate/contracts/account-settings"
@@ -30,6 +33,7 @@ import { makeOwnerFolders } from "#outer/folders/owner-folder"
 import { captureRemoteFolder as captureFolderOnPeer } from "#outer/folders/peer-folder-capture"
 import { fileDigestsOf } from "#outer/folders/content-collection"
 import { makeVersionCustody } from "#outer/folders/version-custody"
+import { JobFolderDecision } from "#outer/folders/folder-merge-authority"
 import { SEALED_VERSION_PREFIX } from "#outer/folders/task-version-changes"
 import {
   FOLDER_SETTLEMENT_MAX_CHANGED_PATHS,
@@ -62,6 +66,7 @@ import {
 } from "@outer/services/sandbox"
 import {
   Cause,
+  Duration,
   Effect,
   Fiber,
   Option,
@@ -683,7 +688,13 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
                 }),
               { discard: true },
             )
-          const { at, settlementReceiptId, versionId } = yield* sealIdentity
+          const {
+            at,
+            settlementReceiptId,
+            versionId: generated,
+          } = yield* sealIdentity
+          const job = yield* Effect.serviceOption(JobFolderDecision)
+          const versionId = Option.isSome(job) ? job.value.versionId : generated
           const commits = commitsOrSealedBefore(
             yield* taskCommits({
               taskId: request.taskId,
@@ -988,26 +999,54 @@ export function makeFolderRuntimeCopies(scope: FolderRuntimeKindsScope) {
           Effect.forEach(
             held,
             (copy) =>
-              processCopyOnEditLocks.oneAtATime(
-                [copy.taskId, copy.folderId].join("\u0000"),
-                Effect.gen(function* () {
-                  const now = (yield* heldTaskCopies(input)).find(
-                    (held) => held.copyId === copy.copyId,
-                  )
-                  if (now === undefined)
-                    return yield* new SpaceFolderError({
-                      code: "workspace_generation_stale",
-                      message: `The Task's copy of ${copy.folderId} was sealed or retired while this merge waited for it, so it was not sealed again.`,
-                    })
-                  return yield* sealOnDiskCopy(
-                    actor,
-                    input.taskId,
-                    input.title,
-                    now,
-                    input.mergeFollows === true,
-                  )
-                }),
-              ),
+              processCopyOnEditLocks
+                .oneAtATimeWithin(
+                  [copy.taskId, copy.folderId].join("\u0000"),
+                  COPY_EDIT_LOCK_WITHIN,
+                  Effect.gen(function* () {
+                    const now = (yield* heldTaskCopies(input)).find(
+                      (held) => held.copyId === copy.copyId,
+                    )
+                    if (now === undefined)
+                      return yield* new SpaceFolderError({
+                        code: "workspace_generation_stale",
+                        message: `The Task's copy of ${copy.folderId} was sealed or retired while this merge waited for it, so it was not sealed again.`,
+                      })
+                    return yield* sealOnDiskCopy(
+                      actor,
+                      input.taskId,
+                      input.title,
+                      now,
+                      input.mergeFollows === true,
+                    )
+                  }),
+                )
+                .pipe(
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () =>
+                        Effect.logWarning(
+                          "Sealing a Task's edit copy waited too long for another change to that copy to finish.",
+                          {
+                            taskId: copy.taskId,
+                            folderId: copy.folderId,
+                            copyId: copy.copyId,
+                            waitedMs: Duration.toMillis(COPY_EDIT_LOCK_WITHIN),
+                          },
+                        ).pipe(
+                          Effect.andThen(
+                            Effect.fail(
+                              new SpaceFolderError({
+                                code: "folder_writer_unavailable",
+                                message: `Another change to this Task's copy of ${copy.folderId} is still running, so it could not be sealed right now. Try again in a moment.`,
+                              }),
+                            ),
+                          ),
+                        ),
+                      onSome: Effect.succeed,
+                    }),
+                  ),
+                ),
             { concurrency: 1 },
           ),
         ),

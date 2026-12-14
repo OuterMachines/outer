@@ -1,3 +1,4 @@
+import { ToolProgramBudget } from "@outer/services/execution-surface"
 import { withoutFolders } from "#outer/folders/account-copy-materialization"
 import {
   leftOutOf,
@@ -1715,12 +1716,38 @@ export function prepareSandboxRunInput(input: {
         : yield* surfaceQueries.value
             .getTask(boundTaskId)
             .pipe(Effect.orElseSucceed(() => Option.none()))
-    const executionSurfaceExecution = Option.isSome(surfaceTask)
+    const taskSurface = Option.isSome(surfaceTask)
       ? prewarmRunLimit(
           surfaceTask.value,
           receiverRunLimit(surfaceTask.value, preparedSurface),
         )
       : preparedSurface
+    const settings = yield* Schema.decodeUnknownEffect(
+      Schema.Struct({ programBudget: Schema.optionalKey(Schema.Unknown) }),
+    )(input.run.space.space.manifest.settings ?? {})
+    const budget =
+      settings.programBudget === undefined
+        ? undefined
+        : yield* Schema.decodeUnknownEffect(ToolProgramBudget, {
+            onExcessProperty: "error",
+          })(settings.programBudget).pipe(
+            Effect.mapError(
+              () =>
+                new Error(
+                  "Invalid Space settings.programBudget. Set maxToolCalls or timeoutMs.",
+                ),
+            ),
+          )
+    const executionSurfaceExecution =
+      taskSurface && budget
+        ? {
+            ...taskSurface,
+            runnerConfig: {
+              ...taskSurface.runnerConfig,
+              programBudget: { ...budget },
+            },
+          }
+        : taskSurface
     yield* validateCommittedExecutionSurface({
       commitment: processorExecution?.modelToolExposure,
       execution: executionSurfaceExecution,

@@ -26,6 +26,14 @@ export function journalSeatRefusedIn(failure: GatewayUnknownValue) {
   )
 }
 
+export function journalHeldElsewhereIn(failure: GatewayUnknownValue) {
+  return someCause(
+    failure,
+    (cause) =>
+      cause instanceof TaskHolderError && cause.code === "held_elsewhere",
+  )
+}
+
 export function journalClaimUnreachedIn(failure: GatewayUnknownValue) {
   return someCause(
     failure,

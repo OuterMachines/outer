@@ -4,6 +4,18 @@ import type { ProviderCredentialCatalogApi } from "#outer/credentials/provider-c
 import type { GatewayPluginRuntimeSource } from "#outer/plugins/runtime-source-schema"
 import { setupProcessorCapabilities } from "#outer/processor-setup/processor-setup-status"
 
+export function declaredHarnessOptions(input: {
+  readonly sources: ReadonlyArray<Pick<GatewayPluginRuntimeSource, "providers">>
+  readonly processorId: string
+}) {
+  return (
+    input.sources
+      .flatMap((source) => setupProcessorCapabilities(source.providers))
+      .find((capability) => capability.processorId === input.processorId)?.setup
+      ?.options ?? []
+  )
+}
+
 export function agentHarnessOptions(input: {
   readonly sources: ReadonlyArray<Pick<GatewayPluginRuntimeSource, "providers">>
   readonly processorId: string
@@ -13,11 +25,7 @@ export function agentHarnessOptions(input: {
   readonly credentials: Option.Option<ProviderCredentialCatalogApi>
 }) {
   return Effect.gen(function* () {
-    const declared =
-      input.sources
-        .flatMap((source) => setupProcessorCapabilities(source.providers))
-        .find((capability) => capability.processorId === input.processorId)
-        ?.setup?.options ?? []
+    const declared = declaredHarnessOptions(input)
     if (
       declared.length === 0 ||
       input.agentId === undefined ||

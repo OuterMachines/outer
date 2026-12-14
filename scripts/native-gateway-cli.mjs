@@ -1,7 +1,10 @@
 #!/usr/bin/env bun
 
 import { spawn, spawnSync } from "@outer/process-environment/native"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayTraceSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { Effect, Schema } from "effect"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -848,31 +851,34 @@ function compiledGatewayEnvironment() {
     makeHostProcessEnvironment({
       purpose: "gateway_host",
       managedPlatform: process.env,
-      launchDeclaration: Object.fromEntries(
-        [
-          "OUTER_BOOT_ENV_CONTRACT",
-          "OUTER_GATEWAY_HOST",
-          "OUTER_GATEWAY_HOST_LIFETIME",
-          "OUTER_GATEWAY_PORT",
-          "OUTER_GATEWAY_INTERNAL_TOKEN",
-          "OUTER_GATEWAY_SHUTDOWN_TOKEN",
-          "OUTER_GATEWAY_SQLITE_PATH",
-          "OUTER_LAUNCH_SOURCE",
-          "OUTER_LOG_STREAM_REF",
-          "OUTER_PROCESS_NAME",
-          "OUTER_RUNTIME_ROOT",
-          "OUTER_SECRET_STORE_BACKEND",
-          "OUTER_SHARED_DATA_DIR",
-          "OUTER_SHARED_STORE_DIR",
-          "OUTER_SHARED_WORKSPACES_DIR",
-          "OUTER_MARKETPLACE_ROOT",
-          "OUTER_SERVED_WEB_APP_ROOT",
-          "OUTER_SECRET_STORE_WRAP_PASSPHRASE_FILE",
-          "OUTER_MANAGED_PROCESS_PARENT_PID",
-          "OUTER_CLI_STATE_DIR",
-          "OUTER_LOG_DIR",
-        ].map((name) => [name, process.env[name]]),
-      ),
+      launchDeclaration: {
+        ...gatewayTraceSettings(process.env),
+        ...Object.fromEntries(
+          [
+            "OUTER_BOOT_ENV_CONTRACT",
+            "OUTER_GATEWAY_HOST",
+            "OUTER_GATEWAY_HOST_LIFETIME",
+            "OUTER_GATEWAY_PORT",
+            "OUTER_GATEWAY_INTERNAL_TOKEN",
+            "OUTER_GATEWAY_SHUTDOWN_TOKEN",
+            "OUTER_GATEWAY_SQLITE_PATH",
+            "OUTER_LAUNCH_SOURCE",
+            "OUTER_LOG_STREAM_REF",
+            "OUTER_PROCESS_NAME",
+            "OUTER_RUNTIME_ROOT",
+            "OUTER_SECRET_STORE_BACKEND",
+            "OUTER_SHARED_DATA_DIR",
+            "OUTER_SHARED_STORE_DIR",
+            "OUTER_SHARED_WORKSPACES_DIR",
+            "OUTER_MARKETPLACE_ROOT",
+            "OUTER_SERVED_WEB_APP_ROOT",
+            "OUTER_SECRET_STORE_WRAP_PASSPHRASE_FILE",
+            "OUTER_MANAGED_PROCESS_PARENT_PID",
+            "OUTER_CLI_STATE_DIR",
+            "OUTER_LOG_DIR",
+          ].map((name) => [name, process.env[name]]),
+        ),
+      },
     }),
   )
 }

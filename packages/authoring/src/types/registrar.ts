@@ -6,7 +6,10 @@ import type {
   PlaceDriverDeclaration,
 } from "@outer/services/place"
 import type { PluginPromptSections } from "#outer-authoring/plugin-data"
-import type { PromptContribution } from "@outer/gate/contracts"
+import type {
+  PlaceScopedPromptContribution,
+  PromptContribution,
+} from "@outer/gate/contracts"
 import type { GatewayJsonValue } from "@outer/gate/contracts/common"
 import type { RequestReviewer } from "@outer/gate/contracts/task-external"
 import type {
@@ -186,6 +189,7 @@ export type OuterPluginDefinition = PluginHostDeclarations &
     declare?: PluginDeclareHook
     promptSections?: PluginPromptSections
     staticPromptSections?: ReadonlyArray<PromptContribution>
+    placePromptSections?: ReadonlyArray<PlaceScopedPromptContribution>
     toolCallHooks?: PluginToolCallHooks
     requestReviewers?: ReadonlyArray<RequestReviewer>
     presentations?: ReadonlyArray<PresentationContributionDefinition>

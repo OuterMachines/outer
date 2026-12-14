@@ -37,6 +37,8 @@ import { SpaceFolderRepository } from "#outer/folders/repository"
 import { SpaceFolderRuntimeService } from "#outer/folders/service"
 import { manifestAddressOf } from "#outer/folders/space-folder-files"
 import { OuterSpacesRepository } from "#outer/spaces/repository"
+import { holdHostOwnerAccountSettingsReader } from "#outer/plugins/host-owner-account"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import {
   SpaceRulesCommitError,
   SpaceRulesService,
@@ -582,40 +584,62 @@ export const accountSettingsReaderLayer = Layer.effect(
         Effect.Services<ReturnType<typeof accountSettingsForPerson>>
       >()
     const managed = yield* Effect.serviceOption(ManagedPolicy)
-    return AccountSettingsReader.of({
-      settingsFor: (personId) =>
-        accountSettingsForPerson(personId).pipe(
-          Effect.provide(context),
-          Effect.flatMap((settings) =>
-            Option.isNone(managed)
-              ? Effect.succeed(settings)
-              : managed.value.forSpaceOwner(personRef(personId)).pipe(
-                  Effect.flatMap(({ policy }) =>
-                    policy === null ||
-                    !managesSettingsFile(policy, "settings.json")
-                      ? Effect.succeed(settings)
-                      : decodeManagedSettings(
-                          overlayManagedSettings({
-                            file: "settings.json",
-                            value: settings ?? {},
-                            policy,
-                          }),
-                        ).pipe(
-                          Effect.catch(() =>
-                            decodeManagedSettings(
-                              overlayManagedSettings({
-                                file: "settings.json",
-                                value: {},
-                                policy,
-                              }),
-                            ),
+    const database = yield* Effect.serviceOption(SqliteGatewayDatabase)
+    const settingsFor = (personId: string) =>
+      accountSettingsForPerson(personId).pipe(
+        Effect.provide(context),
+        Effect.flatMap((settings) =>
+          Option.isNone(managed)
+            ? Effect.succeed(settings)
+            : managed.value.forSpaceOwner(personRef(personId)).pipe(
+                Effect.flatMap(({ policy }) =>
+                  policy === null ||
+                  !managesSettingsFile(policy, "settings.json")
+                    ? Effect.succeed(settings)
+                    : decodeManagedSettings(
+                        overlayManagedSettings({
+                          file: "settings.json",
+                          value: settings ?? {},
+                          policy,
+                        }),
+                      ).pipe(
+                        Effect.catch(() =>
+                          decodeManagedSettings(
+                            overlayManagedSettings({
+                              file: "settings.json",
+                              value: {},
+                              policy,
+                            }),
                           ),
-                          Effect.orDie,
                         ),
-                  ),
+                        Effect.orDie,
+                      ),
                 ),
-          ),
+              ),
         ),
+      )
+    if (Option.isSome(database))
+      yield* holdHostOwnerAccountSettingsReader(database.value, (personId) =>
+        settingsFor(personId).pipe(
+          Effect.map((settings) => {
+            if (settings?.plugins === undefined) return null
+            const plugins = Object.fromEntries(
+              Object.entries(settings.plugins).flatMap(([pluginId, entry]) => {
+                const options = Schema.decodeUnknownOption(
+                  Schema.Record(Schema.String, Schema.Json),
+                )(entry.options)
+                return Option.isSome(options)
+                  ? [[pluginId, { options: options.value }]]
+                  : []
+              }),
+            )
+            return { plugins }
+          }),
+          Effect.orElseSucceed(() => null),
+        ),
+      )
+    return AccountSettingsReader.of({
+      settingsFor,
     })
   }),
 )

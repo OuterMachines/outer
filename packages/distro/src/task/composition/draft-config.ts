@@ -35,7 +35,16 @@ import {
   productAllowsPlace,
   runsAsItsOwner,
 } from "@outer/gate/contracts/space-places"
-import { explainedDraftConfigRefusal } from "@outer/gate/contracts/task-tools"
+import {
+  explainedDraftConfigRefusal,
+  OuterTaskToolNames,
+} from "@outer/gate/contracts/task-tools"
+import { TaskVerbRejection } from "#outer/task/errors"
+import {
+  formatSchemaIssues,
+  strictDecode,
+  taskVerbRefusal,
+} from "#outer/task/composition/schema-refusal"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { and, eq, inArray, or } from "drizzle-orm"
 import { Effect, Option, Predicate, Result, Schema, type Types } from "effect"
@@ -427,6 +436,39 @@ function namedApps(
       ...appPlugins,
     ].filter((plugin) => !plugin.installed)
     if (missing.length > 0) return notInstalled(missing, draft)
+    if (
+      draft.subject === "app" &&
+      (draft.action === "attach" || draft.action === "detach") &&
+      appPlugins.length > 0
+    ) {
+      const rawSpace = draft.values?.space
+      const targetSpace =
+        typeof rawSpace === "string" && rawSpace.trim() !== ""
+          ? yield* resolveSpaceTarget(check, rawSpace.trim())
+          : { id: check.spaceId }
+      if (typeof targetSpace === "string") return targetSpace
+      const inSpace = yield* offered
+        .value(check.personId, targetSpace.id)
+        .pipe(Effect.option)
+      if (Option.isSome(inSpace)) {
+        const byId = new Map(
+          inSpace.value.map((plugin) => [plugin.pluginId, plugin]),
+        )
+        if (draft.action === "attach") {
+          const alreadyOn = appPlugins.filter(
+            (plugin) => byId.get(plugin.pluginId)?.enabled === true,
+          )
+          if (alreadyOn.length > 0)
+            return `app_already_attached: ${appList(alreadyOn)} ${alreadyOn.length === 1 ? "is" : "are"} already on in this Space.`
+        } else {
+          const alreadyOff = appPlugins.filter(
+            (plugin) => byId.get(plugin.pluginId)?.enabled === false,
+          )
+          if (alreadyOff.length > 0)
+            return `app_not_attached: ${appList(alreadyOff)} ${alreadyOff.length === 1 ? "is" : "are"} not on in this Space.`
+        }
+      }
+    }
     const unsuited =
       targetPlugin === undefined
         ? undefined
@@ -722,13 +764,23 @@ export function draftConfig(
     const askedSubject = Option.getOrUndefined(
       Schema.decodeUnknownOption(DraftSubjectOnlySchema)(invocation.arguments),
     )?.subject
-    const { channel, more, ...first } = yield* Schema.decodeUnknownEffect(
+    const { channel, more, ...first } = yield* strictDecode(
       DraftConfigInputSchema,
-    )(invocation.arguments, { onExcessProperty: "error" }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new Error(explainedDraftConfigRefusal(cause.message, askedSubject)),
-      ),
+    )(invocation.arguments).pipe(
+      Effect.mapError((cause) => {
+        const issues = formatSchemaIssues(cause.issue, {
+          tool: OuterTaskToolNames.draftConfig,
+          rawInput: invocation.arguments,
+        })
+        const hint = explainedDraftConfigRefusal(cause.message, askedSubject)
+        const explanation =
+          hint !== cause.message ? `${issues}. ${hint}` : issues
+        return new TaskVerbRejection({
+          reason: "invalid_arguments",
+          message: explanation,
+          explanation,
+        })
+      }),
     )
     const asked = [first, ...(more ?? [])]
     const check: ConfigDraftCheck = {
@@ -744,11 +796,16 @@ export function draftConfig(
           index === 0
             ? `${reason} Nothing was sent.`
             : `more[${index - 1}]: ${reason} Nothing was sent.`
-        return new Error(
-          reason.startsWith(CONFIG_DRAFT_INVALID)
-            ? explainedDraftConfigRefusal(said, draft.subject)
-            : said,
-        )
+        const explanation = reason.startsWith(CONFIG_DRAFT_INVALID)
+          ? explainedDraftConfigRefusal(said, draft.subject)
+          : said
+        return new TaskVerbRejection({
+          reason: reason.startsWith(CONFIG_DRAFT_INVALID)
+            ? "invalid_arguments"
+            : "refused",
+          message: explanation,
+          explanation,
+        })
       }),
     )
     const id = `${invocation.task.taskId}/${toolCallOf(invocation)}`
@@ -763,12 +820,24 @@ export function draftConfig(
     )
     const [head] = sent
     if (head === undefined)
-      return yield* Effect.fail(new Error("config_draft_invalid"))
+      return yield* taskVerbRefusal("config_draft_invalid", "invalid_arguments")
     return sent.length === 1
       ? head
       : {
           ...head,
-          summary: `Sent ${sent.length} drafts as one card and asked each. End your turn: each answer comes back to you as a turn.`,
+          ...("asked" in head.output && head.output.asked !== undefined
+            ? {
+                output: {
+                  ...head.output,
+                  asked: {
+                    ...head.output.asked,
+                    nextStep:
+                      'Sent multiple drafts. End your turn without calling tools.tasks.update({action:"settle"}): each answer comes back to you as a turn and wakes this Task.',
+                  },
+                },
+              }
+            : {}),
+          summary: `Sent ${sent.length} drafts as one card and asked each. End your turn without settling: each answer comes back to you as a turn.`,
         }
   }).pipe(Effect.scoped)
 }

@@ -224,7 +224,7 @@
         },
         "match": {
           "messageIncludes": ["[mt-one-url]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 30000
       },
@@ -264,9 +264,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_vacant_read_note({})))"
+              "source": "export default async function main() { try { return await tools.vacant.read_note({}) } catch (error) { return { refused: String(error.message) } } }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -303,6 +304,24 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "secret mcp-vacant-token is not held on this computer"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "\"refused\":" }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": { "contains": "server vacant: remote_mcp_secret_not_held" }
         }
       ]
     },
@@ -315,9 +334,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "text(JSON.stringify(await tools.mcp__outer__mcp_spare_read_note({})))"
+              "source": "export default async function main() { return await tools.spare.read_note({}) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -351,6 +371,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "site-note: hello" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "\"serverId\": \"spare\"" }
         }
       ]
     },

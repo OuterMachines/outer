@@ -34,6 +34,7 @@ import { TaskQueryService } from "../../task/queries/service.js"
 import * as Crypto from "@outer/utils/crypto"
 
 export type PublishedToolCaller = {
+  readonly canPlanJobs: boolean
   readonly attemptId: string
   readonly grantId: string
   readonly startedAt: string
@@ -279,6 +280,7 @@ export const taskCallableInvocationAppToolLayer = Layer.effect(
             )
           return yield* runPublished({
             caller: {
+              canPlanJobs: input.canPlanJobs,
               attemptId: input.live.attempt.attemptId,
               grantId: input.live.grant.grantId,
               startedAt: input.live.attempt.startedAt,

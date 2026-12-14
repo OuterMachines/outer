@@ -61,6 +61,7 @@ import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
 import {
   FolderMergeAuthority,
   ForwardedFolderMerge,
+  JobFolderDecision,
 } from "#outer/folders/folder-merge-authority"
 import { diskIsFull } from "#outer/database/disk-full"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
@@ -790,13 +791,16 @@ export const folderMergeLayer = Layer.effect(
             { readonly outcome: "clean" }
           >["changes"][number]
         > = []
+        const job = yield* Effect.serviceOption(JobFolderDecision)
         for (const [index, change] of toMerge.entries()) {
           const version = change.version
           const head = currentHeads[index]!
           const original = change.original ?? version.parentVersionRef!
-          const nextVersionId = Schema.decodeUnknownSync(
-            SpaceFolderVersionIdSchema,
-          )(`folder_version:merge:${digest}:${version.ref.folderId}`)
+          const nextVersionId = Option.isSome(job)
+            ? job.value.versionId
+            : Schema.decodeUnknownSync(SpaceFolderVersionIdSchema)(
+                `folder_version:merge:${digest}:${version.ref.folderId}`,
+              )
           const held = yield* runtime.heldClashes({
             taskId: task.taskId,
             folderId: version.ref.folderId,
@@ -1026,6 +1030,7 @@ export const folderMergeLayer = Layer.effect(
               code: "failed",
               message: "A partly prepared merge cannot be committed.",
             })
+          if (Option.isSome(job)) yield* job.value.verify
           const expected = canonicalJson(
             durable.items.map((item) => item.preparedVersion.ref),
           )

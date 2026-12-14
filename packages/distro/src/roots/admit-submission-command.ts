@@ -1,3 +1,4 @@
+import { automaticChild } from "#outer/task/core/agent-child"
 import { forgetSpaceTasks } from "#outer/task/short-id"
 import { TaskHolders } from "#outer/lead/task-holders"
 import { inheritTaskBudgets } from "#outer/task/resources/task-budgets"
@@ -1239,6 +1240,13 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
             )
           })
           const ownerHere = preparedCommit.authority.ownerPrincipal
+          if (
+            target.kind === "root" &&
+            automaticChild(preparedCommit.decoded.origin)
+          ) {
+            if (!holders.value.holdsHere(minted)) yield* bornFree
+            return
+          }
           if (
             target.kind === "create_task" &&
             ownerHere.kind === "context_identity" &&

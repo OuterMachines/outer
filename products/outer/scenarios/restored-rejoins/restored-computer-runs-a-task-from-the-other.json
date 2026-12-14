@@ -115,6 +115,117 @@
       ]
     },
     {
+      "id": "rrt-restored-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-second-follows",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rrt-second-caught-up",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/caughtUp",
+        "expect": {
+          "equals": true
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "rrj-restore",
+              "pointer": "/current/computerId"
+            }
+          }
+        },
+        {
+          "pointer": "/caughtUp",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
       "id": "rrt-task",
       "operation": "api.invoke",
       "gateway": "second",

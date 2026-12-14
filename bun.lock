@@ -421,6 +421,13 @@
         "effect": "catalog:",
       },
     },
+    "capabilities/plugins/notte": {
+      "name": "@outer/plugin-notte",
+      "version": "0.10.0",
+      "dependencies": {
+        "@outer/authoring": "workspace:*",
+      },
+    },
     "capabilities/plugins/onepassword": {
       "name": "@outer/plugin-onepassword",
       "version": "0.10.0",
@@ -501,7 +508,6 @@
       "dependencies": {
         "@anthropic-ai/sdk": "catalog:",
         "@earendil-works/pi-ai": "catalog:",
-        "@earendil-works/pi-codemode": "catalog:",
         "@earendil-works/pi-coding-agent": "catalog:",
         "@effect/platform-node": "catalog:",
         "@outer/authoring": "workspace:*",
@@ -555,6 +561,39 @@
         "@outer/exec-server": "workspace:*",
         "@outer/gate": "workspace:*",
         "@outer/process-environment": "workspace:*",
+        "@outer/services": "workspace:*",
+        "@outer/utils": "workspace:*",
+        "@outermachines/visor": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "typescript": "catalog:",
+      },
+    },
+    "capabilities/plugins/place-smolvm": {
+      "name": "@outer/plugin-place-smolvm",
+      "version": "0.10.0",
+      "dependencies": {
+        "@outer/authoring": "workspace:*",
+        "@outer/exec-server": "workspace:*",
+        "@outer/gate": "workspace:*",
+        "@outer/process-environment": "workspace:*",
+        "@outer/services": "workspace:*",
+        "@outer/utils": "workspace:*",
+        "@outermachines/visor": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "typescript": "catalog:",
+      },
+    },
+    "capabilities/plugins/place-smolvm-cloud": {
+      "name": "@outer/plugin-place-smolvm-cloud",
+      "version": "0.10.0",
+      "dependencies": {
+        "@outer/authoring": "workspace:*",
+        "@outer/exec-server": "workspace:*",
+        "@outer/gate": "workspace:*",
         "@outer/services": "workspace:*",
         "@outer/utils": "workspace:*",
         "@outermachines/visor": "workspace:*",
@@ -710,6 +749,13 @@
         "@outer/utils": "workspace:*",
         "@outermachines/terminals": "workspace:*",
         "effect": "catalog:",
+      },
+    },
+    "capabilities/plugins/traceroot": {
+      "name": "@outer/plugin-traceroot",
+      "version": "0.10.0",
+      "dependencies": {
+        "@outer/authoring": "workspace:*",
       },
     },
     "capabilities/plugins/transcription": {
@@ -974,6 +1020,7 @@
         "@outer/utils": "workspace:*",
         "@outermachines/holo": "workspace:*",
         "@outermachines/visor": "workspace:*",
+        "@outermachines/volume": "workspace:*",
         "drizzle-orm": "catalog:",
         "effect": "catalog:",
         "tldts": "6.1.86",
@@ -1122,7 +1169,9 @@
         "@effect/platform-bun": "catalog:",
         "@opentelemetry/api": "^1.9.0",
         "@opentelemetry/api-logs": "^0.223.2",
+        "@opentelemetry/core": "^2.12.1",
         "@opentelemetry/exporter-trace-otlp-http": "^0.223.2",
+        "@opentelemetry/exporter-trace-otlp-proto": "^0.223.2",
         "@opentelemetry/resources": "^2.12.1",
         "@opentelemetry/sdk-logs": "^0.223.2",
         "@opentelemetry/sdk-trace-base": "^2.12.1",
@@ -1364,6 +1413,8 @@
       "name": "@outer/tool-program-runtime",
       "version": "0.10.0",
       "dependencies": {
+        "@jridgewell/trace-mapping": "catalog:",
+        "@outer/gate": "workspace:*",
         "@outer/services": "workspace:*",
         "@outermachines/cryo": "workspace:*",
         "effect": "catalog:",
@@ -1488,6 +1539,18 @@
         "vitest": "catalog:",
       },
     },
+    "packages/volume": {
+      "name": "@outermachines/volume",
+      "version": "0.1.0",
+      "dependencies": {
+        "@effect/platform-node": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/tsgo": "catalog:",
+        "@types/node": "catalog:",
+      },
+    },
     "products/desktop": {
       "name": "desktop",
       "version": "0.10.0",
@@ -1566,6 +1629,7 @@
         "@react-navigation/native": "7.5.3",
         "@react-navigation/native-stack": "7.21.0",
         "@tabler/icons-react-native": "3.44.0",
+        "diff": "catalog:",
         "drizzle-orm": "catalog:",
         "effect": "catalog:",
         "expo": "58.0.23",
@@ -1660,6 +1724,8 @@
         "@outer/plugin-place-apple-macos": "workspace:*",
         "@outer/plugin-place-apple-virtualization": "workspace:*",
         "@outer/plugin-place-firecracker": "workspace:*",
+        "@outer/plugin-place-smolvm": "workspace:*",
+        "@outer/plugin-place-smolvm-cloud": "workspace:*",
         "@outer/plugin-reminder": "workspace:*",
         "@outer/plugin-search-ranking": "workspace:*",
         "@outer/plugin-slack": "workspace:*",
@@ -1673,6 +1739,7 @@
         "@outer/plugin-workflows": "workspace:*",
         "@outer/process-environment": "workspace:*",
         "@outer/utils": "workspace:*",
+        "@outermachines/volume": "workspace:*",
       },
       "devDependencies": {
         "@effect/platform-bun": "catalog:",
@@ -1775,7 +1842,6 @@
     "@betteroffice/pptx": "0.6.1",
     "@betteroffice/xlsx": "0.6.1",
     "@earendil-works/pi-ai": "1.9.1",
-    "@earendil-works/pi-codemode": "1.9.1",
     "@earendil-works/pi-coding-agent": "1.9.1",
     "@effect/atom-react": "4.1.3",
     "@effect/opentelemetry": "4.1.3",
@@ -1785,6 +1851,7 @@
     "@effect/vitest": "4.1.3",
     "@fontsource-variable/geist": "5.2.8",
     "@fontsource-variable/geist-mono": "5.2.7",
+    "@jridgewell/trace-mapping": "0.3.31",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.2.0",
@@ -1799,6 +1866,7 @@
     "@types/react": "^19.2.10",
     "@types/react-dom": "^19.2.3",
     "astro": "7.4.14",
+    "diff": "9.0.0",
     "dom-accessibility-api": "0.6.3",
     "drizzle-kit": "1.0.0-rc.2",
     "drizzle-orm": "1.0.0-rc.2",
@@ -2445,7 +2513,7 @@
 
     "@jridgewell/source-map": ["@jridgewell/source-map@0.3.11", "", { "dependencies": { "@jridgewell/gen-mapping": "^0.3.5", "@jridgewell/trace-mapping": "^0.3.25" } }, "sha512-ZMp1V8ZFcPG5dIWnQLr3NSI1MiCU7UETdS/A0G8V/XWHvJv3ZsFqutJn1Y5RPmAPX6F3BiE397OqveU/9NCuIA=="],
 
-    "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
+    "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
@@ -2548,6 +2616,8 @@
     "@opentelemetry/core": ["@opentelemetry/core@2.12.1", "", { "dependencies": { "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.0.0 <1.10.0" } }, "sha512-3hr6Pj0/G0oVgIGb97IVcw9BjZ6eudonKjrmQxw7JquyU/XmVbJelkmyoU0sT/OvHGkv+r1tcrwv8MbSX7aKHw=="],
 
     "@opentelemetry/exporter-trace-otlp-http": ["@opentelemetry/exporter-trace-otlp-http@0.223.2", "", { "dependencies": { "@opentelemetry/otlp-exporter-base": "0.223.2", "@opentelemetry/otlp-transformer": "0.223.2", "@opentelemetry/sdk-trace": "2.12.1" }, "peerDependencies": { "@opentelemetry/api": "^1.3.0" } }, "sha512-ERCu66nR7+0x/KzwxI+6GW9m26+u/Ett78yApmB/Oy42AaYJGhJSA0JTyrsFChyKvBQ9Bywo+dPSccYDY48UZQ=="],
+
+    "@opentelemetry/exporter-trace-otlp-proto": ["@opentelemetry/exporter-trace-otlp-proto@0.223.2", "", { "dependencies": { "@opentelemetry/otlp-exporter-base": "0.223.2", "@opentelemetry/otlp-transformer": "0.223.2", "@opentelemetry/sdk-trace": "2.12.1" }, "peerDependencies": { "@opentelemetry/api": "^1.3.0" } }, "sha512-5kKIhfB5kFV+OSnFgQb35JPzBZAGqxosKyTlYolZ5ATOdwoCzI/sDEXaHqxOv7OLyrliklos+EQvd739QoGS0A=="],
 
     "@opentelemetry/otlp-exporter-base": ["@opentelemetry/otlp-exporter-base@0.223.2", "", { "dependencies": { "@opentelemetry/core": "2.12.1", "@opentelemetry/otlp-transformer": "0.223.2" }, "peerDependencies": { "@opentelemetry/api": "^1.3.0" } }, "sha512-xiDR0ECXojG2zq5ZK2gnjP7FeHM0aLSfDVlpokbViY2BcgEySnbvazb/li8Ddd6XnUrt2g3kVVg5PFkvWYpFGw=="],
 
@@ -2691,6 +2761,8 @@
 
     "@outer/plugin-network": ["@outer/plugin-network@workspace:capabilities/plugins/network"],
 
+    "@outer/plugin-notte": ["@outer/plugin-notte@workspace:capabilities/plugins/notte"],
+
     "@outer/plugin-onepassword": ["@outer/plugin-onepassword@workspace:capabilities/plugins/onepassword"],
 
     "@outer/plugin-openai": ["@outer/plugin-openai@workspace:capabilities/plugins/openai"],
@@ -2712,6 +2784,10 @@
     "@outer/plugin-place-apple-virtualization": ["@outer/plugin-place-apple-virtualization@workspace:capabilities/plugins/place-apple-virtualization"],
 
     "@outer/plugin-place-firecracker": ["@outer/plugin-place-firecracker@workspace:capabilities/plugins/place-firecracker"],
+
+    "@outer/plugin-place-smolvm": ["@outer/plugin-place-smolvm@workspace:capabilities/plugins/place-smolvm"],
+
+    "@outer/plugin-place-smolvm-cloud": ["@outer/plugin-place-smolvm-cloud@workspace:capabilities/plugins/place-smolvm-cloud"],
 
     "@outer/plugin-reminder": ["@outer/plugin-reminder@workspace:capabilities/plugins/reminder"],
 
@@ -2738,6 +2814,8 @@
     "@outer/plugin-telegram": ["@outer/plugin-telegram@workspace:capabilities/plugins/telegram"],
 
     "@outer/plugin-terminals": ["@outer/plugin-terminals@workspace:capabilities/plugins/terminals"],
+
+    "@outer/plugin-traceroot": ["@outer/plugin-traceroot@workspace:capabilities/plugins/traceroot"],
 
     "@outer/plugin-transcription": ["@outer/plugin-transcription@workspace:capabilities/plugins/transcription"],
 
@@ -2788,6 +2866,8 @@
     "@outermachines/terminals": ["@outermachines/terminals@workspace:packages/terminals"],
 
     "@outermachines/visor": ["@outermachines/visor@workspace:packages/visor"],
+
+    "@outermachines/volume": ["@outermachines/volume@workspace:packages/volume"],
 
     "@oxc-parser/binding-android-arm-eabi": ["@oxc-parser/binding-android-arm-eabi@0.121.0", "", { "os": "android", "cpu": "arm" }, "sha512-n07FQcySwOlzap424/PLMtOkbS7xOu8nsJduKL8P3COGHKgKoDYXwoAHCbChfgFpHnviehrLWIPX0lKGtbEk/A=="],
 
@@ -5597,8 +5677,6 @@
 
     "@expo/metro-config/@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
 
-    "@expo/metro-config/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
-
     "@expo/metro-config/tinyglobby": ["tinyglobby@0.2.16", "", { "dependencies": { "fdir": "^6.5.0", "picomatch": "^4.0.4" } }, "sha512-pn99VhoACYR8nFHhxqix+uvsbXineAasWm5ojXoN8xEwK5Kd3/TrhNn1wByuD52UxWRLy8pu+kRMniEi6Eq9Zg=="],
 
     "@expo/prebuild-config/expo-modules-autolinking": ["expo-modules-autolinking@58.1.0", "", { "dependencies": { "@expo/platforms": "^58.0.1", "@expo/require-utils": "^58.0.6", "@expo/spawn-async": "^1.8.0", "chalk": "^4.1.0", "commander": "^7.2.0" }, "bin": { "expo-modules-autolinking": "bin/expo-modules-autolinking.js" } }, "sha512-JAegkS+nC4LVEgKMHAnpWhUxs1BYHHaTJnncVW2EQION1bVz0y8/wEglAeGV+oq4BNS1V7s8zCMTZU0hMi28bA=="],
@@ -5610,10 +5688,6 @@
     "@hey-api/openapi-ts/semver": ["semver@7.7.3", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-SdsKMrI9TdgjdweUSR9MweHA4EJ8YxHn8DFaDisvhVlUOe4BF1tLD7GAj0lIqWVl+dPb/rExr0Btby5loQm20Q=="],
 
     "@jest/types/@types/yargs": ["@types/yargs@17.0.35", "", { "dependencies": { "@types/yargs-parser": "*" } }, "sha512-qUHkeCyQFxMXg79wQfTtfndEC+N9ZZg76HJftDJp+qH2tV7Gj4OJi7l+PiWwJ+pWtW8GwSmqsDj/oymhrTWXjg=="],
-
-    "@jridgewell/gen-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
-
-    "@jridgewell/trace-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
     "@malept/flatpak-bundler/fs-extra": ["fs-extra@9.1.0", "", { "dependencies": { "at-least-node": "^1.0.0", "graceful-fs": "^4.2.0", "jsonfile": "^6.0.1", "universalify": "^2.0.0" } }, "sha512-hcg3ZmepS30/7BSFqRvoo3DOMQu7IjqxO5nCDt+zM9XWjb33Wg7ziNT+Qvqbuc3+gWpzO02JubVyk2G4Zvo1OQ=="],
 
@@ -5884,6 +5958,8 @@
     "just-bash/yaml": ["yaml@2.9.0", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA=="],
 
     "log-symbols/chalk": ["chalk@2.4.2", "", { "dependencies": { "ansi-styles": "^3.2.1", "escape-string-regexp": "^1.0.5", "supports-color": "^5.3.0" } }, "sha512-Mti+f9lpJNcwF4tWV8/OrTTtF1gZi+f8FqlyAdouralcFWFQWF2+NgCHShjkCb+IFBLq9buZwE1xckQU4peSuQ=="],
+
+    "magic-string/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "magicast/@babel/parser": ["@babel/parser@7.29.14", "", { "dependencies": { "@babel/types": "^7.29.14" }, "bin": "./bin/babel-parser.js" }, "sha512-VL220vXuyO2z3rNIQwY7ftj9UwpqOt+33sH+sBWkOekbsSR2g7EEMnOx24ZlCH0xOA3DM/33SifVFGbnJD8r/w=="],
 
@@ -6213,8 +6289,6 @@
 
     "@babel/traverse/@babel/types/@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@7.29.7", "", {}, "sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg=="],
 
-    "@cspotcode/source-map-support/@jridgewell/trace-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
-
     "@electron/asar/minimatch/brace-expansion": ["brace-expansion@1.1.22", "", { "dependencies": { "balanced-match": "^1.0.0", "concat-map": "0.0.1" } }, "sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ=="],
 
     "@electron/rebuild/node-abi/semver": ["semver@7.7.4", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA=="],
@@ -6422,8 +6496,6 @@
     "electron-vite/esbuild/@esbuild/win32-ia32": ["@esbuild/win32-ia32@0.25.12", "", { "os": "win32", "cpu": "ia32" }, "sha512-HkqnmmBoCbCwxUKKNPBixiWDGCpQGVsrQfJoVGYLPT41XWF8lHuE5N6WhVia2n4o5QK5M4tYr21827fNhi4byQ=="],
 
     "electron-vite/esbuild/@esbuild/win32-x64": ["@esbuild/win32-x64@0.25.12", "", { "os": "win32", "cpu": "x64" }, "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA=="],
-
-    "electron-vite/magic-string/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
     "electron-winstaller/fs-extra/jsonfile": ["jsonfile@4.0.0", "", { "optionalDependencies": { "graceful-fs": "^4.1.6" } }, "sha512-m6F1R3z8jjlf2imQHS2Qez5sjKWQzbuuhuJ/FKYFRZvPE3PuHcSMVZzfsLhGVOkfd20obL5SWEBew5ShlquNxg=="],
 

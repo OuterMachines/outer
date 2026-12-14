@@ -64,34 +64,38 @@
         "requestId": { "$binding": "md-first" },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "nodes": [
-                {
-                  "key": "child-a",
-                  "goal": {
-                    "statement": "Finish first child work. [md-child-a]",
-                    "details": null
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "child-a",
+                    "goal": {
+                      "statement": "Finish first child work. [md-child-a]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
                   },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                },
-                {
-                  "key": "child-b",
-                  "goal": {
-                    "statement": "Finish second child work. [md-child-b]",
-                    "details": null
-                  },
-                  "executionSelection": {
-                    "$binding": "harness",
-                    "pointer": "/selection"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+                  {
+                    "key": "child-b",
+                    "goal": {
+                      "statement": "Finish second child work. [md-child-b]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

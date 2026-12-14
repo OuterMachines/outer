@@ -1,3 +1,4 @@
+import type { DeclaredJobRequest } from "@outer/gate/contracts/space-resources"
 import type { TaskPlaceCheck } from "#outer/execution-host/task-place"
 import type {
   ExecutionSurfaceReservationReceipt,
@@ -15,6 +16,7 @@ import {
 import { Context as EffectContext, type Effect, Schema } from "effect"
 
 export const AttemptPlacementSchema = Schema.Struct({
+  coLocate: Schema.optionalKey(Schema.Literal(true)),
   spaceId: Schema.NonEmptyString,
   place: Schema.optional(TaskPlaceChoiceSchema),
   packet: Schema.Boolean,
@@ -67,6 +69,30 @@ export type ExecutionSurfaceSelectionResult =
     })
 
 export type ExecutionSurfaceSelectionServiceApi = {
+  readonly shortlistAgentChild: (input: {
+    readonly taskId: string
+    readonly spaceId: string
+    readonly places: ReadonlyArray<{
+      readonly placeId: string
+      readonly computerId: string
+    }>
+    readonly preferred?: string
+  }) => Effect.Effect<
+    {
+      readonly placeId: string
+      readonly tier: number
+      readonly pressure: number
+      readonly onDisk: boolean
+    } | null,
+    ExecutionSurfaceSelectionFailure
+  >
+  readonly currentSeat?: (input: {
+    readonly taskId: string
+    readonly spaceId: string
+  }) => Effect.Effect<
+    ExecutionSurfaceReservationReceipt["taskSeat"],
+    ExecutionSurfaceSelectionFailure
+  >
   readonly prepareTask?: (input: {
     readonly placement: AttemptPlacement
     readonly runtimePackRequirementPlan?: RuntimePackRequirementPlan
@@ -95,6 +121,7 @@ export type ExecutionSurfaceSelectionServiceApi = {
     >,
   ) => Effect.Effect<void, ExecutionSurfaceSelectionFailure>
   readonly reserve: (input: {
+    readonly job?: DeclaredJobRequest
     readonly placement: AttemptPlacement
     readonly runtimePackRequirementPlan?: RuntimePackRequirementPlan
     readonly operationRef: ExecutionSurfaceReservationReceipt["operationRef"]

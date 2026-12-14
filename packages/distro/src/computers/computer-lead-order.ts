@@ -2,6 +2,8 @@ import type {
   ComputerLeadOrderInput,
   ComputerLeadOrderResult,
   ComputerLeadOverview,
+  ComputerLeadTakeOverInput,
+  ComputerLeadTakeOverResult,
 } from "@outer/gate/contracts/computer-lead"
 import type { ContextIdentityRef } from "@outer/gate/contracts/context-identity"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
@@ -10,6 +12,7 @@ import { computerLeadOrderKind } from "#outer/fleet/computer-lead-journal"
 import { type LeadMember, rankComputers } from "#outer/fleet/computer-lead-rank"
 import { Journal } from "#outer/journal/journal"
 import { COMPUTERS_SUBJECT } from "#outer/computers/computer-journal"
+import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import {
   FleetMembership,
   type FleetComputers,
@@ -150,4 +153,42 @@ export const setLeadOrder = (who: Asker, input: ComputerLeadOrderInput) =>
         connection,
       ),
     } satisfies ComputerLeadOrderResult
+  })
+
+export const takeOverLead = (who: Asker, input: ComputerLeadTakeOverInput) =>
+  Effect.gen(function* () {
+    const connections = yield* Effect.serviceOption(LeadConnections)
+    if (Option.isNone(connections))
+      return yield* new ComputerPairingError({
+        code: "refused",
+        message: "This computer does not run the lead coordinator.",
+      })
+    const took = yield* connections.value.takeOver(who.owner)
+    if (took.outcome === "refused")
+      return yield* new ComputerPairingError({
+        code: "refused",
+        message: took.message,
+      })
+    const membership = yield* FleetMembership
+    if (input.mode === "permanent") {
+      const self = (yield* (yield* LocalComputerIdentity).current()).computerId
+      const fleet = yield* membership.computers(who)
+      const ranked = rankComputers({
+        members: membersOf(fleet),
+        orders: fleet.leadOrders,
+        successors: fleet.successors,
+      }).ranked
+      if (ranked.includes(self) && ranked[0] !== self) {
+        const nextOrder = [self, ...ranked.filter((id) => id !== self)]
+        return yield* setLeadOrder(who, { order: nextOrder })
+      }
+    }
+    const connection = yield* connections.value.view(who.owner)
+    return {
+      lead: yield* overviewOf(
+        who,
+        yield* membership.computers(who),
+        connection,
+      ),
+    } satisfies ComputerLeadTakeOverResult
   })

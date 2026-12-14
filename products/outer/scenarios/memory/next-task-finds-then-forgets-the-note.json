@@ -61,7 +61,10 @@
         },
         "match": {
           "messageIncludes": ["[fn-task]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 40000
       },
@@ -101,9 +104,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); console.log(found.includes('journey-fact-green-tea') ? 'fn-before-yes' : 'fn-before-no') } catch (error) { console.log('fn-search-refused ' + String(error && error.message)) } let out = []; try { out.push('fn-forgot ' + JSON.stringify(await tools.mcp__outer__mcp_memory_forget({ id: 'journey-note' }))) } catch (error) { out.push('fn-forget-refused ' + String(error && error.message)) } try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); out.push(found.includes('journey-fact-green-tea') ? 'fn-after-yes' : 'fn-after-no') } catch (error) { out.push('fn-search-refused ' + String(error && error.message)) } console.log(out.join(' | '))"
+              "source": "export default async function main() { try { const found = JSON.stringify(await tools.memory.search_memory({ query: 'green tea' })); console.log(found.includes('journey-fact-green-tea') ? 'fn-before-yes' : 'fn-before-no') } catch (error) { console.log('fn-search-refused ' + String(error && error.message)) } let out = []; try { out.push('fn-forgot ' + JSON.stringify(await tools.memory.forget({ id: 'journey-note' }))) } catch (error) { out.push('fn-forget-refused ' + String(error && error.message)) } try { const found = JSON.stringify(await tools.memory.search_memory({ query: 'green tea' })); out.push(found.includes('journey-fact-green-tea') ? 'fn-after-yes' : 'fn-after-no') } catch (error) { out.push('fn-search-refused ' + String(error && error.message)) } return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -267,7 +274,10 @@
         },
         "match": {
           "messageIncludes": ["[fn-later]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 40000
       },
@@ -290,9 +300,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "try { const found = JSON.stringify(await tools.mcp__outer__mcp_memory_search_memory({ query: 'green tea' })); console.log(found.includes('journey-fact-green-tea') ? 'fn-later-yes' : 'fn-later-no') } catch (error) { console.log('fn-search-refused ' + String(error && error.message)) }"
+              "source": "export default async function main() { try { const found = JSON.stringify(await tools.memory.search_memory({ query: 'green tea' })); console.log(found.includes('journey-fact-green-tea') ? 'fn-later-yes' : 'fn-later-no') } catch (error) { console.log('fn-search-refused ' + String(error && error.message)) } }",
+              "yield_time_ms": 15000
             }
           }
         ]

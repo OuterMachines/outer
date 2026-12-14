@@ -3,6 +3,7 @@ import { taskAlwaysOn } from "@outer/gate/contracts/space-places"
 import type { TaskView } from "@outer/gate/contracts/task"
 import type { TaskTrigger } from "@outer/gate/contracts/task-trigger"
 import { Effect, Predicate } from "effect"
+import { taskHasJobs } from "#outer/execution-host/declared-job-store"
 import { SPACE_STARTED_SOURCE } from "#outer/ingress/host-sources"
 import { stoppedForAway } from "#outer/task/core/away-stop"
 import { latestOwnAttempt } from "#outer/task/core/progress"
@@ -92,6 +93,13 @@ const triggerCanStillFire =
         )
 
 export const taskHasWorkNow = (task: TaskView) =>
+  Effect.gen(function* () {
+    if (task.attempts.length > 0 && (yield* taskHasJobs(task.taskId)))
+      return true
+    return yield* taskHasTurnWork(task)
+  })
+
+export const taskHasTurnWork = (task: TaskView) =>
   Effect.gen(function* () {
     if (
       !taskHasWork(task) ||

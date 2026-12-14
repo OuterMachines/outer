@@ -6,9 +6,14 @@ import {
   attemptHarnessEgressRoutes,
   selectHarnessEgressRoute,
 } from "#outer/model-egress/harness-egress-routes"
+import {
+  agentHarnessOptions,
+  declaredHarnessOptions,
+} from "#outer/task/invocation/harness-options"
 import type { GatewayPluginRuntimeSource } from "#outer/plugins/runtime-source-schema"
 
 function heldHarnessRoute(input: {
+  readonly checkOptions: boolean
   readonly task: Pick<TaskView, "identity">
   readonly processorId: string
   readonly sources: ReadonlyArray<Pick<GatewayPluginRuntimeSource, "providers">>
@@ -37,7 +42,17 @@ function heldHarnessRoute(input: {
       agentId: input.agentId,
       spaceId: input.task.identity.spaceId,
     })
-    return selected.routeRef.routeId
+    const options = input.checkOptions
+      ? yield* agentHarnessOptions({
+          sources: input.sources,
+          processorId: input.processorId,
+          agentId: input.agentId,
+          connectionPersonId: personId,
+          credentialProviderId: selected.route.credentialProviderId,
+          credentials,
+        })
+      : undefined
+    return { routeId: selected.routeRef.routeId, options }
   }).pipe(Effect.orElseSucceed(() => undefined))
 }
 
@@ -54,12 +69,28 @@ export function nativeToolsNotHeld(input: {
     const tools = input.manifest.tools
     if (input.toolMode === "none" || input.toolMode === "callables_only")
       return tools.map((tool) => tool.address)
-    const route = tools.some((tool) => tool.routes !== undefined)
-      ? yield* heldHarnessRoute(input)
-      : undefined
+    const declared = tools.some((tool) => tool.image === true)
+      ? declaredHarnessOptions(input)
+      : []
+    const imageOptions = new Set(
+      tools
+        .filter(
+          (tool) =>
+            tool.image === true &&
+            declared.some((option) => option.id === tool.displayName),
+        )
+        .map((tool) => tool.displayName),
+    )
+    const checkOptions = imageOptions.size > 0
+    const route =
+      checkOptions || tools.some((tool) => tool.routes !== undefined)
+        ? yield* heldHarnessRoute({ ...input, checkOptions })
+        : undefined
     return tools.flatMap((tool) =>
-      tool.routes !== undefined &&
-      (route === undefined || !tool.routes.includes(route))
+      (tool.routes !== undefined &&
+        (route === undefined || !tool.routes.includes(route.routeId))) ||
+      (imageOptions.has(tool.displayName) &&
+        route?.options?.[tool.displayName] !== true)
         ? [tool.address]
         : [],
     )

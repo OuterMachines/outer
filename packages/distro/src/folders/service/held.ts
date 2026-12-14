@@ -15,7 +15,7 @@ import {
   removeTaskCopyEntry,
   writeTaskCopyFile,
 } from "@outer/services/sandbox/task-copy-entry"
-import { Cause, Data, Effect, Option, Schema } from "effect"
+import { Cause, Data, Duration, Effect, Option, Schema } from "effect"
 import * as Hex from "effect/encoding/Hex"
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 import {
@@ -29,7 +29,10 @@ import {
 } from "#outer/folders/copy-on-edit/copies"
 import { removeFolderIfEmpty } from "#outer/folders/empty-folder"
 import type { ExecutionCoreStoreError } from "#outer/execution-core/ports"
-import { processCopyOnEditLocks } from "#outer/folders/copy-on-edit/first-edit"
+import {
+  COPY_EDIT_LOCK_WITHIN,
+  processCopyOnEditLocks,
+} from "#outer/folders/copy-on-edit/first-edit"
 import {
   dropHeldPaths,
   type HeldPath,
@@ -381,6 +384,10 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
         encodeURIComponent(held.folderId),
       )
       const files = path.join(root, "files")
+      yield* taskFolders.clearRetiredAt({
+        target: root,
+        folderId: held.folderId,
+      })
       yield* fileSystem.remove(root, { recursive: true, force: true })
       yield* fileSystem.makeDirectory(files, { recursive: true })
       if (!takesHeldChanges.has(held.folderId))
@@ -908,8 +915,9 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
       const sealed = new Map(working.map((copy) => [copy.folderId, copy]))
       for (const branch of branches) {
         const folderId = yield* decodeFolderId(branch.folderId)
-        const made = yield* oneAtATime(
-          branch,
+        const locked = yield* processCopyOnEditLocks.oneAtATimeWithin(
+          [branch.taskId, branch.folderId].join("\u0000"),
+          COPY_EDIT_LOCK_WITHIN,
           Effect.gen(function* () {
             const now = yield* branchOf(branch.taskId, branch.folderId)
             if (now === null) return null
@@ -941,6 +949,23 @@ export function makeFolderRuntimeHeld(scope: FolderRuntimeVersionsScope) {
             })
           }),
         )
+        if (Option.isNone(locked)) {
+          yield* Effect.logWarning(
+            "Sealing a Task's branch waited too long for another change to that copy to finish.",
+            {
+              taskId: branch.taskId,
+              folderId: branch.folderId,
+              copyId: branch.copyId,
+              waitedMs: Duration.toMillis(COPY_EDIT_LOCK_WITHIN),
+            },
+          )
+          return yield* new SpaceFolderError({
+            code: "folder_writer_unavailable",
+            message: `Another change to this Task's copy of ${branch.folderId} is still running, so it could not be sealed right now. Try again in a moment.`,
+            folderId,
+          })
+        }
+        const made = locked.value
         if (made === null) continue
         sealed.set(folderId, made)
         if (made.copyId !== branch.copyId)

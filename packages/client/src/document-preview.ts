@@ -1,5 +1,13 @@
 export {
+  isCompareBlockToken,
+  isMarkedToken,
+  lexMarkdownCached,
+  splitCompareLabel,
+  splitMarkdownBlocks,
+} from "@outer/ui-react/markdown-parser"
+export {
   DocumentSourceSchema,
+  isDiffDocument,
   isPdfDocument,
   readPdfDocument,
   validatePdfDocument,

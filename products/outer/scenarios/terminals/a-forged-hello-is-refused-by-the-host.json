@@ -121,7 +121,7 @@
         },
         "match": {
           "messageIncludes": ["[ahh]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -144,9 +144,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'door', place: 'local-computer', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 9 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); c=c-0123456789ab; mkfifo \\\"$f/$c.out\\\" \\\"$f/$c.in\\\"; head -n1 \\\"$f/$c.out\\\" | tr '{},' '\\\\n\\\\n\\\\n' & printf '%s\\\\n' '{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"notifications/terminals/relay_hello\\\",\\\"params\\\":{\\\"connection\\\":\\\"'$c'\\\",\\\"pid\\\":'$$',\\\"nonce\\\":\\\"ahh-nonce\\\",\\\"proof\\\":\\\"forged\\\",\\\"protocol\\\":2}}' > \\\"$d\\\"; wait; rm -f \\\"$f/$c.out\\\" \\\"$f/$c.in\\\"; echo ahh-done-$((2*3))\" })); store('door', id(out[0])); await call('waited', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('door'), for: 'prompt', seconds: 15 })); await call('closed', () => tools.mcp__outer__mcp_terminals_terminal_close({ terminal: load('door') })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'door', place: 'local-computer', command: \"d=$(find \\\"$PWD/../../..\\\" -maxdepth 9 -name door -path '*/place-servers/*/local-computer/terminals/state/p*/door' 2>/dev/null | head -1); f=$(dirname \\\"$d\\\"); c=c-0123456789ab; mkfifo \\\"$f/$c.out\\\" \\\"$f/$c.in\\\"; head -n1 \\\"$f/$c.out\\\" | tr '{},' '\\\\n\\\\n\\\\n' & printf '%s\\\\n' '{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"notifications/terminals/relay_hello\\\",\\\"params\\\":{\\\"connection\\\":\\\"'$c'\\\",\\\"pid\\\":'$$',\\\"nonce\\\":\\\"ahh-nonce\\\",\\\"proof\\\":\\\"forged\\\",\\\"protocol\\\":2}}' > \\\"$d\\\"; wait; rm -f \\\"$f/$c.out\\\" \\\"$f/$c.in\\\"; echo ahh-done-$((2*3))\" })); store('door', id(out[0])); await call('waited', () => tools.terminals.terminal_wait({ terminal: load('door'), for: 'prompt', seconds: 15 })); await call('closed', () => tools.terminals.terminal_close({ terminal: load('door') })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

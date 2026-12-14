@@ -175,9 +175,6 @@ const config: KnipConfig = {
     "capabilities/plugins/passwords": {
       entry: ["src/mcp-server.ts"],
     },
-    "capabilities/plugins/pi": {
-      ignoreDependencies: ["@earendil-works/pi-codemode"],
-    },
     "capabilities/plugins/place-apple-virtualization": {
       entry: [
         "scripts/fetch-linux-build-inputs.ts",
@@ -261,6 +258,7 @@ const config: KnipConfig = {
         "electron-builder.config.ts",
         "electron.vite.config.ts",
         "src/main/bootstrap.ts",
+        "src/main/browser-preview-guest-preload.ts",
         "src/main/preload.ts",
         "src/main/web-preload.ts",
       ],
@@ -320,6 +318,8 @@ const config: KnipConfig = {
         "@outer/plugin-place-apple-macos",
         "@outer/plugin-place-apple-virtualization",
         "@outer/plugin-place-firecracker",
+        "@outer/plugin-place-smolvm",
+        "@outer/plugin-place-smolvm-cloud",
         "@outer/plugin-reminder",
         "@outer/plugin-search-ranking",
         "@outer/plugin-slack",

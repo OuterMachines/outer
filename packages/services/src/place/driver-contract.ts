@@ -8,13 +8,7 @@ import {
 } from "@outer/gate/contracts/place"
 import { VmSetupHarnessInstallSchema } from "@outer/gate/contracts/vm-setup"
 import { ExecFenceMetadataSchema } from "@outermachines/visor/agent/protocol"
-import {
-  Context,
-  type Effect,
-  type Option,
-  type Redacted,
-  Schema,
-} from "effect"
+import { Context, type Effect, type Option, Schema } from "effect"
 import {
   PlaceAttemptWorkspaceSchema,
   PlaceHostRuntimePackResultSchema,
@@ -31,6 +25,9 @@ import { VmSetupPlanSchema } from "#services/place/vm-setup"
 import { RuntimePackRequirementSchema } from "#services/runtime-executable/runtime-pack-provision"
 import { RuntimeExecutableTargetArtifactSchema } from "#services/runtime-executable/runtime-target"
 import { RuntimeExecutableAdmissionEnvelopeSchema } from "#services/runtime-executable/types"
+
+export const placeDriverControlSocketName = (instanceId: string) =>
+  `c${instanceId}`
 
 export const PLACE_DRIVER_PROTOCOL_ID = "outer.place-driver"
 export const PLACE_DRIVER_PROTOCOL_VERSION = "1.1.0"
@@ -79,6 +76,7 @@ export const PlaceDriverDeclarationSchema = Schema.Struct({
   validatorFingerprint: GatewayContentAddressSchema,
   module: Name,
   exportName: Name,
+  account: Schema.optional(Schema.Trim.check(Schema.isMinLength(1))),
   protocol: Schema.Struct({
     id: Schema.Literal(PLACE_DRIVER_PROTOCOL_ID),
     version: Name,
@@ -151,6 +149,7 @@ export const PlaceDriverExecTargetSchema = Schema.Struct({
   workspaceBase: Name,
   maxFrameBytes: Positive,
   guestPlatform: PlaceDriverGuestPlatformSchema,
+  runtimeRoot: Schema.optional(Name),
   runtimeHandOff: Schema.optional(
     Schema.Struct({ processId: Name, artifactDigest: Name }),
   ),
@@ -217,6 +216,7 @@ export const PlaceDriverSparePreparationSchema = Schema.Struct({
 })
 
 export const PlaceDriverPreparedSchema = Schema.Struct({
+  disposableJob: Schema.optional(Name),
   recoveryHandle: Schema.Json,
   value: Schema.Json,
   environmentDigest: EnvironmentDigestSchema,
@@ -642,13 +642,23 @@ const PlaceDriverHostCalls = {
     Schema.Struct({}),
     Schema.Struct({ secret: Schema.NullOr(Schema.String) }),
   ),
+  "account.settings": call(
+    Schema.Struct({}),
+    Schema.Struct({
+      settings: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)),
+    }),
+  ),
   "place.dial-in": call(
-    Schema.Struct({ instanceKey: Name }),
+    Schema.Struct({
+      instanceKey: Name,
+      jobSocket: Schema.optional(Schema.Boolean),
+    }),
     Schema.Struct({
       instanceId: Name,
       credential: Name,
       handoverSocketPath: Name,
       notifySocketPath: Name,
+      jobSocketPath: Schema.optional(Name),
       relaySocketPath: Name,
     }),
   ),
@@ -717,8 +727,9 @@ export type PlaceDriverHostApi = {
   readonly executeRuntimePack: (
     input: PlaceDriverHostRequest<"runtime-pack.execute">,
   ) => Effect.Effect<PlaceHostRuntimePackResult, PlaceError>
-  readonly accountSecret: Effect.Effect<
-    Option.Option<Redacted.Redacted>,
+  readonly accountSecret: Effect.Effect<Option.Option<string>, PlaceError>
+  readonly accountSettings: Effect.Effect<
+    Option.Option<Readonly<Record<string, Schema.Json>>>,
     PlaceError
   >
   readonly dialIn: (

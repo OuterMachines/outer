@@ -123,7 +123,7 @@ export const SavedProgramNameSchema = Schema.String.check(
 ).annotate({
   identifier: "SavedProgramName",
   description:
-    "A saved workflow program's name: the file .outer/workflows/<name>.js in the Space folder, or in a plugin's Folder.",
+    "The name of a saved Code Mode program. Define exactly one .outer/workflows/<name>.ts or .outer/workflows/<name>.js entry in the Space Folder or plugin.",
 })
 export type SavedProgramName = Schema.Schema.Type<typeof SavedProgramNameSchema>
 
@@ -149,7 +149,7 @@ export const TaskSavedProgramSchema = Schema.Struct({
 }).annotate({
   identifier: "TaskSavedProgram",
   description:
-    "A saved workflow: the Code Mode program in .outer/workflows/<saved>.js, read from the head of the Space folder when the Task is created, or from the version of the named plugin the Space pins. The Task runs the program it read.",
+    "A saved workflow runs the Code Mode program in .outer/workflows/<saved>.ts or .outer/workflows/<saved>.js. Task creation captures the entry and its relative helpers from the Space Folder head or the selected plugin version. Keep one entry per name.",
 })
 export type TaskSavedProgram = Schema.Schema.Type<typeof TaskSavedProgramSchema>
 

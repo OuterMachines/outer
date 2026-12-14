@@ -32,7 +32,8 @@ type StopInput = {
   readonly reason: string
   readonly key: string
   readonly alone?: boolean
-  readonly attemptId?: string
+  readonly stopJobs?: boolean
+  readonly attemptId?: string | undefined
 }
 
 function gathered(input: StopInput, taskIds: ReadonlyArray<string>) {
@@ -68,33 +69,41 @@ export function stop(input: StopInput) {
     const store = yield* ExecutionCoreCommit
     const reachedFrom = () =>
       input.alone === true
-        ? Effect.succeed([input.taskId])
+        ? Effect.succeed([{ taskId: input.taskId, adoptedCommand: false }])
         : tasks.subtree(input.taskId).pipe(
             Effect.flatMap((subtree) =>
-              Effect.filter(
-                subtree.map((task) => task.taskId),
-                (taskId) =>
-                  Effect.map(
-                    tasks.heldElsewhere(taskId),
-                    (elsewhere) => !elsewhere,
-                  ),
+              Effect.filter(subtree, ({ taskId }) =>
+                Effect.map(
+                  tasks.heldElsewhere(taskId),
+                  (elsewhere) => !elsewhere,
+                ),
               ),
             ),
-            Effect.map((taskIds) => [...taskIds, input.taskId]),
+            Effect.map((tasks) => [
+              ...tasks,
+              { taskId: input.taskId, adoptedCommand: false },
+            ]),
           )
-    const gatheredTaskIds = yield* reachedFrom()
-    yield* gathered(input, gatheredTaskIds)
-    const commit = (at: string) =>
+    let leases = (yield* reachedFrom()).map((task) => task.taskId)
+    yield* gathered(input, leases)
+    const commit = (at: string, leased: ReadonlyArray<string>) =>
       store.commit(
-        [input.taskId],
+        leased,
         Effect.gen(function* () {
-          const taskIds = yield* reachedFrom()
+          const targets = yield* reachedFrom()
+          const taskIds = targets.map((task) => task.taskId)
+          const covered = new Set(leased)
+          if (taskIds.some((id) => !covered.has(id)))
+            return { retryWith: taskIds }
           const live = yield* liveAttemptsOf(taskIds)
-          const writes = taskIds.filter(
-            (taskId) =>
-              taskId === input.taskId ||
-              live.some((attempt) => attempt.taskId === taskId),
-          )
+          const writes = targets
+            .filter(
+              ({ taskId, adoptedCommand }) =>
+                taskId === input.taskId ||
+                adoptedCommand ||
+                live.some((attempt) => attempt.taskId === taskId),
+            )
+            .map((task) => task.taskId)
           const mine = yield* namedLive(input)
           if (input.alone === true && mine === undefined) {
             const nothing: Ended = { taskIds: [], attempts: [] }
@@ -105,6 +114,7 @@ export function stop(input: StopInput) {
             taskIds,
             writes,
             outcome: "stopped",
+            stopJobs: input.stopJobs === true,
             reason: input.reason,
             by: { taskId: input.taskId, key: input.key },
             at,
@@ -113,9 +123,15 @@ export function stop(input: StopInput) {
           return ended
         }),
       )
-    const ended = yield* commit(yield* nowIso)
-    yield* interruptInBackground(ended.attempts)
-    return ended
+    for (;;) {
+      const ended = yield* commit(yield* nowIso, leases)
+      if ("retryWith" in ended) {
+        leases = ended.retryWith
+        continue
+      }
+      yield* interruptInBackground(ended.attempts)
+      return ended
+    }
   })
 }
 

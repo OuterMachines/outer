@@ -95,7 +95,10 @@ const GIT_BUILTIN_SPEC: BuiltinFolderKindSpec = {
 
 const JUJUTSU_BUILTIN_SPEC: BuiltinFolderKindSpec = {
   metadata: JujutsuFolderKindMetadata,
-  optionWords: optionWordsForAdapter(jujutsuAdapter.words),
+  optionWords: optionWordsForAdapter({
+    line: jujutsuAdapter.words.line,
+    message: "description",
+  }),
   checkMergeOptions: checkJujutsuMergeOptions,
   validateDescriptor: validateJujutsuFolderDescriptor,
   create: createJujutsuFolderProvider,

@@ -1,5 +1,8 @@
 import { personRef } from "@outer/gate/contracts/context-identity"
-import { ForwardedFolderMerge } from "#outer/folders/folder-merge-authority"
+import {
+  ForwardedFolderMerge,
+  JobFolderDecision,
+} from "#outer/folders/folder-merge-authority"
 import { NativeManagedFileTreeKindMetadata } from "#outer/folders/kind-registry"
 import { sqliteTaskTenancyOwnerAtomicParticipantFactory } from "#outer/roots/tenancy-owner-repository"
 import {
@@ -80,6 +83,9 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
     receipt,
     assertSpaceAuthority,
     requireFolderRow,
+    assertLegacyAttachment,
+    destinationHandles,
+    folderPolicy,
     attachedAccess,
     attachedFolders,
     detachedFromOwnSpace,
@@ -197,7 +203,11 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
           ),
         )
       }
-      return current
+      const row = yield* requireFolderRow(
+        decodeFolderId(current.source.folderId),
+      )
+      yield* assertLegacyAttachment(current.destination.spaceId, row)
+      return { current, row }
     })
 
   const assertBindingRegistrationUsable = (binding: TaskFolderBinding) =>
@@ -230,14 +240,12 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
     bindingId?: TaskFolderBinding["bindingId"],
   ) =>
     Effect.gen(function* () {
-      const current = yield* assertCurrentRegistrationUsable({
+      const { current, row } = yield* assertCurrentRegistrationUsable({
         registration,
         destinationSpaceId: registration.destination.spaceId,
         expectedRevision: registration.revision,
         folderId: registration.source.folderId,
       })
-      const folderId = decodeFolderId(current.source.folderId)
-      const row = yield* requireFolderRow(folderId)
       const folder = yield* hydrateFolder(row)
       const descriptorFingerprint = yield* digest({
         descriptorSchemaVersion: folder.descriptorSchemaVersion,
@@ -507,6 +515,24 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
 
   const forwardedFolder = (taskId: string, folderId: SpaceFolderId) =>
     Effect.gen(function* () {
+      const decision = yield* Effect.serviceOption(JobFolderDecision)
+      if (Option.isSome(decision)) {
+        const authority = decision.value
+        if (authority.taskId !== taskId || authority.folderId !== folderId)
+          return yield* Effect.fail(
+            failure(
+              "folder_authorization_denied",
+              "This job names another Task or Folder.",
+              { folderId },
+            ),
+          )
+        const folder = yield* scope.requireAuthorizedFolder(
+          authority.actor,
+          folderId,
+        )
+        yield* assertNotRestricted(authority.actor, folderId)
+        return Option.some(yield* hydrateFolder(folder))
+      }
       const forwarded = yield* Effect.serviceOption(ForwardedFolderMerge)
       if (
         Option.isNone(forwarded) ||
@@ -595,6 +621,15 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
   ) =>
     Effect.gen(function* () {
       yield* requireRegisteredTaskOwner(actor, taskId)
+      const decision = yield* Effect.serviceOption(JobFolderDecision)
+      if (Option.isSome(decision) && decision.value.phase !== "merge")
+        return yield* Effect.fail(
+          failure(
+            "folder_authorization_denied",
+            "Staging a job does not authorize a merge.",
+            { folderId },
+          ),
+        )
       const forwarded = yield* forwardedFolder(taskId, folderId)
       if (Option.isSome(forwarded)) return forwarded.value
       const { binding, folder } = yield* taskBoundAuthority(taskId, folderId, [
@@ -1032,62 +1067,77 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
     readonly destinationSpaceId: string
     readonly mentionHandle: string
   }) =>
-    db
-      .select({
-        registrationId: outerSpaceRegistrationRevisions.registrationId,
-      })
-      .from(outerSpaceCurrentRegistrations)
-      .innerJoin(
-        outerSpaceRegistrationRevisions,
-        eq(
-          outerSpaceCurrentRegistrations.registrationRevisionId,
-          outerSpaceRegistrationRevisions.registrationRevisionId,
-        ),
-      )
-      .where(
-        and(
-          eq(
-            outerSpaceRegistrationRevisions.destinationSpaceId,
-            input.destinationSpaceId,
+    Effect.gen(function* () {
+      const policy = yield* folderPolicy(input.destinationSpaceId)
+      const handles = policy.aliases.size
+        ? yield* destinationHandles(input.destinationSpaceId, policy)
+        : null
+      const original = handles
+        ? Array.from(handles.names.values()).find(
+            ({ local }) => local === input.mentionHandle,
+          )?.original
+        : input.mentionHandle
+      if (!original)
+        return yield* Effect.fail(
+          failure(
+            "folder_missing",
+            "This Folder name is unavailable in the Space.",
           ),
-          eq(outerSpaceRegistrationRevisions.family, "folder"),
+        )
+      return yield* db
+        .select({
+          registrationId: outerSpaceRegistrationRevisions.registrationId,
+        })
+        .from(outerSpaceCurrentRegistrations)
+        .innerJoin(
+          outerSpaceRegistrationRevisions,
           eq(
-            outerSpaceRegistrationRevisions.folderMentionHandle,
-            input.mentionHandle,
+            outerSpaceCurrentRegistrations.registrationRevisionId,
+            outerSpaceRegistrationRevisions.registrationRevisionId,
           ),
-          eq(outerSpaceRegistrationRevisions.status, "active"),
-        ),
-      )
-      .orderBy(desc(outerSpaceRegistrationRevisions.revision))
-      .limit(2)
-      .all()
-      .pipe(
-        Effect.flatMap((rows) =>
-          rows.length === 1
-            ? currentFolderRegistration(rows[0]!.registrationId).pipe(
-                Effect.tap((registration) =>
-                  attachedAccess(registration).pipe(
-                    Effect.mapError(() =>
-                      failure(
-                        "folder_missing",
-                        `Folder mention @${input.mentionHandle} is no longer attached to this Space.`,
+        )
+        .where(
+          and(
+            eq(
+              outerSpaceRegistrationRevisions.destinationSpaceId,
+              input.destinationSpaceId,
+            ),
+            eq(outerSpaceRegistrationRevisions.family, "folder"),
+            eq(outerSpaceRegistrationRevisions.folderMentionHandle, original),
+            eq(outerSpaceRegistrationRevisions.status, "active"),
+          ),
+        )
+        .orderBy(desc(outerSpaceRegistrationRevisions.revision))
+        .limit(2)
+        .all()
+        .pipe(
+          Effect.flatMap((rows) =>
+            rows.length === 1
+              ? currentFolderRegistration(rows[0]!.registrationId).pipe(
+                  Effect.tap((registration) =>
+                    attachedAccess(registration).pipe(
+                      Effect.mapError(() =>
+                        failure(
+                          "folder_missing",
+                          `Folder mention @${input.mentionHandle} is no longer attached to this Space.`,
+                        ),
                       ),
                     ),
                   ),
+                )
+              : Effect.fail(
+                  failure(
+                    rows.length === 0
+                      ? "folder_missing"
+                      : "folder_authorization_denied",
+                    rows.length === 0
+                      ? `Folder mention @${input.mentionHandle} has no active destination registration.`
+                      : `Folder mention @${input.mentionHandle} resolves to ambiguous destination registrations.`,
+                  ),
                 ),
-              )
-            : Effect.fail(
-                failure(
-                  rows.length === 0
-                    ? "folder_missing"
-                    : "folder_authorization_denied",
-                  rows.length === 0
-                    ? `Folder mention @${input.mentionHandle} has no active destination registration.`
-                    : `Folder mention @${input.mentionHandle} resolves to ambiguous destination registrations.`,
-                ),
-              ),
-        ),
-      )
+          ),
+        )
+    })
 
   const resolveSpaceRegistration: SpaceFolderRepositoryApi["resolveSpaceRegistration"] =
     (actor, input) =>
@@ -1334,6 +1384,7 @@ export function makeRepositoryAuthority(scope: RepositoryVersionsScope) {
         )
       const reads = yield* FolderBindingReadsRef
       if (Option.isSome(reads)) {
+        reads.value.folderHandles.delete(input.destinationSpaceId)
         reads.value.registeredAt.delete(
           canonicalJson([input.destinationSpaceId, folder.folderId]),
         )

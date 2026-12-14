@@ -235,6 +235,7 @@ export type SubtreeTask = {
   readonly crashed: boolean
   readonly done: boolean
   readonly inParentWorkspace: boolean
+  readonly adoptedCommand: boolean
 }
 
 export type EndedBy = {
@@ -246,6 +247,7 @@ export type AttemptEnded = {
   readonly taskId: string
   readonly attempt: AttemptRow | null
   readonly outcome: CoreEndedOutcome
+  readonly stopJobs?: boolean
   readonly reason: string
   readonly by: EndedBy
   readonly at: string
@@ -418,6 +420,11 @@ export class ExecutionCoreTasks extends Context.Service<
       readonly grantId: string
       readonly inputs: ReadonlyArray<ConsumedInput>
     }) => Effect.Effect<{ readonly resumes: boolean }, ExecutionCoreTaskError>
+    readonly closeEndedWaits: (input: {
+      readonly taskId: string
+      readonly excludeAttemptId: string
+      readonly at: string
+    }) => Effect.Effect<void, ExecutionCoreTaskError>
     readonly admits: (
       taskId: string,
     ) => Effect.Effect<TurnAdmission | null, ExecutionCoreTaskError>

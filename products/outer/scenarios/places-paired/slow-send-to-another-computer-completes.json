@@ -72,7 +72,7 @@
         },
         "match": {
           "messageIncludes": ["[pl]"],
-          "toolName": "bash"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 20000
       },
@@ -95,18 +95,20 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-first-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -130,7 +132,12 @@
         },
         "match": {
           "messageIncludes": [
-            "a working copy of your own branch of the Space's folder as it is now"
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "\"path\": \"",
+            "/space-folders/workspaces/",
+            "\"made\": true"
           ]
         },
         "timeoutMs": 15000
@@ -154,17 +161,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "head -c 4194304 /dev/urandom > folder/large.bin && echo pl-made-$(wc -c < folder/large.bin | tr -d ' ')",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-first-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "head -c 4194304 /dev/urandom > folder/large.bin && echo pl-made-$(wc -c < folder/large.bin | tr -d ' ')",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-first-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -226,18 +235,20 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 60000
             }
           }
         ]
@@ -260,7 +271,14 @@
           "$binding": "pl-task"
         },
         "match": {
-          "messageIncludes": ["is not on the disk your working copy is kept on"]
+          "messageIncludes": [
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed@",
+            "\"folder\": \"folder/\"",
+            "\"path\": \"",
+            "/gateways/second/",
+            "\"made\": false"
+          ]
         },
         "timeoutMs": 60000
       },
@@ -283,17 +301,19 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo pl-there-$(wc -c < folder/large.bin | tr -d ' ')",
-              "place": {
-                "$concat": [
-                  "local-computer-sandboxed@",
-                  {
-                    "$binding": "paired-second-computer"
-                  }
-                ]
-              }
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo pl-there-$(wc -c < folder/large.bin | tr -d ' ')",
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    { "$binding": "paired-second-computer" }
+                  ]
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

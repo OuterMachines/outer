@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "place-hosted-tools",
-    "shows": "In a Space whose places are the sandbox and a browser app, Pi's places answer lists Pi's file and shell tools on the sandbox, with what the sandbox cannot do, and says browse-chrome is a browser app that runs only its own tools; bash's place argument names the sandbox as the place it runs in; a bash aimed at browse-chrome is refused before anything starts, naming where bash runs, and a bash with no place runs in the sandbox"
+    "shows": "A Task can list the sandbox's file and command tools and see that Browse only hosts browser operations. A command aimed at the browser app must explain why it cannot run there and name the sandbox. The command with no explicit Place then runs in the sandbox."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -49,19 +49,16 @@
             "equals": "browse"
           }
         },
-        "pointer": "/0/installed",
+        "pointer": "/0/download",
         "expect": {
-          "equals": true
+          "equals": null
         },
         "timeoutMs": 20000
       },
       "assert": [
-        {
-          "pointer": "/0/installed",
-          "expect": {
-            "equals": true
-          }
-        }
+        { "pointer": "/0/installed", "expect": { "equals": true } },
+        { "pointer": "/0/enabled", "expect": { "equals": true } },
+        { "pointer": "/0/download", "expect": { "equals": null } }
       ]
     },
     {
@@ -154,8 +151,16 @@
         {
           "pointer": "/0/conversation/tools/*/name",
           "expect": {
-            "contains": "bash"
+            "length": 2
           }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_run" }
+        },
+        {
+          "pointer": "/0/conversation/tools/*/name",
+          "expect": { "contains": "mcp__outer__program_resume" }
         }
       ]
     },
@@ -168,8 +173,12 @@
         },
         "actions": [
           {
-            "tool": "places",
-            "input": {}
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.places.list(input) }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
           }
         ]
       },
@@ -193,10 +202,13 @@
         "match": {
           "messageIncludes": [
             "[pht-app]",
-            "Pi's file and shell tools (4 tools)",
-            "(The sandbox has no screen",
-            "browse-chrome: a browser app, ",
-            ", so it runs only its own tools: Browse"
+            "status: completed",
+            "\"name\": \"Pi's file and shell tools\"",
+            "\"tools\": 4",
+            "The sandbox has no screen",
+            "\"placeId\": \"browse-chrome\"",
+            "\"app\": \"browser\"",
+            "\"name\": \"Browse\""
           ]
         },
         "timeoutMs": 20000
@@ -220,10 +232,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo pht-app-ran-$((6*7))",
-              "place": "browse-chrome"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "echo pht-app-ran-$((6*7))",
+                "place": "browse-chrome"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -248,7 +264,8 @@
         "match": {
           "messageIncludes": [
             "[pht-app]",
-            "browse-chrome is a browser app, so it runs only its own tools; bash runs in local-computer-sandboxed."
+            "status: failed",
+            "error: run_refused: invalid_request: browse-chrome is a browser app, so it runs only its own tools; run() runs in local-computer-sandboxed."
           ]
         },
         "timeoutMs": 20000
@@ -259,6 +276,16 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": { "contains": "status: failed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "error: run_refused: invalid_request: browse-chrome is a browser app, so it runs only its own tools; run() runs in local-computer-sandboxed."
           }
         }
       ]
@@ -272,9 +299,11 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "echo pht-sandbox-ran-$((6*7))"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": { "command": "echo pht-sandbox-ran-$((6*7))" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -308,6 +337,18 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "status: completed" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"stdout\": \"pht-sandbox-ran-42\\n\"" }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": { "contains": "\"exitCode\": 0" }
         }
       ]
     },

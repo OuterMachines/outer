@@ -109,6 +109,8 @@ function notifyListeners(listeners: ReadonlySet<() => void>) {
 }
 
 interface DesktopSettingsApi {
+  getDeveloper(): Schema.Json | undefined
+  setDeveloper(value: Schema.Json): void
   getMenuBarBackgroundModeEnabled(): boolean
   setMenuBarBackgroundModeEnabled(enabled: boolean): boolean
   getWebAppServingEnabled(): boolean
@@ -154,6 +156,11 @@ function makeDesktopSettings(input: {
     writeSettingsFile(settingsFile, next)
 
   return {
+    getDeveloper: () => read().developer,
+    setDeveloper: (developer) => {
+      write({ ...read(), developer })
+      notifyListeners(listeners)
+    },
     getMenuBarBackgroundModeEnabled: () =>
       resolveMenuBarBackgroundModeEnabled(read()),
     setMenuBarBackgroundModeEnabled: (enabled) => {
@@ -243,6 +250,14 @@ function getDefaultSettings(): DesktopSettingsApi {
 }
 
 export namespace DesktopSettings {
+  export function getDeveloper() {
+    return getDefaultSettings().getDeveloper()
+  }
+
+  export function setDeveloper(value: Schema.Json) {
+    getDefaultSettings().setDeveloper(value)
+  }
+
   export function getMenuBarBackgroundModeEnabled(): boolean {
     return getDefaultSettings().getMenuBarBackgroundModeEnabled()
   }

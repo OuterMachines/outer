@@ -1,3 +1,11 @@
+import { SpaceRulesStore } from "#outer/spaces/space-rules"
+import { canonicalJson } from "@outer/utils/canonical-json"
+import { programModelAccount } from "#outer/task/invocation/runtime/program-accounts"
+import {
+  heldProgram,
+  modelKey,
+  modelAllowed,
+} from "#outer/task/invocation/runtime/program-resource-scope"
 import { PROGRAM_LLM_ADDRESS } from "@outer/gate/contracts/callable-admission"
 import type { ProcessorExecutionCommit } from "@outer/gate/contracts/execution-selection"
 import {
@@ -80,6 +88,124 @@ function catalogEntry(
   )
 }
 
+export const modelDenied = () =>
+  refused(
+    "llm_executor_not_allowed",
+    "This model or account is unavailable to this Task. Use a model and account authorized for this Space.",
+  )
+
+function selectedLlm(
+  context: DistributionRunnerRpcHandlerContext,
+  request: LlmAdmitRequest,
+  catalog: readonly LlmCatalogModel[],
+  own: LlmAttemptExecutor | undefined,
+) {
+  return Effect.gen(function* () {
+    const { modelAlias, accountAlias, executionId } = request
+    if (!modelAlias && !accountAlias) return { request, accountId: undefined }
+    const scope = heldProgram(context, executionId)
+    if (!scope || !executionId || (modelAlias && request.model !== undefined))
+      return yield* modelDenied()
+    const current = yield* (yield* SpaceRulesStore)
+      .current(context.space.space.id)
+      .pipe(Effect.mapError(modelDenied))
+    const defaults = current.rules.policies.executionDefaults
+    if (defaults?.agentId !== scope.defaults?.agentId)
+      return yield* modelDenied()
+    const configured =
+      modelAlias === "default" ||
+      modelAlias === "permission" ||
+      modelAlias === "voice"
+        ? modelAlias
+        : undefined
+    const role = configured ? defaults?.[configured] : undefined
+    if (configured) {
+      const pinned = scope.defaults?.[configured]
+      if (
+        canonicalJson(pinned ?? null) !== canonicalJson(role ?? null) ||
+        (!role && configured !== "default")
+      )
+        return yield* modelDenied()
+      if (
+        role?.agentId &&
+        role.agentId !==
+          context.executionCommit?.decision.selection.execution.agentId &&
+        role.agentId !== defaults?.agentId
+      )
+        return yield* modelDenied()
+    }
+    const implicit = context.llmExecution?.spaceDefault
+    const usual = implicit?.harness ?? own?.processorId
+    const harness = request.harness ?? role?.processorId
+    const expected =
+      request.model ??
+      (configured && !role ? (implicit?.model ?? own?.modelId) : undefined)
+    const options = new Map<string, LlmCatalogModel | LlmAttemptExecutor>()
+    for (const item of own ? [...catalog, own] : catalog) {
+      const key = modelKey(item.processorId, item.modelId, item)
+      if (
+        !scope.models.has(key) ||
+        !modelAllowed(defaults, item.processorId, item)
+      )
+        continue
+      if (harness && harness !== item.processorId) continue
+      if (role) {
+        if (
+          item.processorId !== role.processorId ||
+          item.routeId !== role.modelRouteRef.routeId ||
+          item.accessProviderId !== role.modelRouteRef.accessProviderId
+        )
+          continue
+      } else if (expected !== undefined) {
+        if (item.modelId !== expected) continue
+      } else if (modelAlias) {
+        if (
+          modelAlias !== item.modelId &&
+          modelAlias !== item.routeId &&
+          modelAlias !== item.processorId + "/" + item.modelId
+        )
+          continue
+      } else {
+        const id = harness ?? usual
+        const model =
+          implicit?.harness === id
+            ? implicit?.model
+            : (context.llmExecution?.harnessDefaults.find(
+                (x) => x.harness === id,
+              )?.model ?? (own?.processorId === id ? own?.modelId : undefined))
+        if (item.processorId !== id || item.modelId !== model) continue
+      }
+      options.set(key, item)
+    }
+    const all = [...options.values()]
+    const choices =
+      all.length > 1 && !harness
+        ? all.filter((x) => x.processorId === usual)
+        : all
+    const [choice] = choices
+    if (choices.length !== 1 || !choice) return yield* modelDenied()
+    const first = catalogEntry(catalog, choice.processorId, choice.modelId)
+    if (
+      first &&
+      (first.routeId !== choice.routeId ||
+        first.accessProviderId !== choice.accessProviderId)
+    )
+      return yield* modelDenied()
+    const accountId = accountAlias
+      ? yield* programModelAccount(context, executionId, accountAlias).pipe(
+          Effect.mapError(modelDenied),
+        )
+      : undefined
+    return {
+      request: {
+        ...request,
+        harness: choice.processorId,
+        model: choice.modelId,
+      },
+      accountId,
+    }
+  })
+}
 function admitLlmCall(input: {
   readonly taskId: string
   readonly spaceId: string
@@ -297,6 +423,7 @@ export function handleRunnerLlmRpc(
               ]
         },
       ) ?? []
+    const selected = yield* selectedLlm(context, request, catalog, attempt)
     const admitted = yield* admitLlmCall({
       taskId: bound.live.attempt.taskId,
       spaceId: context.space.space.id,
@@ -307,7 +434,7 @@ export function handleRunnerLlmRpc(
         modelTokens: grantBudget(bound.live, "modelTokens"),
         modelTurns: grantBudget(bound.live, "modelTurns"),
       },
-      request,
+      request: selected.request,
     }).pipe(
       Effect.provideService(SqliteGatewayDatabase, bound.database),
       Effect.mapError((cause) =>
@@ -319,7 +446,15 @@ export function handleRunnerLlmRpc(
             ),
       ),
     )
-    if (admitted.via === "attempt") return admitted
+    if (admitted.via === "attempt") {
+      if (
+        selected.accountId !== undefined &&
+        (!context.programModelConnection ||
+          (yield* context.programModelConnection()) !== selected.accountId)
+      )
+        return yield* modelDenied()
+      return admitted
+    }
     if (context.llmEgress === undefined)
       return yield* refused(
         "llm_executor_unreachable",
@@ -328,6 +463,7 @@ export function handleRunnerLlmRpc(
     const egress = yield* context.llmEgress.prepare({
       harness: admitted.harness,
       model: admitted.model,
+      accountId: selected.accountId,
     })
     return { ...admitted, egress }
   })

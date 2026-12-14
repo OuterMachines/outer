@@ -1,3 +1,7 @@
+import {
+  readDeveloperSettings,
+  saveDeveloperSettings,
+} from "@main/services/developer-settings"
 import { managedChannelAllows } from "@main/services/desktop-settings"
 import {
   desktopManagedReleaseServerReason,
@@ -100,6 +104,7 @@ export const makeDesktopAppSettings = (input: {
     readonly serving: boolean
     readonly url: string | null
   }
+  readonly restartGateway: () => Effect.Effect<void, Error>
   readonly setWebAppServing: (enabled: boolean) => Promise<void>
   readonly commandLine:
     | {
@@ -168,6 +173,7 @@ export const makeDesktopAppSettings = (input: {
           releaseServer: desktopManagedReleaseServerReason(),
         },
         webApp: readWebApp(),
+        developer: readDeveloperSettings(),
         resetData:
           "unavailable" in input.resetData
             ? { unavailable: input.resetData.unavailable }
@@ -229,6 +235,12 @@ export const makeDesktopAppSettings = (input: {
                   ))
               )
                 return yield* Effect.fail(appSettingsUnavailable())
+              if (patch.developer !== undefined) {
+                if (Object.keys(patch).some((key) => key !== "developer"))
+                  return yield* Effect.fail(appSettingsUnavailable())
+                const restart = yield* saveDeveloperSettings(patch.developer)
+                if (restart) yield* input.restartGateway()
+              }
               const updateChannel = patch.updateChannel
               if (updateChannel !== undefined)
                 yield* Effect.tryPromise(() =>

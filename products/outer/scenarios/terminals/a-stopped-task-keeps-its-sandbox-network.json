@@ -93,7 +93,7 @@
         },
         "match": {
           "messageIncludes": ["[r9s]"],
-          "toolName": "codemode"
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
         },
         "timeoutMs": 8000
       },
@@ -116,9 +116,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'r9s1', command: 'sleep 600' })); store('r9s1', id(out[0])); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'r9s1', command: 'sleep 600' })); store('r9s1', id(out[0])); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -258,9 +259,10 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.mcp__outer__mcp_terminals_terminal_open({ label: 'r9s2' })); store('r9s2', id(out[out.length - 1])); await call('net', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r9s2'), text: \"curl -s https://site.test/; echo; echo r9s-net-$((6*7))\", keys: ['Enter'] })); await call('netted', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r9s2'), for: 'text', text: 'r9s-net-42', seconds: 30 })); await call('cli', () => tools.mcp__outer__mcp_terminals_terminal_send({ terminal: load('r9s2'), text: \"echo \\\"r9s-read=$(outer api invoke spaces.list --select /status)\\\"\", keys: ['Enter'] })); await call('client', () => tools.mcp__outer__mcp_terminals_terminal_wait({ terminal: load('r9s2'), for: 'text', text: 'r9s-read=2', seconds: 150 })); await call('screen', () => tools.mcp__outer__mcp_terminals_terminal_read({ terminal: load('r9s2'), lines: 20 })); console.log(out.join(' | '))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; const id = (text) => (JSON.stringify(text).match(/t-[a-z0-9]{6}/) || [''])[0];  await call('opened', () => tools.terminals.terminal_open({ label: 'r9s2' })); store('r9s2', id(out[out.length - 1])); await call('net', () => tools.terminals.terminal_send({ terminal: load('r9s2'), text: \"curl -s https://site.test/; echo; echo r9s-net-$((6*7))\", keys: ['Enter'] })); await call('netted', () => tools.terminals.terminal_wait({ terminal: load('r9s2'), for: 'text', text: 'r9s-net-42', seconds: 30 })); await call('cli', () => tools.terminals.terminal_send({ terminal: load('r9s2'), text: \"echo \\\"r9s-read=$(outer api invoke spaces.list --select /status)\\\"\", keys: ['Enter'] })); await call('client', () => tools.terminals.terminal_wait({ terminal: load('r9s2'), for: 'text', text: 'r9s-read=2', seconds: 150 })); await call('screen', () => tools.terminals.terminal_read({ terminal: load('r9s2'), lines: 20 })); return out.join(' | ') }",
+              "yield_time_ms": 15000
             }
           }
         ]

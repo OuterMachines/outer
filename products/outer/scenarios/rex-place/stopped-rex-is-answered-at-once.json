@@ -107,7 +107,10 @@
         },
         "match": {
           "messageIncludes": ["[rz]"],
-          "toolName": "codemode"
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
         },
         "timeoutMs": 8000
       },
@@ -130,9 +133,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('looked', () => tools.mcp__outer__mcp_rex_rex_look({\"op\": \"ls\"})); console.log(out.join('\\n'))"
+              "source": "export default async function main() { const out = []; const call = async (name, run) => { try { out.push(name + ' ' + JSON.stringify(await run())) } catch (error) { out.push(name + ' threw ' + String(error && error.message)) } }; await call('looked', () => tools.rex.rex_look({\"op\": \"ls\"})); return out.join('\\n') }",
+              "yield_time_ms": 15000
             }
           }
         ]

@@ -75,7 +75,7 @@ export function cardRaisedText(
 ) {
   return [
     `A Task, "${card.asking}", asks the person: ${card.asks}`,
-    `Only the person answers it, and they have not seen it yet: it waits with you. Show it to them with send_message, question {"passOn": "${card.requestTaskId}"}, and one line in text saying which Task asks and why, unless the person's own message already told you what to answer it: then answer it with update_task settle, taskId ${card.requestTaskId}, answer and personMessage. If you end your turn without either, it is shown to them as it is, unless a question of your own to the person is open: then it waits for that answer, so one question of yours may cover several of these. Never quote its request id, a Task id or a file path to the person. Your next turn says when it is answered or expires.`,
+    `Only the person answers it, and they have not seen it yet: it waits with you. Show it to them with tools.tasks.sendMessage, question {"passOn": "${card.requestTaskId}"}, and one line in text saying which Task asks and why, unless the person's own message already told you what to answer it: then answer it with tools.tasks.update settle, taskId ${card.requestTaskId}, answer and personMessage. If you end your turn without either, it is shown to them as it is, unless a question of your own to the person is open: then it waits for that answer, so one question of yours may cover several of these. Never quote its request id, a Task id or a file path to the person. Your next turn says when it is answered or expires.`,
   ].join("\n")
 }
 

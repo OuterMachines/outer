@@ -9,6 +9,7 @@ import {
   LeadOwnerSchema,
   LeadRecordSchema,
   LeadSpaceAccessSchema,
+  LeadSpaceRulesValueSchema,
   LeadTaskHolderSchema,
 } from "@outer/gate/contracts/lead"
 import { LeadChannelOfferSchema } from "@outer/gate/contracts/lead-channel"
@@ -427,6 +428,7 @@ export const LeadCarryPiecesClearSchema = Schema.Struct({
 export const LeadFolderHeadClearSchema = LeadFolderHeadValueSchema
 
 export const LeadSpaceRulesClearSchema = Schema.Struct({
+  resourceRules: LeadSpaceRulesValueSchema.fields.resourceRules,
   access: LeadSpaceAccessSchema,
 })
 
@@ -524,15 +526,15 @@ export const LEAD_CLEAR_VALUES = [
     on: "write",
     where: "folder/<folder>/head",
     schema: LeadFolderHeadClearSchema,
-    paths: ["entry", "kind"],
-    why: "A Folder's head names the version-bearing record (folder.registered or folder.head-advanced) it moved to, which must be in the feed.",
+    paths: ["entry", "kind", "resourceRules"],
+    why: "A Folder's head names the version-bearing record (folder.registered or folder.head-advanced) it moved to, which must be in the feed. The resourceRules flag keeps an older writer from replacing scoped Space settings.",
   },
   {
     on: "write",
     where: "space/<space>/rules",
     schema: LeadSpaceRulesClearSchema,
-    paths: ["access.owner", "access.members[*]"],
-    why: "A Space's rules name its owner and members, so a record by an author who is not one of the owner's computers is set aside unless that author may write in the Space.",
+    paths: ["access.owner", "access.members[*]", "resourceRules"],
+    why: "A Space's rules name its owner and members, so a record by an author who is not one of the owner's computers is set aside unless that author may write in the Space. The resourceRules flag keeps an older writer from replacing the matching rules pointer.",
   },
   {
     on: "write",

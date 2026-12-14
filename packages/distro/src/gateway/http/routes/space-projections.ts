@@ -1,3 +1,4 @@
+import type { SpaceSummary } from "@outer/gate/contracts/spaces"
 import type { SpaceOperationContext } from "@outer/gate"
 import {
   decodeSpaceMountRef,
@@ -33,6 +34,55 @@ import type {
   GatewayRouteInput,
 } from "#outer/gateway/http/routes/context"
 import { authenticatedSpaceOperationContext } from "#outer/gateway/http/routes/space-operation-context"
+
+export function spacesWithSharing(
+  personId: string,
+  spaces: ReadonlyArray<SpaceSummary>,
+) {
+  return Effect.gen(function* () {
+    const remoteSummaries = yield* joinedRemoteSpaceSummariesForPerson(
+      personId,
+    ).pipe(Effect.orElseSucceed(() => []))
+    for (const remote of remoteSummaries) {
+      yield* ensureRemoteRoomConnection({
+        personId,
+        spaceId: remote.id,
+      }).pipe(Effect.ignore)
+    }
+    const database = yield* SqliteGatewayDatabase
+    const sharedOwnedSpaceIds = new Set(
+      (yield* database.db
+        .select({ spaceId: outerSharedSpaceRoomMembers.spaceId })
+        .from(outerSharedSpaceRoomMembers)
+        .where(eq(outerSharedSpaceRoomMembers.status, "active"))
+        .all()
+        .pipe(Effect.orElseSucceed(() => []))).map((row) => row.spaceId),
+    )
+    const ownerName =
+      sharedOwnedSpaceIds.size > 0 ? yield* ownerDisplayNameOf(personId) : null
+    const localSpaces = spaces.map((space) =>
+      sharedOwnedSpaceIds.has(space.id) &&
+      space.ownerPrincipal.kind === "context_identity" &&
+      space.ownerPrincipal.contextIdentityId === personId
+        ? {
+            ...space,
+            sharedRoom: {
+              remote: false,
+              ownerPersonId: personId,
+              ownerName,
+              role: "owner" as const,
+              status: "connected" as const,
+            },
+          }
+        : space,
+    )
+    const existingIds = new Set(localSpaces.map((space) => space.id))
+    return [
+      ...localSpaces,
+      ...remoteSummaries.filter((remote) => !existingIds.has(remote.id)),
+    ]
+  })
+}
 
 function spaceProjection<E, R>(
   input: GatewayRouteInput,
@@ -108,49 +158,7 @@ export const spaceProjectionsOperations = {
         const spaces = yield* SpaceProjectionService
         const listed = yield* spaces.list(operationContext)
         const personId = operationContext.actingPrincipal.contextIdentityId
-        const remoteSummaries = yield* joinedRemoteSpaceSummariesForPerson(
-          personId,
-        ).pipe(Effect.orElseSucceed(() => []))
-        for (const remote of remoteSummaries) {
-          yield* ensureRemoteRoomConnection({
-            personId,
-            spaceId: remote.id,
-          }).pipe(Effect.ignore)
-        }
-        const database = yield* SqliteGatewayDatabase
-        const sharedOwnedSpaceIds = new Set(
-          (yield* database.db
-            .select({ spaceId: outerSharedSpaceRoomMembers.spaceId })
-            .from(outerSharedSpaceRoomMembers)
-            .where(eq(outerSharedSpaceRoomMembers.status, "active"))
-            .all()
-            .pipe(Effect.orElseSucceed(() => []))).map((row) => row.spaceId),
-        )
-        const ownerName =
-          sharedOwnedSpaceIds.size > 0
-            ? yield* ownerDisplayNameOf(personId)
-            : null
-        const localSpaces = listed.spaces.map((space) =>
-          sharedOwnedSpaceIds.has(space.id) &&
-          space.ownerPrincipal.kind === "context_identity" &&
-          space.ownerPrincipal.contextIdentityId === personId
-            ? {
-                ...space,
-                sharedRoom: {
-                  remote: false,
-                  ownerPersonId: personId,
-                  ownerName,
-                  role: "owner" as const,
-                  status: "connected" as const,
-                },
-              }
-            : space,
-        )
-        const existingIds = new Set(localSpaces.map((space) => space.id))
-        const merged = [
-          ...localSpaces,
-          ...remoteSummaries.filter((remote) => !existingIds.has(remote.id)),
-        ]
+        const merged = yield* spacesWithSharing(personId, listed.spaces)
         return ok(input.request, input.options, {
           ...listed,
           spaces: merged,

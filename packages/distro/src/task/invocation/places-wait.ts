@@ -31,7 +31,7 @@ export function placesWaitOrigin(input: {
 }
 
 export function placesWaitTurnText(names: ReadonlyArray<string>) {
-  return `Your places wait for ${names.join(" or ")} has ended: one of them is up, or a message came first. This turn's line about the place in use says which places are up.`
+  return `Your places wait for ${names.join(" or ")} has ended: one of them is up, or a message came first. Check the new Attempt’s Place before continuing.`
 }
 
 export function placesWaitedOn(

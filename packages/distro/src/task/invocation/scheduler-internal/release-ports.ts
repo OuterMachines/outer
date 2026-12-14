@@ -31,7 +31,12 @@ import {
 } from "@outer/gate/contracts/task-execution"
 import type { TaskRowStatus } from "#outer/execution-core/task-row-schema"
 import { executionDependencies } from "#outer/execution-core/schema"
+import { asksToRunAgainOutside } from "#outer/database/sqlite-transaction"
 import { tableReadFamily } from "#outer/database/table-read-cache"
+import {
+  journalHeldElsewhereIn,
+  journalSeatRefusedIn,
+} from "#outer/journal/commit-refusal"
 import { cachedTaskRow } from "#outer/task/persistence/task-row-cache"
 import {
   awaitedSources,
@@ -360,8 +365,15 @@ export function makeReleasePorts(deps: {
       return yield* stepOf(decision)
     }).pipe(
       Effect.provideService(SqliteGatewayDatabase, deps.sqlite),
-      Effect.mapError(
-        failure(`Task ${taskId}'s own next step could not be decided.`),
+      Effect.catch((cause) =>
+        !asksToRunAgainOutside(cause) &&
+        (journalHeldElsewhereIn(cause) || journalSeatRefusedIn(cause))
+          ? Effect.succeed<OwnStep>({ kind: "none" })
+          : Effect.fail(
+              failure(`Task ${taskId}'s own next step could not be decided.`)(
+                cause,
+              ),
+            ),
       ),
     )
 

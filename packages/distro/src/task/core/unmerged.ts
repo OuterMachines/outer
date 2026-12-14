@@ -1,7 +1,7 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { SealedEditCopy, TaskRecord } from "@outer/gate/contracts/task"
 import { and, eq, inArray, isNull } from "drizzle-orm"
-import { Effect, Option } from "effect"
+import { Duration, Effect, Option } from "effect"
 import { storeFailure } from "#outer/execution-core/rows"
 import { taskRows } from "#outer/execution-core/task-row-schema"
 import {
@@ -25,6 +25,8 @@ type UnmergedWithin = {
   readonly away: ReadonlyArray<string>
 }
 
+const PLACE_SYNC_FOR_UNMERGED_WITHIN = Duration.seconds(15)
+
 function placesAway(
   places:
     | Pick<TaskCopyPlacesApi, "unresolvedIn" | "heldBy" | "sync">
@@ -38,11 +40,21 @@ function placesAway(
       if (place.kind !== "copied_in" || away.includes(place.placeId)) continue
       const synced = yield* places
         .sync({ taskId: place.taskId, placeId: place.placeId })
-        .pipe(Effect.result)
-      if (synced._tag === "Success") continue
+        .pipe(
+          Effect.timeoutOption(PLACE_SYNC_FOR_UNMERGED_WITHIN),
+          Effect.result,
+        )
+      if (synced._tag === "Success" && Option.isSome(synced.success)) continue
       yield* Effect.logWarning(
         "A place that holds a Task's copy could not be reached, so what it changed since its last command came back was not brought in.",
-        { taskId, placeId: place.placeId, message: synced.failure.message },
+        {
+          taskId,
+          placeId: place.placeId,
+          message:
+            synced._tag === "Failure"
+              ? synced.failure.message
+              : `it did not answer within ${String(Duration.toMillis(PLACE_SYNC_FOR_UNMERGED_WITHIN))} ms`,
+        },
       )
       away.push(place.placeId)
     }

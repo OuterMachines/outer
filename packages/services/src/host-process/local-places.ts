@@ -115,6 +115,7 @@ export type LocalPlaceMinted = {
 export type LocalPlaceDialIn = LocalPlaceMinted & {
   readonly handoverSocketPath: string
   readonly notifySocketPath: string
+  readonly jobSocketPath?: string
   readonly relaySocketPath: string
 }
 
@@ -236,9 +237,17 @@ export type LocalPlaceHubApi = {
     instanceId: string,
   ) => Effect.Effect<LocalPlaceInstance, PlaceError>
   readonly dialIn: (input: {
+    readonly jobSocket?: boolean
     readonly owner: string
     readonly instanceKey: string
   }) => Effect.Effect<LocalPlaceDialIn, PlaceError>
+  readonly retireJob: (reservationId: string) => Effect.Effect<boolean>
+  readonly ownsJobRelay: (input: {
+    readonly instanceId: string
+    readonly reservationId: string
+    readonly providerId: string
+    readonly socketPath: string
+  }) => Effect.Effect<boolean>
   readonly dialInConnected: (
     instanceId: string,
     within?: Duration.Duration,

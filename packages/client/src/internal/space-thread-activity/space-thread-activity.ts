@@ -284,11 +284,17 @@ export const spaceThreadRunningTaskCount = (
   tasks: ReadonlyArray<{
     readonly id: string
     readonly status?: SpaceThreadTaskStatus
+    readonly thread?: {
+      readonly status?: SpaceThreadTaskStatus
+    }
   }>,
 ) =>
   new Set(
     tasks
-      .filter((task) => (task.status ?? "running") === "running")
+      .filter(
+        (task) =>
+          (task.thread?.status ?? task.status ?? "running") === "running",
+      )
       .map((task) => task.id),
   ).size
 
@@ -298,19 +304,27 @@ export const spaceThreadRunningStatusLines = (
     readonly status?: SpaceThreadTaskStatus
     readonly statusLine?: string
     readonly startedAt?: string
+    readonly thread?: {
+      readonly status?: SpaceThreadTaskStatus
+      readonly statusLine?: string
+    }
   }>,
 ) => [
   ...new Set(
     tasks
-      .filter((task) => (task.status ?? "running") === "running")
+      .filter(
+        (task) =>
+          (task.thread?.status ?? task.status ?? "running") === "running",
+      )
       .sort(
         (left, right) =>
           (left.startedAt ?? "").localeCompare(right.startedAt ?? "") ||
           left.id.localeCompare(right.id),
       )
-      .flatMap((task) =>
-        task.statusLine === undefined ? [] : [task.statusLine],
-      ),
+      .flatMap((task) => {
+        const line = task.thread?.statusLine ?? task.statusLine
+        return line === undefined ? [] : [line]
+      }),
   ),
 ]
 
@@ -404,25 +418,37 @@ export function groupSpaceThreadTasksByState<
     readonly waitingOnYou?: true
     readonly schedule?: SpaceThreadSchedule
     readonly chatThread?: true
+    readonly thread?: {
+      readonly resolved: boolean
+      readonly tasks: ReadonlyArray<string>
+      readonly status?: SpaceThreadTaskStatus
+    }
   },
 >(tasks: ReadonlyArray<T>, waitingOnYou: ReadonlySet<string>) {
   const ordered = orderSpaceThreadTasks(tasks)
-  const working = (task: T) =>
-    (task.status ?? "running") === "running" ||
-    task.status === "finishing" ||
-    task.status === "watching"
+  const effectiveStatus = (task: T) => task.thread?.status ?? task.status
+  const resolved = (task: T) =>
+    task.thread?.resolved ?? spaceThreadTaskFinished(effectiveStatus(task))
+  const reopened = (task: T) => (task.thread?.tasks.length ?? 1) > 1
+  const working = (task: T) => {
+    const status = effectiveStatus(task)
+    return (
+      (status ?? "running") === "running" ||
+      status === "finishing" ||
+      status === "watching"
+    )
+  }
   const answered = (task: T) =>
     task.chatThread === true &&
+    !reopened(task) &&
     !working(task) &&
     task.waitingOnYou !== true &&
     !waitingOnYou.has(task.id)
-  const open = ordered.filter(
-    (task) => !spaceThreadTaskFinished(task.status) && !answered(task),
-  )
+  const open = ordered.filter((task) => !resolved(task) && !answered(task))
   const waiting = (task: T) =>
     task.waitingOnYou === true ||
     waitingOnYou.has(task.id) ||
-    task.status === "done"
+    effectiveStatus(task) === "done"
   const scheduled = (task: T) => !waiting(task) && task.schedule !== undefined
   return [
     {
@@ -452,9 +478,7 @@ export function groupSpaceThreadTasksByState<
     {
       key: "completed",
       label: spaceThreadTaskGroupLabels["completed"],
-      tasks: ordered.filter(
-        (task) => spaceThreadTaskFinished(task.status) || answered(task),
-      ),
+      tasks: ordered.filter((task) => resolved(task) || answered(task)),
     },
   ].filter((group) => group.key === "waiting-on-you" || group.tasks.length > 0)
 }
@@ -744,8 +768,10 @@ export const spaceThreadComputerRows = (
   spaceThreadPlaces(setup).map(spaceThreadComputerRow)
 
 export const spaceThreadFolderCaption = (folder: SpaceThreadFolder) =>
-  folder.sharedFrom === undefined
-    ? `@${folder.handle}`
-    : folder.sharedFrom === null
-      ? "Shared with this space"
-      : `Shared from ${folder.sharedFrom}`
+  folder.mode === "volume"
+    ? folder.handle
+    : folder.sharedFrom === undefined
+      ? `@${folder.handle}`
+      : folder.sharedFrom === null
+        ? "Shared with this space"
+        : `Shared from ${folder.sharedFrom}`

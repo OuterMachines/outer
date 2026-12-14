@@ -18,6 +18,8 @@ import {
   SpaceToolServersOffSchema,
   SpaceVmCountSchema,
   SpaceVmDiskBytesSchema,
+  PlaceGpusSchema,
+  PlaceGpuIdSchema,
   SpaceVmSizeSchema,
 } from "@outer/gate/contracts/place-requirements"
 import {
@@ -44,6 +46,7 @@ export const SpacePlaceAttachmentSchema = Schema.Struct({
   computer: ComputerIdentityRefSchema,
   ownedBy: Schema.NullOr(ContextIdentityOwnerPrincipalRefSchema),
   network: Schema.optional(ExecutionNetworkPostureSchema),
+  jobGpu: Schema.optional(PlaceGpuIdSchema),
   vmSize: Schema.optional(SpaceVmSizeSchema),
   vmDiskBytes: Schema.optional(SpaceVmDiskBytesSchema),
   vmCount: Schema.optional(SpaceVmCountSchema),
@@ -132,6 +135,8 @@ export type OfferedJoinedPlace = JoinedPlaceFacts & {
 }
 
 export type OfferedPlace = PlaceDeclaration & {
+  readonly jobGpus?: typeof PlaceGpusSchema.Type
+  readonly offeredDevices?: readonly string[]
   readonly owner: ContextIdentityOwnerPrincipalRef | null
   readonly host: ComputerIdentityRef
   readonly hostName: string

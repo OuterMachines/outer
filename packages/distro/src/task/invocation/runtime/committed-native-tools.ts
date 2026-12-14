@@ -6,13 +6,9 @@ export function committedNativeTools(input: {
   readonly roster: AttemptCallableRosterCommitment | undefined
   readonly processorId: string
   readonly toolMode: OuterSpaceProcessorRunInput["toolMode"]
-  readonly harnessCodeModeTool: string | undefined
 }): ReadonlyArray<string> {
-  if (input.toolMode === "none") return []
-  if (input.toolMode === "callables_only")
-    return input.harnessCodeModeTool === undefined
-      ? []
-      : [input.harnessCodeModeTool]
+  if (input.toolMode === "none" || input.toolMode === "callables_only")
+    return []
   return (input.roster?.callables ?? []).flatMap((callable) =>
     callable.source.group === "processor_native" &&
     callable.source.sourceId === input.processorId

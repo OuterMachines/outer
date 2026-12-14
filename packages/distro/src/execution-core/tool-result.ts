@@ -46,6 +46,8 @@ export function outerToolResultCommit(
       return yield* Effect.fail(
         new Error("An atomic tool result requires its native tool call id."),
       )
+    const startedAtMs = yield* Clock.currentTimeMillis
+    const startedAt = new Date(startedAtMs).toISOString()
     const key = {
       taskId: invocation.task.taskId,
       attemptId: invocation.caller.attemptId,
@@ -100,11 +102,8 @@ export function outerToolResultCommit(
             declaredEffects: "unspecified",
             status: "completed",
             disposition: "succeeded",
-            startedAt: invocation.caller.startedAt,
-            durationMs: Math.max(
-              0,
-              now - Date.parse(invocation.caller.startedAt),
-            ),
+            startedAt,
+            durationMs: Math.max(0, Math.round(now - startedAtMs)),
             result: {
               digest: `sha256:${yield* sha256Hex([result])}`,
               byteLength: new TextEncoder().encode(result).byteLength,

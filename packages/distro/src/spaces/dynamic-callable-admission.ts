@@ -164,6 +164,7 @@ export function reconcileDynamicCallableSnapshots(
             }
             const proposedDeclaration = yield* Schema.decodeUnknownEffect(
               SpaceRulesSchema,
+              { onExcessProperty: "preserve" },
             )({
               ...view.file,
               policies: {

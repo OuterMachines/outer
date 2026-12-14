@@ -1,3 +1,4 @@
+import { canonicalJson } from "@outer/utils/canonical-json"
 import {
   LEAD_WRITE_SCHEMA,
   LeadSpaceRulesValueSchema,
@@ -31,6 +32,7 @@ import {
   spaceRulesFailure,
 } from "#outer/spaces/space-rules-read"
 import { activeSpaceMembers } from "#outer/spaces/space-standing"
+import { resourceRulesMarker } from "#outer/spaces/resource-rules-marker"
 
 export const SPACE_RULES_SYNC_COMMAND = "space.rules.sync"
 
@@ -73,6 +75,7 @@ export const spaceRulesObjectValue = (
     const owner = leadOwnerOf(input.owner)
     const members = yield* activeSpaceMembers(database, input.spaceId)
     return yield* encodeRulesValue({
+      ...(yield* resourceRulesMarker(database, input.versionId)),
       versionId: input.versionId,
       access: { owner, members: members.flatMap(memberOf) },
     })
@@ -247,56 +250,61 @@ export const spaceRulesObjectsLayer = Layer.effect(
           ),
         })
       })
-    const syncCurrent: SpaceRulesObjectsApi["syncCurrent"] = (input) =>
+    const refreshMembership = (input: RulesObjectInput) =>
       Effect.gen(function* () {
-        const headRow = yield* database.db
-          .select({ versionId: outerSpaceFolderHeads.versionId })
-          .from(outerSpaceFolders)
-          .innerJoin(
-            outerSpaceFolderHeads,
-            eq(outerSpaceFolderHeads.folderId, outerSpaceFolders.folderId),
-          )
-          .where(
-            and(
-              eq(outerSpaceFolders.spaceId, input.spaceId),
-              eq(outerSpaceFolders.role, "space_folder"),
-              eq(outerSpaceFolders.status, "active"),
-            ),
-          )
-          .get()
-          .pipe(Effect.mapError(unavailable))
-        if (headRow === undefined) return
         const owner = leadOwnerOf(input.owner)
-        const currentBase = yield* base(input)
-        if (!(yield* clients.of(owner).inProcess)) {
-          yield* queueRulesWrite({
-            ...input,
-            versionId: headRow.versionId,
-            base: currentBase,
-          }).pipe(Effect.mapError(unavailable))
-          return
-        }
-        yield* write({
-          ...input,
-          versionId: headRow.versionId,
-          base: currentBase,
-        }).pipe(
-          Effect.catchIf(
-            (failed) => failed.code === "base_changed",
-            () =>
-              base(input).pipe(
-                Effect.flatMap((freshBase) =>
-                  write({
-                    ...input,
-                    versionId: headRow.versionId,
-                    base: freshBase,
-                  }),
-                ),
+        const client = clients.of(owner)
+        const key = leadSpaceRulesKey(input.spaceId)
+        const reply = yield* client
+          .read({ keys: [key] })
+          .pipe(Effect.mapError(unavailable))
+        if (reply.outcome !== "read")
+          return yield* Effect.fail(unavailable(reply.message))
+        const held = reply.objects.find((object) => object.key === key)
+        const prior = held?.version
+          ? yield* Schema.decodeUnknownEffect(LeadSpaceRulesValueSchema)(
+              held.value,
+            ).pipe(Effect.mapError(unavailable))
+          : null
+        let versionId = prior?.versionId
+        if (!versionId) {
+          const headRow = yield* database.db
+            .select({ versionId: outerSpaceFolderHeads.versionId })
+            .from(outerSpaceFolders)
+            .innerJoin(
+              outerSpaceFolderHeads,
+              eq(outerSpaceFolderHeads.folderId, outerSpaceFolders.folderId),
+            )
+            .where(
+              and(
+                eq(outerSpaceFolders.spaceId, input.spaceId),
+                eq(outerSpaceFolders.role, "space_folder"),
+                eq(outerSpaceFolders.status, "active"),
               ),
-          ),
-          Effect.asVoid,
-        )
+            )
+            .get()
+            .pipe(Effect.mapError(unavailable))
+
+          if (!headRow) return yield* Effect.void
+          versionId = headRow.versionId
+        }
+        const change = { ...input, versionId, base: held?.version ?? null }
+        const next = yield* rulesValue(change)
+        if (prior && canonicalJson(prior.access) === canonicalJson(next.access))
+          return yield* Effect.void
+        if (!(yield* client.inProcess))
+          return yield* queueRulesWrite(change).pipe(
+            Effect.mapError(unavailable),
+          )
+        return yield* write(change).pipe(Effect.asVoid)
       })
+    const syncCurrent: SpaceRulesObjectsApi["syncCurrent"] = (input) =>
+      refreshMembership(input).pipe(
+        Effect.catchIf(
+          (failed) => failed.code === "base_changed",
+          () => refreshMembership(input),
+        ),
+      )
     return SpaceRulesObjects.of({ base, write, writeAfterCommit, syncCurrent })
   }),
 )

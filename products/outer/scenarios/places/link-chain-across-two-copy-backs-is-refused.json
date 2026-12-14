@@ -82,11 +82,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": "all",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": "all",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -121,6 +128,44 @@
           "expect": {
             "length": 1
           }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "pe-task"
+            }
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"place\": \"apple-virtualization-linux\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"folder\": \"folder/\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"made\": true"
+          }
         }
       ]
     },
@@ -133,10 +178,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "mkdir -p folder/p/q/r/s && ln -s ../../../.. folder/p/q/r/s/b && echo chain-a-$((6*7))",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "mkdir -p folder/p/q/r/s && ln -s ../../../.. folder/p/q/r/s/b && echo chain-a-$((6*7))",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -182,10 +231,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "ln -s b/../../../.. folder/p/q/r/s/a && echo chain-b-$((6*7))",
-              "place": "apple-virtualization-linux"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "ln -s b/../../../.. folder/p/q/r/s/a && echo chain-b-$((6*7))",
+                "place": "apple-virtualization-linux"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -231,10 +284,14 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "ls -l folder/p/q/r/s/; (cd -P folder/p/q/r/s/a 2>&1 && pwd && ls | head -20); echo looked-$((6*7))",
-              "place": "local-computer-sandboxed"
+              "source": "export default async function main(input) { return place(input.place).run(input.command) }",
+              "input": {
+                "command": "ls -l folder/p/q/r/s/; (cd -P folder/p/q/r/s/a 2>&1 && pwd && ls | head -20); echo looked-$((6*7))",
+                "place": "local-computer-sandboxed"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -286,24 +343,44 @@
         "select": "/data/items",
         "filter": {
           "pointer": "/name",
-          "equals": "bash"
+          "equals": "program_run"
         }
       },
       "assert": [
         {
+          "pointer": "",
+          "expect": {
+            "length": 4
+          }
+        },
+        {
           "pointer": "/1/outputs/result",
+          "expect": {
+            "contains": "\"stdout\": \"chain-a-42\\n\""
+          }
+        },
+        {
+          "pointer": "/2/outputs/result",
+          "expect": { "contains": "\"stdout\": \"chain-b-42\\n\"" }
+        },
+        {
+          "pointer": "/2/outputs/result",
           "expect": {
             "contains": "Symbolic link p/q/r/s/a resolves outside its tree root. Nothing the place changed was taken back."
           }
         },
         {
-          "pointer": "/2/outputs/result",
+          "pointer": "/3/outputs/result",
           "expect": {
             "contains": "folder/p/q/r/s/a: No such file or directory"
           }
+        },
+        {
+          "pointer": "/3/outputs/result",
+          "expect": { "contains": "looked-42\\n\"" }
         }
       ],
-      "retain": "/2/outputs/summary"
+      "retain": "/3/outputs/summary"
     },
     {
       "id": "pe-end",

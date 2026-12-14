@@ -29,8 +29,7 @@ export function grantedToolRefs(
 
 export const MCP_SERVERS_SECTION_ID = "mcp.servers"
 
-const MCP_SERVERS_OPENING =
-  "Attached MCP servers, each by the exact server id to use when an MCP callable asks for a serverId, with how many tools it has. When their tools are not among your own tools, find them with ToolSearch if you have it, or search for and call them inside your code mode program:"
+const MCP_SERVERS_OPENING = "MCP server IDs and tool counts"
 
 function mcpServerLine(
   serverId: string,
@@ -38,7 +37,7 @@ function mcpServerLine(
 ) {
   const named =
     server.name === serverId ? serverId : `${serverId} (${server.name})`
-  return `- ${named}: ${server.tools} ${server.tools === 1 ? "tool" : "tools"}`
+  return `- ${named}: ${server.tools}`
 }
 
 function webOffLine(
@@ -47,7 +46,7 @@ function webOffLine(
 ) {
   const named =
     server.name === serverId ? serverId : `${serverId} (${server.name})`
-  return `- ${named}: none of its ${server.tools} ${server.tools === 1 ? "tool is" : "tools are"} offered to this Task, since ${server.tools === 1 ? "it reaches" : "they reach"} the web and web access is off in the place this Task works in; the person can turn web access on for that place in the Space's settings, and the Task's next turn then has ${server.tools === 1 ? "it" : "them"}.`
+  return `- ${named}: ${server.tools} unavailable (web access off for this place in Space settings)`
 }
 
 function mcpServersOf(tools: ReadonlyArray<ModelToolDefinition>) {
@@ -90,7 +89,7 @@ export function mcpServerSections(
   return [
     {
       contributionId: MCP_SERVERS_SECTION_ID,
-      version: "4",
+      version: "5",
       content: [
         MCP_SERVERS_OPENING,
         ...lines

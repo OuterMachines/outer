@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "delegation",
-    "shows": "Two roots created in another Space in one create_task call by the Space's conversation, the second depending on the first: the second has no Attempt and no model request while the first runs, and starts once the first settles; the conversation that created them is woken by each as it settles, is told each result once, and ends its turn each time",
+    "shows": "A Space conversation creates two roots in another Space with one tools.tasks.create call. The second depends on the first and makes no Attempt or model request until the first settles. The conversation wakes once for each result and ends each turn.",
     "step": "execution-core 4A",
     "redOnMainBefore": "step 4A stage B"
   },
@@ -226,34 +226,41 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "key": "or-pair",
-              "space": {
-                "$binding": "ds-dock"
-              },
-              "roots": true,
-              "nodes": [
-                {
-                  "key": "first",
-                  "resultsTo": "creator",
-                  "goal": {
-                    "statement": "Produce the first result.",
-                    "details": null
-                  },
-                  "place": "local-computer-sandboxed"
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "or-pair",
+                "space": {
+                  "$binding": "ds-dock"
                 },
-                {
-                  "key": "second",
-                  "resultsTo": "creator",
-                  "goal": {
-                    "statement": "Use the first result after it settles.",
-                    "details": null
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "first",
+                    "resultsTo": "creator",
+                    "goal": {
+                      "statement": "Produce the first result.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed"
                   },
-                  "place": "local-computer-sandboxed",
-                  "dependsOn": ["first"]
-                }
-              ]
+                  {
+                    "key": "second",
+                    "resultsTo": "creator",
+                    "goal": {
+                      "statement": "Use the first result after it settles.",
+                      "details": null
+                    },
+                    "place": "local-computer-sandboxed",
+                    "dependsOn": ["first"]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

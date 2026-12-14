@@ -1,3 +1,22 @@
+import {
+  JobCommandResultSchema,
+  JobResourceMinimumsSchema,
+} from "@outer/gate/contracts/space-resources/job-peer"
+import { ExecutionSurfaceResourceQuantitiesSchema } from "@outer/gate/contracts/execution-surface-placement"
+import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
+import { TaskFolderNameSchema } from "@outer/gate/contracts/space-folders"
+import {
+  DeclaredJobRequirementsSchema,
+  FolderByteRangeSchema,
+  FolderFilePageSchema,
+  TaskFileStageSchema,
+  TaskFileFinishSchema,
+  TaskFileResultSchema,
+  FolderReadFileSchema,
+  FolderFileTargetSchema,
+  FolderPublishFileSchema,
+  SpaceResourceFailureSchema,
+} from "@outer/gate/contracts/space-resources"
 export { NativeInputAnswerSchema } from "@outer/gate/contracts/native-input"
 export type { NativeInputAnswer } from "@outer/gate/contracts/native-input"
 import {
@@ -519,6 +538,9 @@ export type RunnerRpcRequestPayloadByMethod = {
   "host.place.call": PlaceCallRequest
   "host.place.list": RunnerPlaceListPayload
   "host.turn.request": RunnerTurnRequestPayload
+  "host.job.invoke": RunnerJobPayload
+  "host.program.catalog": null
+  "host.task.wait": typeof RunnerChildWaitSchema.Type
   "host.command": RunnerCommandPayload
   "host.native_input.request": RunnerNativeInputRequest
   "host.permission.authorize": RunnerPermissionAuthorizePayload
@@ -555,6 +577,9 @@ export type RunnerRpcResponseResultByMethod = {
   "host.place.call": PlaceCallResult
   "host.place.list": RunnerPlaceListResult
   "host.turn.request": RunnerTurnRequestResult
+  "host.job.invoke": RunnerJobResult
+  "host.program.catalog": typeof RunnerWithdrawnToolsSchema.Type
+  "host.task.wait": typeof RunnerChildOutcomeSchema.Type
   "host.command": RunnerCommandResult
   "host.native_input.request": NativeInputAnswer
   "host.permission.authorize": RunnerPermissionAuthorizeResult
@@ -673,6 +698,17 @@ export type RunnerCommandPayload = Schema.Schema.Type<
   typeof RunnerCommandPayloadSchema
 >
 
+export const RunnerWithdrawnToolsSchema = Schema.Array(NonEmptyString)
+export const RunnerChildWaitSchema = Schema.NonEmptyArray(NonEmptyString).check(
+  Schema.isMaxLength(64),
+)
+export const RunnerChildOutcomeSchema = Schema.NullOr(
+  Schema.Struct({
+    taskId: NonEmptyString,
+    outcome: Schema.Literals(["succeeded", "failed", "canceled"]),
+    recordedAt: NonEmptyString,
+  }),
+)
 export const RunnerCommandResultSchema = Schema.Union([
   Schema.Struct({
     ok: Schema.Literal(true),
@@ -688,12 +724,369 @@ export type RunnerCommandResult = Schema.Schema.Type<
   typeof RunnerCommandResultSchema
 >
 
-export const RunnerPlaceListPayloadSchema = Schema.Struct({})
+export const ProgramCommandSchema = Schema.Struct({
+  command: Schema.NonEmptyArray(
+    Schema.String.check(
+      Schema.isMaxLength(16384),
+      Schema.isPattern(/^[^\0]*$/u),
+    ),
+  ).check(
+    Schema.isMaxLength(256),
+    Schema.makeFilter((argv) =>
+      /^[a-zA-Z0-9_][a-zA-Z0-9._+-]{0,127}$/u.test(argv[0]) &&
+      argv.join("\0").length <= 32768
+        ? undefined
+        : "Expected an executable basename and bounded arguments.",
+    ),
+  ),
+  require: Schema.optionalKey(DeclaredJobRequirementsSchema.fields.require),
+})
+export type ProgramCommand = Schema.Schema.Type<typeof ProgramCommandSchema>
+const jobPath = FolderFileTargetSchema.fields.path
+const fileMode = Schema.optionalKey(Schema.Literals(["versioned", "volume"]))
+const aliasFile = Schema.Struct({
+  mode: fileMode,
+  alias: TaskFolderNameSchema,
+  path: jobPath,
+})
+const files = Schema.Record(jobPath, aliasFile).check(
+  Schema.makeFilter((value) =>
+    Object.keys(value).length <= 128
+      ? undefined
+      : "A job accepts at most 128 files.",
+  ),
+)
+const markedFiles = Schema.Record(
+  jobPath,
+  Schema.Struct({
+    ...aliasFile.fields,
+    expected: Schema.optionalKey(FolderPublishFileSchema.fields.expected),
+  }),
+).check(
+  Schema.makeFilter((value) =>
+    Object.keys(value).length <= 128
+      ? undefined
+      : "A job accepts at most 128 outputs.",
+  ),
+)
+const jobId = DeclaredJobRequirementsSchema.fields.operationId
+export const ProgramJobCommandSchema = Schema.Struct({
+  ...ProgramCommandSchema.fields,
+  resources: Schema.optionalKey(JobResourceMinimumsSchema),
+  inputs: Schema.optionalKey(files),
+  outputs: Schema.optionalKey(markedFiles),
+  prefer: Schema.optionalKey(DeclaredJobRequirementsSchema.fields.prefer),
+  placement: Schema.optionalKey(DeclaredJobRequirementsSchema.fields.placement),
+})
+export type ProgramJobCommand = typeof ProgramJobCommandSchema.Type
+const pageBytes = 12 * 1024
+const position = FolderByteRangeSchema.fields.offset
+const readRevision = FolderReadFileSchema.fields.revision
+const programFolderRead = Schema.Struct({
+  kind: Schema.Literal("folder_read"),
+  ...aliasFile.fields,
+  revision: Schema.optionalKey(readRevision),
+  offset: Schema.optionalKey(position),
+  length: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: pageBytes })),
+  ),
+}).check(
+  Schema.makeFilter((input) =>
+    input.offset === undefined ||
+    input.offset === 0 ||
+    input.revision !== undefined
+      ? undefined
+      : "Supply the revision returned by the first page.",
+  ),
+)
+export const ProgramFolderListSchema = Schema.Struct({
+  kind: Schema.Literal("folder_list"),
+  mode: fileMode,
+  alias: TaskFolderNameSchema,
+  path: Schema.optionalKey(jobPath),
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
+  ),
+  cursor: Schema.optionalKey(jobId),
+})
+
+export const ProgramVolumeListSchema = Schema.Struct({
+  limit: ProgramFolderListSchema.fields.limit,
+  cursor: ProgramFolderListSchema.fields.cursor,
+})
+export const ProgramVolumeListingSchema = Schema.Struct({
+  aliases: Schema.Array(TaskFolderNameSchema).check(Schema.isMaxLength(64)),
+  nextCursor: Schema.optionalKey(jobId),
+})
+export const ProgramVolumeDetailsSchema = Schema.Struct({
+  alias: TaskFolderNameSchema,
+  writer: ComputerIdSchema,
+  generation: Schema.Int.check(Schema.isGreaterThan(0)),
+  replicas: Schema.Array(ComputerIdSchema),
+})
+export const ProgramFolderStageSchema = Schema.Struct({
+  ...TaskFileStageSchema.fields,
+  mode: fileMode,
+})
+export const ProgramFolderFinishSchema = Schema.Struct({
+  ...TaskFileFinishSchema.fields,
+  mode: fileMode,
+})
+export const ProgramFolderListingSchema = FolderFilePageSchema
+export const ProgramFolderFileSchema = TaskFileResultSchema
+const placeOptions = {
+  require: ProgramCommandSchema.fields.require,
+  prefer: ProgramJobCommandSchema.fields.prefer,
+  resources: ProgramJobCommandSchema.fields.resources,
+}
+export const ProgramPlaceSelectorSchema = Schema.Union([
+  jobId,
+  DeclaredJobRequirementsSchema.fields.placement.members[1].fields.place,
+  Schema.Struct({ gpu: Schema.optionalKey(Schema.Boolean), ...placeOptions }),
+])
+export type ProgramPlaceSelector = typeof ProgramPlaceSelectorSchema.Type
+const runFields = {
+  selector: Schema.optionalKey(ProgramPlaceSelectorSchema),
+  command: Schema.Union([
+    Schema.NonEmptyString.check(
+      Schema.isMaxLength(32768),
+      Schema.isPattern(/^[^\0]*$/u),
+      Schema.isPattern(/\S/u),
+    ),
+    ProgramCommandSchema.fields.command,
+  ]),
+  ...placeOptions,
+}
+export const ProgramWorkspaceSelectionSchema = Schema.Struct({
+  kind: Schema.Literal("select_workspace"),
+  workspaceKey: jobId,
+  ...runFields,
+})
+export const ProgramSandboxRunSchema = Schema.Struct({
+  kind: Schema.Literal("run"),
+  ...runFields,
+  inputs: ProgramJobCommandSchema.fields.inputs,
+  outputs: ProgramJobCommandSchema.fields.outputs,
+})
+export const ProgramWorkItemSchema = Schema.Union([
+  Schema.Struct({
+    receiptId: jobId,
+    state: jobId,
+    independent: Schema.optionalKey(Schema.Boolean),
+    resources: Schema.optionalKey(ExecutionSurfaceResourceQuantitiesSchema),
+    computerId: Schema.optionalKey(ComputerIdSchema),
+    placeId: Schema.optionalKey(jobId),
+    attemptId: Schema.optionalKey(jobId),
+    error: Schema.optionalKey(SpaceResourceFailureSchema),
+  }),
+  Schema.Struct({ taskId: jobId, state: jobId }),
+])
+export type ProgramWorkItem = typeof ProgramWorkItemSchema.Type
+export const ProgramWorkPageSchema = Schema.Struct({
+  work: Schema.Array(ProgramWorkItemSchema).check(Schema.isMaxLength(64)),
+  nextCursor: Schema.optionalKey(jobId),
+})
+export const ProgramJobInputSchema = Schema.Union([
+  programFolderRead,
+  Schema.Struct({
+    kind: Schema.Literal("availability"),
+    name: Schema.String.check(
+      Schema.isPattern(/^[a-zA-Z0-9_][a-zA-Z0-9._+-]{0,127}$/u),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["lookup", "wait", "cancel"]),
+    receiptId: jobId,
+  }),
+  ProgramFolderListSchema,
+  ProgramFolderStageSchema,
+  ProgramFolderFinishSchema,
+  Schema.Struct({
+    kind: Schema.Literal("volume_list"),
+    ...ProgramVolumeListSchema.fields,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("volume_describe"),
+    alias: TaskFolderNameSchema,
+  }),
+  ProgramWorkspaceSelectionSchema,
+  ProgramSandboxRunSchema,
+  Schema.Struct({
+    kind: Schema.Literal("list"),
+    cursor: ProgramFolderListSchema.fields.cursor,
+    limit: ProgramFolderListSchema.fields.limit,
+  }),
+  Schema.Struct({ kind: Schema.Literal("cancel_child"), taskId: jobId }),
+  Schema.Struct({
+    kind: Schema.Literal("select_account"),
+    accountAlias: jobId,
+    callableAddress: Schema.NonEmptyString.check(Schema.isMaxLength(2048)),
+  }),
+])
+export type ProgramJobInput = typeof ProgramJobInputSchema.Type
+export const isProgramResourceRead = Schema.is(
+  Schema.Struct({
+    kind: Schema.Literals([
+      "folder_read",
+      "folder_list",
+      "volume_list",
+      "volume_describe",
+    ]),
+  }),
+)
+const scopeToken = Schema.NonEmptyString.check(Schema.isMaxLength(16384))
+export const RunnerJobPayloadSchema = Schema.Struct({
+  callId: jobId,
+  resourceScope: Schema.optionalKey(scopeToken),
+  executionId: jobId,
+  input: ProgramJobInputSchema,
+})
+export type RunnerJobPayload = typeof RunnerJobPayloadSchema.Type
+export const RunnerJobResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    page: Schema.Struct({
+      revision: readRevision,
+      bytes: position,
+      offset: position,
+      contentBase64: Schema.String.check(
+        Schema.isMaxLength((4 * pageBytes) / 3),
+      ),
+      nextOffset: Schema.optionalKey(position),
+    }),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    executable: Schema.Literals(["present", "absent", "unknown"]),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    error: SpaceResourceFailureSchema,
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    receiptId: jobId,
+    computerId: jobId,
+    placeId: jobId,
+    revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    state: Schema.Literals([
+      "unconfirmed",
+      "admitted",
+      "running",
+      "cancel_pending",
+      "canceled",
+      "completed",
+      "failed",
+      "needs_review",
+    ]),
+    independent: Schema.Boolean,
+    resources: Schema.optionalKey(ExecutionSurfaceResourceQuantitiesSchema),
+    stdout: Schema.optionalKey(JobCommandResultSchema.fields.stdout),
+    stderr: Schema.optionalKey(JobCommandResultSchema.fields.stderr),
+    exitCode: Schema.optionalKey(JobCommandResultSchema.fields.exitCode),
+    stdoutTruncated: Schema.optionalKey(Schema.Boolean),
+    stderrTruncated: Schema.optionalKey(Schema.Boolean),
+    error: Schema.optionalKey(
+      Schema.Union([
+        ...SpaceResourceFailureSchema.members,
+        Schema.TaggedStruct("SpaceResourceFailure", {
+          message: SpaceResourceFailureSchema.members[0].fields.message,
+          code: Schema.Literals(["command_failed", "interrupted"]),
+          next: Schema.Literal("stop"),
+        }),
+      ]),
+    ),
+    outputs: Schema.Record(
+      jobPath,
+      Schema.Struct({
+        status: Schema.Literals(["staged", "committed", "merged"]),
+        versionId: Schema.optionalKey(jobId),
+        stageId: Schema.optionalKey(TaskFileResultSchema.fields.stageId),
+        alias: Schema.optionalKey(TaskFolderNameSchema),
+        path: Schema.optionalKey(jobPath),
+        expected: Schema.optionalKey(FolderPublishFileSchema.fields.expected),
+      }),
+    ),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    listing: ProgramFolderListingSchema,
+  }),
+  Schema.Struct({ ok: Schema.Literal(true), file: ProgramFolderFileSchema }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    volumes: ProgramVolumeListingSchema,
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    volume: ProgramVolumeDetailsSchema,
+  }),
+  Schema.Struct({ ok: Schema.Literal(true), place: NonEmptyString }),
+  Schema.Struct({ ok: Schema.Literal(true), taskId: jobId }),
+  Schema.Struct({ ok: Schema.Literal(true), ...ProgramWorkPageSchema.fields }),
+  Schema.Struct({ ok: Schema.Literal(true), accountId: jobId }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    kind: Schema.Literal("selected_space_account"),
+  }),
+])
+export type RunnerJobResult = typeof RunnerJobResultSchema.Type
+
+export const ELIGIBLE_JOB_PLACE = "eligible_job_place"
+type UnplacedJob = Extract<RunnerJobResult, { ok: false }> & {
+  readonly error: {
+    readonly code: "unavailable"
+    readonly missingRequirement: typeof ELIGIBLE_JOB_PLACE
+  }
+}
+const isJobReply = Schema.is(RunnerJobResultSchema)
+export function isUnplacedJob(reply: unknown): reply is UnplacedJob {
+  return (
+    isJobReply(reply) &&
+    !reply.ok &&
+    reply.error.code === "unavailable" &&
+    reply.error.missingRequirement === ELIGIBLE_JOB_PLACE
+  )
+}
+
+export const RunnerPlaceListPayloadSchema = Schema.Struct({
+  scope: Schema.optionalKey(
+    Schema.Struct({
+      executionId: jobId,
+      frozen: Schema.optionalKey(scopeToken),
+    }),
+  ),
+  resources: Schema.optionalKey(Schema.Literal(true)),
+  compute: Schema.optionalKey(
+    Schema.Struct({ place: NonEmptyString, ...ProgramCommandSchema.fields }),
+  ),
+})
 export type RunnerPlaceListPayload = Schema.Schema.Type<
   typeof RunnerPlaceListPayloadSchema
 >
 
 export const RunnerPlaceListResultSchema = Schema.Struct({
+  scope: Schema.optionalKey(scopeToken),
+  resources: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        alias: TaskFolderNameSchema,
+        mode: Schema.Literals(["versioned", "volume"]),
+        ceiling: Schema.Literals(["read_only", "read_write"]),
+        actions: Schema.Array(
+          Schema.Literals(["list", "read", "stage", "merge", "publish"]),
+        ),
+      }),
+    ),
+  ),
+  planned: Schema.optionalKey(
+    Schema.Struct({
+      offerId: NonEmptyString,
+      computerId: NonEmptyString,
+      planFingerprint: NonEmptyString,
+      executable: Schema.Literals(["present", "absent", "unknown"]),
+    }),
+  ),
   places: Schema.Array(
     Schema.Struct({
       placeId: NonEmptyString,
@@ -1132,6 +1525,9 @@ export const RunnerRpcRequestPayloadSchemaByMethod: RunnerRpcRequestPayloadSchem
     "host.place.call": PlaceCallRequestSchema,
     "host.place.list": RunnerPlaceListPayloadSchema,
     "host.turn.request": RunnerTurnRequestPayloadSchema,
+    "host.job.invoke": RunnerJobPayloadSchema,
+    "host.program.catalog": Schema.Null,
+    "host.task.wait": RunnerChildWaitSchema,
     "host.command": RunnerCommandPayloadSchema,
     "host.native_input.request": RunnerNativeInputRequestSchema,
     "host.permission.authorize": RunnerPermissionAuthorizePayloadSchema,
@@ -1178,6 +1574,9 @@ export const RunnerRpcResponseResultSchemaByMethod: RunnerRpcResponseResultSchem
     "host.place.call": PlaceCallResultSchema,
     "host.place.list": RunnerPlaceListResultSchema,
     "host.turn.request": RunnerTurnRequestResultSchema,
+    "host.job.invoke": RunnerJobResultSchema,
+    "host.program.catalog": RunnerWithdrawnToolsSchema,
+    "host.task.wait": RunnerChildOutcomeSchema,
     "host.command": RunnerCommandResultSchema,
     "host.native_input.request": NativeInputAnswerSchema,
     "host.permission.authorize": RunnerPermissionAuthorizeResultSchema,

@@ -99,9 +99,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; mkdir -p temporary/vb-repo && cd temporary/vb-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; mkdir -p temporary/vb-repo && cd temporary/vb-repo && echo one > a.txt && git init -q -b main . && git config user.name person && git config user.email person@example.invalid && git add -A && git commit -qm seed && echo made=$(pwd -P)=here"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -272,10 +276,14 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "checkout",
-              "folders": ["vb-repo"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["vb-repo"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -300,7 +308,10 @@
         "match": {
           "messageIncludes": [
             "[vb-task]",
-            "Checked out vb-repo/ in local-computer-sandboxed: a working copy of your own branch"
+            "status: completed",
+            "\"place\": \"local-computer-sandboxed\"",
+            "\"folder\": \"vb-repo/\"",
+            "\"made\": true"
           ]
         },
         "timeoutMs": 20000
@@ -324,11 +335,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "vb-repo/a.txt",
-              "text": "changed\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "vb-repo/a.txt",
+                "text": "changed\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -353,7 +368,11 @@
         "match": {
           "messageIncludes": [
             "[vb-task]",
-            "vb-repo/a.txt in your own working copy of vb-repo/"
+            "status: completed",
+            "\"path\": \"vb-repo/a.txt\"",
+            "\"action\": \"write\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 8"
           ]
         },
         "timeoutMs": 10000
@@ -377,11 +396,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "write",
-              "path": "vb-repo/mine.txt",
-              "text": "mine\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "vb-repo/mine.txt",
+                "text": "mine\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -406,7 +429,11 @@
         "match": {
           "messageIncludes": [
             "[vb-task]",
-            "Made vb-repo/mine.txt in your own working copy of vb-repo/"
+            "status: completed",
+            "\"path\": \"vb-repo/mine.txt\"",
+            "\"action\": \"write\"",
+            "\"checkedOut\": true",
+            "\"bytes\": 5"
           ]
         },
         "timeoutMs": 10000
@@ -430,11 +457,15 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "restore",
-              "to": "base",
-              "paths": ["vb-repo/a.txt"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "restore",
+                "to": "base",
+                "paths": ["vb-repo/a.txt"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -459,8 +490,10 @@
         "match": {
           "messageIncludes": [
             "[vb-task]",
-            "vb-repo: took back vb-repo/a.txt to the base.",
-            "What it replaced is kept as v1 of your branch"
+            "status: completed",
+            "\"saved\": \"v1\"",
+            "\"folder\": \"vb-repo\"",
+            "\"a.txt\""
           ]
         },
         "timeoutMs": 10000
@@ -524,9 +557,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd vb-repo; echo shown=$(git status --short | grep -c . | tr -d ' '); git status --short; cd ..; echo looked"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd vb-repo; echo shown=$(git status --short | grep -c . | tr -d ' '); git status --short; cd ..; echo looked"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -572,9 +609,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "versions"
+              "source": "export default async function main(input) { const { versions } = await tools.files.task(input); return { order: versions.map(v => v.name + ' ' + v.kind).join(', '), versions } }",
+              "input": {
+                "action": "versions"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -597,7 +638,11 @@
           "$binding": "vb-task"
         },
         "match": {
-          "messageIncludes": ["[vb-task]", "v1 what a restore replaced"]
+          "messageIncludes": [
+            "[vb-task]",
+            "status: completed",
+            "\"order\": \"v1 before_restore"
+          ]
         },
         "timeoutMs": 10000
       },
@@ -620,9 +665,13 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": "mcp__outer__program_run",
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -647,7 +696,9 @@
         "match": {
           "messageIncludes": [
             "[vb-task]",
-            "Merged your changes into vb-repo as "
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"vb-repo\""
           ]
         },
         "timeoutMs": 10000
@@ -712,9 +763,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "exec 2>&1; cd temporary/vb-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "exec 2>&1; cd temporary/vb-repo; echo holds=$(cat a.txt)+$(cat mine.txt); cd ../.."
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

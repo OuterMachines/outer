@@ -12,6 +12,7 @@ import {
   TERMINALS_MIRROR_SOURCE,
   updatePublicMirror,
   VISOR_MIRROR_SOURCE,
+  VOLUME_MIRROR_SOURCE,
 } from "#outer-public-mirror"
 import {
   readCryoRepository,
@@ -21,11 +22,12 @@ import {
   readReleaseRepository,
   readTerminalsRepository,
   readVisorRepository,
+  readVolumeRepository,
 } from "#outer-release-repository"
 import * as BunServices from "@outer/utils/bun-services"
 
 const USAGE =
-  "Usage: bun run mirror:preview [-- --plugins | --flauxde | --terminals | --holo | --cryo | --visor] [--list] [--ref <revision>] [--compare] [--to <empty folder>]"
+  "Usage: bun run mirror:preview [-- --plugins | --flauxde | --terminals | --holo | --cryo | --visor | --volume] [--list] [--ref <revision>] [--compare] [--to <empty folder>]"
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -45,6 +47,7 @@ const program = Effect.gen(function* () {
           holo: { type: "boolean" },
           cryo: { type: "boolean" },
           visor: { type: "boolean" },
+          volume: { type: "boolean" },
           to: { type: "string" },
         },
       }),
@@ -67,37 +70,43 @@ const program = Effect.gen(function* () {
   const holo = parsed.values.holo === true
   const cryo = parsed.values.cryo === true
   const visor = parsed.values.visor === true
+  const volume = parsed.values.volume === true
   const compare = parsed.values.compare === true
   if (
-    [plugins, flauxde, terminals, holo, cryo, visor].filter(Boolean).length > 1
+    [plugins, flauxde, terminals, holo, cryo, visor, volume].filter(Boolean)
+      .length > 1
   )
     yield* Effect.fail(new Error(USAGE))
-  const source = visor
-    ? VISOR_MIRROR_SOURCE
-    : cryo
-      ? CRYO_MIRROR_SOURCE
-      : flauxde
-        ? FLAUXDE_MIRROR_SOURCE
-        : terminals
-          ? TERMINALS_MIRROR_SOURCE
-          : holo
-            ? HOLO_MIRROR_SOURCE
-            : plugins
-              ? PLUGINS_MIRROR_SOURCE
-              : OUTER_MIRROR_SOURCE
-  const repository = visor
-    ? readVisorRepository(repoRoot)
-    : cryo
-      ? readCryoRepository(repoRoot)
-      : flauxde
-        ? readFlauxdeRepository(repoRoot)
-        : terminals
-          ? readTerminalsRepository(repoRoot)
-          : holo
-            ? readHoloRepository(repoRoot)
-            : plugins
-              ? readPluginRepository(repoRoot)
-              : readReleaseRepository(repoRoot)
+  const source = volume
+    ? VOLUME_MIRROR_SOURCE
+    : visor
+      ? VISOR_MIRROR_SOURCE
+      : cryo
+        ? CRYO_MIRROR_SOURCE
+        : flauxde
+          ? FLAUXDE_MIRROR_SOURCE
+          : terminals
+            ? TERMINALS_MIRROR_SOURCE
+            : holo
+              ? HOLO_MIRROR_SOURCE
+              : plugins
+                ? PLUGINS_MIRROR_SOURCE
+                : OUTER_MIRROR_SOURCE
+  const repository = volume
+    ? readVolumeRepository(repoRoot)
+    : visor
+      ? readVisorRepository(repoRoot)
+      : cryo
+        ? readCryoRepository(repoRoot)
+        : flauxde
+          ? readFlauxdeRepository(repoRoot)
+          : terminals
+            ? readTerminalsRepository(repoRoot)
+            : holo
+              ? readHoloRepository(repoRoot)
+              : plugins
+                ? readPluginRepository(repoRoot)
+                : readReleaseRepository(repoRoot)
   const destination = compare ? publicMirrorDestination(repository) : undefined
   const snapshot = yield* updatePublicMirror({
     repoRoot,

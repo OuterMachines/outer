@@ -94,11 +94,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/held.txt",
-              "text": "held-before-hand-over\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/held.txt",
+                "text": "held-before-hand-over\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -123,8 +130,10 @@
         "match": {
           "messageIncludes": [
             "[ho-held]",
-            "folder/held.txt on your own branch of folder/",
-            "No file was copied"
+            "status: completed",
+            "\"action\": \"write\"",
+            "\"path\": \"folder/held.txt\"",
+            "\"checkedOut\": false"
           ]
         },
         "timeoutMs": 10000
@@ -270,10 +279,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "checkout",
-              "folders": ["folder"]
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "checkout",
+                "folders": ["folder"]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -298,8 +314,9 @@
         "match": {
           "messageIncludes": [
             "[ho-copy]",
-            "Checked out folder/ in ",
-            "a working copy of your own branch of the Space's folder as it is now."
+            "status: completed",
+            "\"folder\": \"folder/\"",
+            "\"made\": true"
           ]
         },
         "timeoutMs": 20000
@@ -323,11 +340,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "write",
-              "path": "folder/copied.txt",
-              "text": "copied-before-hand-over\n"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "write",
+                "path": "folder/copied.txt",
+                "text": "copied-before-hand-over\n"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -352,7 +376,10 @@
         "match": {
           "messageIncludes": [
             "[ho-copy]",
-            "Made folder/copied.txt in your own working copy of folder/"
+            "status: completed",
+            "\"action\": \"write\"",
+            "\"path\": \"folder/copied.txt\"",
+            "\"checkedOut\": true"
           ]
         },
         "timeoutMs": 10000
@@ -645,10 +672,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "read",
-              "path": "folder/held.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/held.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -673,7 +707,9 @@
         "match": {
           "messageIncludes": [
             "[ho-held]",
-            "folder/held.txt, lines 1",
+            "status: completed",
+            "\"path\": \"folder/held.txt\"",
+            "\"firstLine\": 1",
             "held-before-hand-over"
           ]
         },
@@ -704,9 +740,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -729,7 +772,12 @@
           "$binding": "ho-held"
         },
         "match": {
-          "messageIncludes": ["[ho-held]", "Merged your changes into folder."]
+          "messageIncludes": [
+            "[ho-held]",
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 30000
       },
@@ -881,10 +929,17 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "read",
-              "path": "folder/copied.txt"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/copied.txt"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -909,7 +964,9 @@
         "match": {
           "messageIncludes": [
             "[ho-copy]",
-            "folder/copied.txt, lines 1",
+            "status: completed",
+            "\"path\": \"folder/copied.txt\"",
+            "\"firstLine\": 1",
             "copied-before-hand-over"
           ]
         },
@@ -940,9 +997,16 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "merge"
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "merge"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -965,7 +1029,12 @@
           "$binding": "ho-copy"
         },
         "match": {
-          "messageIncludes": ["[ho-copy]", "Merged your changes into folder."]
+          "messageIncludes": [
+            "[ho-copy]",
+            "status: completed",
+            "\"outcome\": \"merged\"",
+            "\"folder\": \"folder\""
+          ]
         },
         "timeoutMs": 30000
       },
@@ -1186,11 +1255,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "read",
-              "path": "folder/held.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/held.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -1236,11 +1312,18 @@
         },
         "actions": [
           {
-            "tool": "task_files",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "action": "read",
-              "path": "folder/copied.txt",
-              "origin": true
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": "folder/copied.txt",
+                "origin": true
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

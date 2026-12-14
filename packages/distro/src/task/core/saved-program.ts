@@ -1,3 +1,11 @@
+import { checkInstalledWorkflow } from "#outer/spaces/workflow-requirements"
+import { WORKFLOW_MODULE_PREFIX } from "@outer/services/execution-surface/runtime"
+import {
+  programGraphLoader,
+  invalidProgramSource,
+  ProgramSourceError,
+} from "@outer/services/execution-surface/program-graph"
+import ts from "typescript"
 import {
   SpaceFolderIdSchema,
   SpaceFolderVersionIdSchema,
@@ -105,12 +113,19 @@ function savedProgramVersion(input: {
         ...spaceFolder,
         path: savedProgramPath(input.executor.saved),
         place: "the Space folder",
+        templateSpace: view,
       }
     const spaceCopy = spacePluginFilePath(
       pluginId,
       `${input.executor.saved}.js`,
     )
-    if ((yield* readFolderFile({ ...spaceFolder, path: spaceCopy })) !== null)
+    if (
+      (yield* readFolderFile({ ...spaceFolder, path: spaceCopy })) !== null ||
+      (yield* readFolderFile({
+        ...spaceFolder,
+        path: spaceCopy.slice(0, -3) + ".ts",
+      })) !== null
+    )
       return { ...spaceFolder, path: spaceCopy, place: "the Space folder" }
     const root = yield* pluginCopyRoot({
       spaceId: input.spaceId,
@@ -142,23 +157,102 @@ export function readSavedProgram(input: {
       personId: input.personId,
       executor: input.executor,
     })
-    const file =
+    const read = (path: string) =>
       located.root !== undefined
-        ? yield* readCopyFile({ root: located.root, path: located.path })
-        : yield* readFolderFile(located)
-    if (file === null)
+        ? readCopyFile({ root: located.root, path })
+        : readFolderFile({ ...located, path })
+    const typedPath = located.path.slice(0, -3) + ".ts"
+    const legacy = yield* read(located.path)
+    const typed = yield* read(typedPath)
+    if (legacy && typed)
+      return yield* new SavedProgramUnavailable({
+        code: "saved_program_unreadable",
+        message:
+          "Both .ts and .js define the saved workflow " +
+          name +
+          ". Keep one entrypoint.",
+      })
+    if (!legacy && !typed)
       return yield* new SavedProgramUnavailable({
         code: "saved_program_unknown",
-        message: `saved_program_unknown: ${located.place} has no saved workflow ${located.path}.`,
+        message:
+          "saved_program_unknown: " +
+          located.place +
+          " has no saved workflow " +
+          name +
+          " (.ts or .js).",
       })
+    const entry = "folder/" + typedPath
+    const capture = captureWorkflowModules(entry, (path) =>
+      path === entry
+        ? Effect.succeed(typed)
+        : read(path.slice("folder/".length)),
+    )
+    const modules = legacy ? undefined : yield* capture
+    if ("templateSpace" in located && located.templateSpace && input.personId)
+      yield* checkInstalledWorkflow({
+        personId: input.personId,
+        current: located.templateSpace,
+        saved: name,
+        modules,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SavedProgramUnavailable({
+              code: "saved_program_unreadable",
+              message:
+                "The saved workflow " +
+                name +
+                " or its required resources changed. Review the workflow and Folder bindings in this Space before running it.",
+              cause,
+            }),
+        ),
+      )
+    const source = legacy
+      ? legacy.content
+      : WORKFLOW_MODULE_PREFIX + JSON.stringify(modules)
     const program: TaskProgram = {
       kind: "program",
       language: "code_mode",
-      source: file.content,
+      source,
       saved: name,
     }
     return input.executor.plugin === undefined
       ? program
       : { ...program, plugin: input.executor.plugin }
   }).pipe(Effect.mapError(unreadable(name)))
+}
+
+const loadGraph = programGraphLoader(ts)
+export function captureWorkflowModules<E, R>(
+  entry: string,
+  read: (
+    path: string,
+  ) => Effect.Effect<{ readonly content: string } | null, E, R>,
+) {
+  return loadGraph(
+    { file: entry },
+    (path) =>
+      Effect.gen(function* () {
+        const file = yield* read(path)
+        if (!file) return yield* invalidProgramSource("Missing module " + path)
+        return file.content
+      }),
+    true,
+  ).pipe(
+    Effect.map(({ files }) => ({
+      entry,
+      files: Object.fromEntries(
+        Array.from(files, ([path, file]) => [path, file.source]),
+      ),
+    })),
+    Effect.mapError((error) =>
+      error instanceof ProgramSourceError
+        ? new SavedProgramUnavailable({
+            code: "saved_program_unreadable",
+            message: error.description,
+          })
+        : error,
+    ),
+  )
 }

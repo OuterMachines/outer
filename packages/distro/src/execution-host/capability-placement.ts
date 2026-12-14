@@ -19,6 +19,9 @@ import {
   type ExecutionSurfacePlacementPolicy,
   type ExecutionSurfaceRankingCriterion,
 } from "@outer/gate/contracts"
+import type { DeclaredJobRequest } from "@outer/gate/contracts/space-resources"
+import type { DeclaredJobPeerReply } from "@outer/gate/contracts/space-resources/job-peer"
+import type { ProgramJobCommand } from "@outer/services/sandbox/runner"
 import type { TaskPlaceChoice } from "@outer/gate/contracts/place"
 import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
 import {
@@ -255,7 +258,13 @@ type SelectionNeed = OfferNeed & {
   readonly room?: (offer: ExecutionSurfaceOffer) => number | null
 }
 
+type ShortlistNeed = Omit<SelectionNeed, "binding"> & {
+  readonly lawFrontierDigest: string
+  readonly binding: OfferNeed["binding"]
+}
+
 type AttemptNeed =
+  | (ShortlistNeed & { readonly stage: "shortlist" })
   | (OfferNeed & { readonly stage: "launch" })
   | (SelectionNeed & { readonly stage: "select" })
 
@@ -342,8 +351,12 @@ function offerRefusals(offer: ExecutionSurfaceOffer, need: AttemptNeed) {
       observed: string,
     ) => failures.push(missing(offer.offerId, code, required, observed))
     if (
-      !offerHostsPlace(offer, need) ||
       (need.stage === "select" &&
+        need.placement.coLocate === true &&
+        offer.targetComputer.computerId !==
+          need.binding.taskSeat.holderComputer.computerId) ||
+      !offerHostsPlace(offer, need) ||
+      (need.stage !== "launch" &&
         !servesPlacement(offer, need.placement.packet))
     ) {
       reject(
@@ -353,8 +366,12 @@ function offerRefusals(offer: ExecutionSurfaceOffer, need: AttemptNeed) {
       )
       return failures
     }
-    if (need.stage === "select") {
+    if (need.stage !== "launch") {
       const { decidedAt } = need
+      const law =
+        need.stage === "select"
+          ? need.binding.taskSeat.lawFrontier.lawFrontierDigest
+          : need.lawFrontierDigest
       if (offer.issuedAt > decidedAt)
         reject("offer_not_yet_issued", `<=${decidedAt}`, offer.issuedAt)
       if (offer.capacity.observedAt > decidedAt)
@@ -365,15 +382,8 @@ function offerRefusals(offer: ExecutionSurfaceOffer, need: AttemptNeed) {
         )
       if (offer.expiresAt <= decidedAt)
         reject("offer_expired", `>${decidedAt}`, offer.expiresAt)
-      if (
-        offer.lawFrontierDigest !==
-        need.binding.taskSeat.lawFrontier.lawFrontierDigest
-      )
-        reject(
-          "seat_frontier_mismatch",
-          need.binding.taskSeat.lawFrontier.lawFrontierDigest,
-          offer.lawFrontierDigest,
-        )
+      if (offer.lawFrontierDigest !== law)
+        reject("seat_frontier_mismatch", law, offer.lawFrontierDigest)
       const sized = spaceVmSizeAttemptCapacity({
         vmSize: need.vmSize ?? null,
         confinementClass: offer.profile.confinementClass,
@@ -490,7 +500,7 @@ function offerRefusals(offer: ExecutionSurfaceOffer, need: AttemptNeed) {
         `workspace:${need.workspace.workspaceIsolationOwner}`,
         `workspace:${offer.profile.supportedWorkspaceIsolationOwners.join(",")}`,
       )
-    if (need.stage !== "select") return failures
+    if (need.stage === "launch") return failures
     const { decidedAt, costs } = need
     for (const requiredPack of binding.runtimePackRequirementPlan
       ?.requirements ?? []) {
@@ -596,41 +606,139 @@ function rankingValue(
   }
 }
 
-function compareOffers(
-  left: ExecutionSurfaceOffer,
-  right: ExecutionSurfaceOffer,
-  binding: PlacementBinding,
-  policy: ExecutionSurfacePlacementPolicy,
-  preferredOfferGroups: ReadonlyArray<ReadonlyArray<string>> = [],
+function firstOffer<T>(
+  offers: ReadonlyArray<T>,
+  rank: (
+    offer: T,
+    index: number,
+  ) => {
+    readonly criteria: ReadonlyArray<number | bigint>
+    readonly id: string
+    readonly generation: number
+  },
 ) {
-  const preferenceRank = (offer: ExecutionSurfaceOffer) => {
-    const index = preferredOfferGroups.findIndex((group) =>
-      group.includes(offer.offerId),
-    )
-    return index < 0 ? preferredOfferGroups.length : index
+  return offers
+    .map((offer, index) => ({ offer, ...rank(offer, index) }))
+    .sort((left, right) => {
+      for (const [index, value] of left.criteria.entries()) {
+        const other = right.criteria[index]!
+        if (value < other) return -1
+        if (value > other) return 1
+      }
+      return (
+        compareCanonicalText(left.id, right.id) ||
+        left.generation - right.generation
+      )
+    })[0]?.offer
+}
+
+type JobCandidate = {
+  readonly target: DeclaredJobRequest["executor"]
+  readonly place: {
+    readonly name: string
+    readonly gpu?:
+      | { readonly device: string; readonly name: string }
+      | undefined
   }
-  const hostPreference = preferenceRank(left) - preferenceRank(right)
-  if (hostPreference !== 0) return hostPreference
-  for (const criterion of policy.ranking) {
-    const difference =
-      rankingValue(criterion, left, binding) -
-      rankingValue(criterion, right, binding)
-    if (difference !== 0) return difference
-  }
-  return (
-    compareCanonicalText(left.offerId, right.offerId) ||
-    left.generation - right.generation
+  readonly offered: Extract<DeclaredJobPeerReply, { kind: "offer" }>
+}
+
+type JobPlacement = {
+  readonly stage: "declared_job"
+  readonly offers: ReadonlyArray<JobCandidate | null>
+  readonly binding: ExecutionSurfaceAttemptBinding
+  readonly command: Pick<
+    ProgramJobCommand,
+    "placement" | "require" | "prefer" | "resources"
+  >
+  readonly ordered: boolean
+  readonly pinnedBytes: bigint
+  readonly localBytes: ReadonlyMap<string, bigint>
+}
+
+function chooseJob(input: JobPlacement) {
+  const { command, binding } = input
+  const pin =
+    command.placement?.kind === "pinned" ? command.placement.place : undefined
+  const required = command.require?.accelerator
+  const missing = new Set<"absent" | "unknown">()
+  const eligible = input.offers.filter(
+    (candidate): candidate is JobCandidate => {
+      if (!candidate) return false
+      const { target, place, offered } = candidate
+      if (
+        (pin &&
+          (pin.computerId !== target.computerId ||
+            pin.placeId !== target.placeId)) ||
+        offered.availableSlots < 1 ||
+        offered.resources.cpuMillis < (command.resources?.cpuMillis ?? 0) ||
+        offered.resources.memoryBytes < (command.resources?.memoryBytes ?? 0) ||
+        BigInt(offered.resources.storageBytes) < input.pinnedBytes ||
+        (required &&
+          (!offered.accelerator || place.gpu?.device !== required.device))
+      )
+        return false
+      if (
+        offered.executable === "absent" ||
+        (offered.executable === "unknown" && !pin)
+      ) {
+        missing.add(offered.executable)
+        return false
+      }
+      return true
+    },
+  )
+  const selected = firstOffer(
+    eligible,
+    ({ target, place, offered }, index) => ({
+      criteria: [
+        input.ordered ? index : 0,
+        command.prefer?.accelerator === "gpu" &&
+        offered.accelerator &&
+        place.gpu
+          ? 0
+          : 1,
+        -(input.localBytes.get(target.computerId) ?? 0n),
+        target.computerId === binding.taskSeat.holderComputer.computerId
+          ? 0
+          : 1,
+      ],
+      id: sharedCanonicalJson(target),
+      generation: 0,
+    }),
+  )
+  return { selected, missing }
+}
+
+export function shortlistCapabilityPlacement(
+  offer: ExecutionSurfaceOffer,
+  need: ShortlistNeed,
+) {
+  return offerRefusals(offer, { ...need, stage: "shortlist" }).pipe(
+    Effect.map((missing) => missing.length === 0),
   )
 }
 
+type SurfacePlacement = Omit<SelectionNeed, "costs" | "placeRequirements"> & {
+  readonly offers: ReadonlyArray<ExecutionSurfaceOffer>
+  readonly policy: ExecutionSurfacePlacementPolicy
+  readonly preferredOfferGroups?: ReadonlyArray<ReadonlyArray<string>>
+  readonly pinnedPlaceDeclared?: boolean
+}
+
 export function planCapabilityPlacement(
-  input: Omit<SelectionNeed, "costs" | "placeRequirements"> & {
-    readonly offers: ReadonlyArray<ExecutionSurfaceOffer>
-    readonly policy: ExecutionSurfacePlacementPolicy
-    readonly preferredOfferGroups?: ReadonlyArray<ReadonlyArray<string>>
-    readonly pinnedPlaceDeclared?: boolean
-  },
+  input: JobPlacement,
+): ReturnType<typeof chooseJob>
+export function planCapabilityPlacement(
+  input: SurfacePlacement,
+): ReturnType<typeof chooseSurface>
+export function planCapabilityPlacement(
+  input: SurfacePlacement | JobPlacement,
 ) {
+  return "stage" in input ? chooseJob(input) : chooseSurface(input)
+}
+
+function chooseSurface(input: SurfacePlacement) {
   return Effect.gen(function* () {
     const consideredOfferIds = ordered(
       input.offers.map(({ offerId }) => offerId),
@@ -711,15 +819,20 @@ export function planCapabilityPlacement(
       : evaluated
           .filter(({ failures: offerFailures }) => offerFailures.length === 0)
           .map(({ offer }) => offer)
-          .sort((left, right) =>
-            compareOffers(
-              left,
-              right,
-              input.binding,
-              input.policy,
-              input.preferredOfferGroups,
-            ),
-          )
+    const groups = input.preferredOfferGroups ?? []
+    const selected = firstOffer(eligible, (offer) => {
+      const group = groups.findIndex((ids) => ids.includes(offer.offerId))
+      return {
+        criteria: [
+          group < 0 ? groups.length : group,
+          ...input.policy.ranking.map((criterion) =>
+            rankingValue(criterion, offer, input.binding),
+          ),
+        ],
+        id: offer.offerId,
+        generation: offer.generation,
+      }
+    })
     const shared = {
       schemaVersion: EXECUTION_SURFACE_PLACEMENT_SCHEMA_VERSION,
       bindingContentAddress: input.binding.bindingContentAddress,
@@ -727,7 +840,7 @@ export function planCapabilityPlacement(
       consideredOfferIds,
       decidedAt: input.decidedAt,
     }
-    if (eligible.length === 0) {
+    if (!selected) {
       const body = {
         ...shared,
         kind: "missing_predicates" as const,
@@ -754,7 +867,6 @@ export function planCapabilityPlacement(
         }),
       )
     }
-    const selected = eligible[0]!
     const body = {
       ...shared,
       kind: "selected_offer" as const,

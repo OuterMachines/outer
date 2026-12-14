@@ -286,10 +286,14 @@
               "pointer": "/outer/checkout/actions/0/tool"
             },
             "input": {
-              "action": "read",
-              "path": {
-                "$binding": "mi-skill-path"
-              }
+              "source": "export default async function main(input) { return tools.files.task(input) }",
+              "input": {
+                "action": "read",
+                "path": {
+                  "$binding": "mi-skill-path"
+                }
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

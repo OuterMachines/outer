@@ -1,5 +1,10 @@
 import { useAction, useResource } from "@outer/constellation/react-dom"
-import type { FolderFileEntry } from "@outer/gate/contracts/space-folders"
+import { forgetAttachedBlob } from "#internal/attachment-blobs"
+import { type FolderCopy, folderCopyReview } from "#internal/folder-copies"
+import {
+  FOLDER_FILE_MAX_READ_BYTES,
+  type FolderFileEntry,
+} from "@outer/gate/contracts/space-folders"
 import {
   Button,
   FolderExplorer,
@@ -32,6 +37,7 @@ import {
   saveAttachmentToExplorerFolder,
   type DroppedExplorerFile,
 } from "#internal/folder-explorer-store"
+import type { SharedChatFileItem } from "#internal/shared-chat-files"
 import type { SpaceThreadAttachment } from "#internal/space-thread-contract"
 
 export interface ExplorerFolderTarget {
@@ -40,15 +46,6 @@ export interface ExplorerFolderTarget {
   readonly handle?: string | undefined
   readonly kind: string
   readonly writable: boolean
-}
-
-export interface SharedChatFileItem {
-  readonly id: string
-  readonly attachment: SpaceThreadAttachment
-  readonly fromSelf: boolean
-  readonly sentAt?: string | undefined
-  readonly messageTaskId?: string | undefined
-  readonly originLabel?: string | undefined
 }
 
 const CODE_EXTENSIONS = new Set([
@@ -108,7 +105,7 @@ export function fileVisualFor(input: {
   if (office === "xlsx") return { icon: "grid", tone: "positive" }
   const ext = input.name.split(".").at(-1)?.toLowerCase() ?? ""
   if (ext === "pdf" || input.mediaType === "application/pdf")
-    return { icon: "file", tone: "accent" }
+    return { icon: "file", tone: "default" }
   if (
     input.mediaType?.startsWith("image/") === true ||
     input.mediaType?.startsWith("video/") === true ||
@@ -118,6 +115,9 @@ export function fileVisualFor(input: {
   if (CODE_EXTENSIONS.has(ext)) return { icon: "code", tone: "default" }
   return { icon: "file", tone: "default" }
 }
+
+const modifiedTime = (entry: FolderFileEntry) =>
+  entry.modifiedAt === undefined ? 0 : Date.parse(entry.modifiedAt)
 
 const baseNameOf = (path: string) => {
   const index = path.lastIndexOf("/")
@@ -205,22 +205,6 @@ function buildLoadedAttachment(input: {
   return attachment
 }
 
-type FolderCopy = {
-  readonly folderId: string
-  readonly label: string
-  readonly reviewVersion?: string
-  readonly pendingFrom?: string
-  readonly pendingVersion?: string
-}
-
-const copyTime = (timestamp: string) =>
-  new Date(timestamp).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  })
-
 export function OuterFolderContentsExplorer({
   variant,
   rootLabel,
@@ -232,18 +216,18 @@ export function OuterFolderContentsExplorer({
   onOpenFile,
 }: {
   readonly variant: "compact" | "full"
-  readonly rootLabel: string
+  readonly rootLabel?: string | undefined
   readonly folder: ExplorerFolderTarget
   readonly externalQuery?: string | undefined
   readonly taskTitles?: ReadonlyMap<string, string> | undefined
-  readonly onBackToRoot: () => void
+  readonly onBackToRoot?: (() => void) | undefined
   readonly onOpenFolderSettings?: (() => void) | undefined
   readonly onOpenFile: (
     file: {
       readonly path: string
       readonly attachment: SpaceThreadAttachment
       readonly producerTaskId?: string | undefined
-      readonly modifiedAt: string
+      readonly modifiedAt?: string | undefined
     },
     element?: HTMLElement,
   ) => void
@@ -290,7 +274,10 @@ export function OuterFolderContentsExplorer({
     listedState.status === "ready" || listedState.status === "refreshing"
       ? listedState.value
       : undefined
-  const writable = copy === undefined && (listed?.writable ?? folder.writable)
+  const writable =
+    folder.kind !== "Volume" &&
+    copy === undefined &&
+    (listed?.writable ?? folder.writable)
 
   const mutate = useAction(FolderFilesMutateAction)
   const readFile = useAction(FolderFileReadAction)
@@ -364,7 +351,7 @@ export function OuterFolderContentsExplorer({
                 triggerDownload(value.src, handled.entry.name)
                 if (value.src.startsWith("blob:")) {
                   setTimeout(() => {
-                    URL.revokeObjectURL(value.src)
+                    forgetAttachedBlob(value.src)
                   }, 60_000)
                 }
               } else {
@@ -412,6 +399,10 @@ export function OuterFolderContentsExplorer({
     mode: "preview" | "download",
     element?: HTMLElement,
   ) => {
+    if (entry.sizeBytes > FOLDER_FILE_MAX_READ_BYTES) {
+      setNotice(`${entry.name} is over 64 MB, so it can't be opened here.`)
+      return
+    }
     setPendingRead({
       before: readFile.state.latest,
       mode,
@@ -423,7 +414,9 @@ export function OuterFolderContentsExplorer({
 
   const segments = currentPath === "" ? [] : currentPath.split("/")
   const breadcrumbs: ReadonlyArray<FolderExplorerBreadcrumb> = [
-    { id: "root", label: rootLabel, canDrop: false },
+    ...(rootLabel === undefined
+      ? []
+      : [{ id: "root", label: rootLabel, canDrop: false }]),
     { id: `folder:${folder.id}`, label: folder.name, canDrop: writable },
     ...segments.map((segment, index) => ({
       id: `seg:${segments.slice(0, index + 1).join("/")}`,
@@ -432,6 +425,7 @@ export function OuterFolderContentsExplorer({
     })),
   ]
 
+  const rootOffset = rootLabel === undefined ? 1 : 0
   const navigateBreadcrumb = (index: number) => {
     setQuery("")
     setCreating(undefined)
@@ -439,7 +433,7 @@ export function OuterFolderContentsExplorer({
     setConfirmingDelete(undefined)
     setNotice(undefined)
     if (index <= 0) {
-      onBackToRoot()
+      onBackToRoot?.()
       return
     }
     if (index === 1) {
@@ -457,7 +451,7 @@ export function OuterFolderContentsExplorer({
     } else if (sortField === "size") {
       cmp = left.sizeBytes - right.sizeBytes
     } else {
-      cmp = Date.parse(left.modifiedAt) - Date.parse(right.modifiedAt)
+      cmp = modifiedTime(left) - modifiedTime(right)
     }
     return sortDirection === "asc" ? cmp : -cmp
   })
@@ -521,9 +515,9 @@ export function OuterFolderContentsExplorer({
     const destination =
       target.kind === "entry"
         ? target.entryId
-        : target.index <= 1
+        : target.index + rootOffset <= 1
           ? ""
-          : segments.slice(0, target.index - 1).join("/")
+          : segments.slice(0, target.index + rootOffset - 1).join("/")
     runMutation(
       { kind: "move", path: sourcePath, targetDir: destination },
       `Moved ${baseNameOf(sourcePath)} to ${destination === "" ? folder.name : baseNameOf(destination)}.`,
@@ -537,7 +531,7 @@ export function OuterFolderContentsExplorer({
         ? undefined
         : fileKindOf({ name: node.name, mediaType: node.mediaType })
       const visual = isDir
-        ? { icon: "folder-filled" as const, tone: "accent" as const }
+        ? { icon: "folder" as const, tone: "default" as const }
         : fileVisualFor({
             name: node.name,
             mediaType: node.mediaType,
@@ -586,7 +580,7 @@ export function OuterFolderContentsExplorer({
         detail: detailParts.join(" · "),
         kindLabel: isDir ? "Folder" : (badge ?? "File"),
         sizeLabel,
-        modifiedLabel,
+        modifiedLabel: modifiedLabel || "—",
         canDropInto: isDir && writable,
         draggable: writable,
         menu: [
@@ -672,43 +666,12 @@ export function OuterFolderContentsExplorer({
     currentPath === "" ? folder.name : `${folder.name} / ${currentPath}`
 
   const offlineComputer = listed?.offlineComputer
-  const copies: FolderCopy[] = []
-  for (const conflict of listed?.conflicts ?? []) {
-    const at = copyTime(conflict.savedAt)
-    copies.push(
-      {
-        folderId: folder.id,
-        label: `Saved here · ${at}`,
-        reviewVersion: conflict.savedVersion,
-      },
-      {
-        folderId: folder.id,
-        label: `Accepted by host · ${conflict.acceptedVersion.slice(-6)}`,
-        reviewVersion: conflict.acceptedVersion,
-      },
-    )
-  }
-  for (const pending of listed?.pendingVersions ?? []) {
-    copies.push({
-      folderId: folder.id,
-      label: `Waiting for sync · Computer …${pending.writer.slice(-6)} · ${copyTime(pending.createdAt)}`,
-      pendingFrom: pending.writer,
-      pendingVersion: pending.versionId,
-    })
-  }
+  const { copies, reviewNote } = folderCopyReview(folder.id, listed, copy)
   const chooseCopy = (next: FolderCopy | undefined) => {
     navigateBreadcrumb(1)
     setSelected(next)
     setRefreshKey((value) => value + 1)
   }
-  const reviewNote =
-    copy !== undefined
-      ? `${copy.label} · Read-only. Download files to keep a copy.`
-      : (listed?.conflicts?.length ?? 0) > 0
-        ? "Conflicting edits were kept. Review both copies before making changes."
-        : copies.length > 0
-          ? "Another computer has changes waiting to sync. Review copies to see them."
-          : undefined
 
   return (
     <>
@@ -744,7 +707,9 @@ export function OuterFolderContentsExplorer({
         <FolderExplorer
           variant={variant}
           breadcrumbs={breadcrumbs}
-          onNavigateBreadcrumb={navigateBreadcrumb}
+          onNavigateBreadcrumb={(index) =>
+            navigateBreadcrumb(index + rootOffset)
+          }
           entries={entries}
           query={query}
           onQueryChange={setQuery}
@@ -947,10 +912,15 @@ export function OuterFolderContentsExplorer({
                     }
                   : {
                       icon: "folder",
-                      title: "This folder is empty",
+                      title:
+                        folder.kind === "Volume" && currentPath === ""
+                          ? "This Volume is empty"
+                          : "This folder is empty",
                       description: writable
                         ? "Drop files here or use + to create a folder or upload."
-                        : "No files in this folder yet.",
+                        : folder.kind === "Volume"
+                          ? "No files have been published to this Volume yet."
+                          : "No files in this folder yet.",
                     }
           }
           onOpenEntry={(entry, element) => {

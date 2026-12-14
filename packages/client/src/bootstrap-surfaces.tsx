@@ -1,3 +1,4 @@
+import { VolumeMoveAction } from "#internal/volume-move"
 import {
   ComputerSetupChangeAction,
   ComputerSetupPasswordAction,
@@ -20,6 +21,7 @@ import {
   CreateAction,
   ChooseCreationFolderAction,
   UploadFolderAction,
+  FolderAccessAction,
   FolderAttachAction,
   FolderAuthoritySetAction,
   FolderFileReadAction,
@@ -128,6 +130,7 @@ import {
   SpaceThreadTaskEndWaitAction,
   SpaceThreadMoreTasksAction,
   SpaceServedPortOpenAction,
+  SpaceServedPortResolveAction,
   SpaceThreadOpenTasksAction,
   SpaceThreadMentionTasksAction,
   SpaceThreadThreadOpenedAction,
@@ -257,6 +260,7 @@ export const OuterClientRootSurface: SurfaceDefinition<
     { readonly id: typeof FolderAttachAction.id },
     { readonly id: typeof FolderRemoveAction.id },
     { readonly id: typeof FolderRenameAction.id },
+    { readonly id: typeof VolumeMoveAction.id },
     { readonly id: typeof FolderMirrorInspectAction.id },
     { readonly id: typeof FolderMirrorBindAction.id },
     { readonly id: typeof FolderFileReadAction.id },
@@ -304,6 +308,7 @@ export const OuterClientRootSurface: SurfaceDefinition<
     { id: FolderAttachAction.id },
     { id: FolderRemoveAction.id },
     { id: FolderRenameAction.id },
+    { id: VolumeMoveAction.id },
     { id: FolderMirrorInspectAction.id },
     { id: FolderMirrorBindAction.id },
     { id: FolderFileReadAction.id },
@@ -419,6 +424,7 @@ export const OuterSpaceThreadSurface: SurfaceDefinition<
     { readonly id: typeof ChooseCreationFolderAction.id },
     { readonly id: typeof DictationTranscribeAction.id },
     { readonly id: typeof SpaceServedPortOpenAction.id },
+    { readonly id: typeof SpaceServedPortResolveAction.id },
   ],
   SurfaceSemanticDescriptor<typeof SemanticObservationSchema>,
   readonly [
@@ -480,6 +486,7 @@ export const OuterSpaceThreadSurface: SurfaceDefinition<
     { id: ChooseCreationFolderAction.id },
     { id: DictationTranscribeAction.id },
     { id: SpaceServedPortOpenAction.id },
+    { id: SpaceServedPortResolveAction.id },
   ],
   semantics: { codec: SemanticObservationSchema },
   fixtures: [{ id: SpaceThreadFixtureId, data: SpaceThreadTranscriptSchema }],
@@ -490,6 +497,7 @@ export const OuterSpaceSettingsSurface: SurfaceDefinition<
   typeof OuterSpaceSettingsSurfaceInputSchema,
   readonly [],
   readonly [
+    { readonly id: typeof FolderAccessAction.id },
     { readonly id: typeof SpaceExecutionSettingsAction.id },
     { readonly id: typeof SpaceExecutionSettingsRefreshAction.id },
     { readonly id: typeof SpacePlaceAdministratorPasswordAction.id },
@@ -515,6 +523,7 @@ export const OuterSpaceSettingsSurface: SurfaceDefinition<
   input: OuterSpaceSettingsSurfaceInputSchema,
   requiredCapabilities: [],
   actions: [
+    { id: FolderAccessAction.id },
     { id: SpaceExecutionSettingsAction.id },
     { id: SpaceExecutionSettingsRefreshAction.id },
     { id: SpacePlaceAdministratorPasswordAction.id },

@@ -43,6 +43,7 @@
         "forwarded-question-wakes-child-while-grandchild-runs",
         "message-delivers-settled-child-while-sibling-runs",
         "child-asking-a-question-wakes-its-parent",
+        "child-draft-config-cannot-self-settle-open-form",
         "plugin-enabled-while-a-question-waits-is-ready",
         "key-looking-setup-script-is-kept",
         "open-socket-hears-space-changes-across-a-restart",
@@ -53,7 +54,9 @@
         "attached-folder-merges-after-attach",
         "task-cannot-attach-a-place-through-module-mutations",
         "review-that-cannot-run-ends-denied",
-        "reviewers-missing-folder-is-its-own-error"
+        "reviewers-missing-folder-is-its-own-error",
+        "volume-publication-keeps-the-stage-private",
+        "a-read-only-folder-alias-ends-when-detached"
       ]
     },
     "plugin-install": {
@@ -487,6 +490,7 @@
         "canceled-task-attempt-ends-on-peer",
         "turn-journal-reaches-peer",
         "child-on-second-wakes-its-parent-on-first",
+        "automatic-child-placement",
         "sleeping-computer-hands-its-seats-over",
         "task-starts-when-an-unheard-computer-answers",
         "space-deleted-on-second-is-gone-from-first",
@@ -496,6 +500,7 @@
         "lone-computer-keeps-its-schedule",
         "cleanly-stopped-computer-reads-unreachable-after-a-restart",
         "held-and-checked-out-changes-land-after-a-hand-over",
+        "remote-job-receipt-follows-the-task",
         "asleep-place-moves-a-task-with-nothing-there",
         "asleep-place-refuses-a-task-with-its-checkout-there",
         "listener-values-go-with-its-seat",

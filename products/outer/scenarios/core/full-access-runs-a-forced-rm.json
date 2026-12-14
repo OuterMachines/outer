@@ -132,10 +132,11 @@
         "requestId": { "$binding": "fa-write-checked-out" },
         "actions": [
           {
-            "tool": "write",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "path": "folder/fa-target.txt",
-              "content": "x"
+              "source": "export default async function main(input) { return tools.workspace.write(input) }",
+              "input": { "path": "folder/fa-target.txt", "content": "x" },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -182,9 +183,13 @@
         },
         "actions": [
           {
-            "tool": "bash",
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
             "input": {
-              "command": "rm -f folder/fa-target.txt && test ! -e folder/fa-target.txt && echo fa-removed-$((40+2))"
+              "source": "export default async function main(input) { return run(input.command) }",
+              "input": {
+                "command": "rm -f folder/fa-target.txt && test ! -e folder/fa-target.txt && echo fa-removed-$((40+2))"
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -237,22 +242,26 @@
         "select": "/data/items",
         "filter": {
           "pointer": "/name",
-          "equals": "bash"
+          "equals": "program_run"
         }
       },
       "retain": "/0/outputs/result",
       "assert": [
         {
-          "pointer": "/0/kind",
+          "pointer": "/2/kind",
           "expect": {
             "equals": "tool_call"
           }
         },
         {
-          "pointer": "/0/outputs/result",
+          "pointer": "/2/outputs/result",
           "expect": {
             "matches": "fa-removed-42"
           }
+        },
+        {
+          "pointer": "/2/outputs/program/status",
+          "expect": { "equals": "completed" }
         }
       ]
     },

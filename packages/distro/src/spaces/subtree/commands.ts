@@ -235,6 +235,10 @@ import {
 import { conversationRootOf, defaultRootFor } from "#outer/spaces/default-root"
 import { SpaceRulesStore } from "#outer/spaces/space-rules"
 import {
+  savedWorkflowNames,
+  withPreparedWorkflowOperations,
+} from "#outer/spaces/workflow-requirements"
+import {
   admitTaskEffectOperation,
   delegatedTaskConsequence,
   taskEffectAdmissionCommandFingerprint,
@@ -3415,6 +3419,11 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
             }).pipe(withOfferedPlaces(gathered)),
           )
           .pipe(
+            withPreparedWorkflowOperations(
+              actor.personId,
+              input.space.spaceId,
+              savedWorkflowNames(input.proposed.request.trees),
+            ),
             Effect.mapError(
               dependencyFailed("The delegated admission did not commit."),
             ),
@@ -3582,7 +3591,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
               )
           }
           const gathered = yield* gatherOfferedPlaces(taskPlaces.declarations)
-          const admitted = yield* taskCommands.withTaskTransactions(
+          const commit = taskCommands.withTaskTransactions(
             taskIds,
             admitInTarget({
               actor,
@@ -3622,7 +3631,10 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
               authoredFrom: {
                 commandId: payload.commandId,
                 commandDigest,
-                sourceTaskRef: { kind: "task", taskId: payload.source.taskId },
+                sourceTaskRef: {
+                  kind: "task",
+                  taskId: payload.source.taskId,
+                },
               },
               lineage: [
                 {
@@ -3649,6 +3661,13 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
               fileHandoff: payload.fileHandoff,
               forwarded: payload.forwarded,
             }).pipe(withOfferedPlaces(gathered)),
+          )
+          const admitted = yield* commit.pipe(
+            withPreparedWorkflowOperations(
+              actor.personId,
+              space.spaceId,
+              savedWorkflowNames(payload.trees),
+            ),
           )
           return {
             kind: "admitted" as const,
@@ -3834,7 +3853,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
                 return yield* refused(
                   "task_settled",
                   input.mode === "steer_task"
-                    ? `Task ${target.task.taskId} has settled and takes no message. To carry on from it, use create_task with a node's continues.`
+                    ? `Task ${target.task.taskId} has settled and takes no message. To carry on from it, use tools.tasks.create with a node's continues.`
                     : `Task ${target.task.taskId} has already settled.`,
                 )
               if (

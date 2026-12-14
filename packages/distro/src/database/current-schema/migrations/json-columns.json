@@ -690,6 +690,9 @@
             },
             "pinnedAt": {
               "type": "string"
+            },
+            "vm": {
+              "type": "string"
             }
           },
           "additionalProperties": true
@@ -1066,7 +1069,7 @@
     "SavedProgramName": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
-      "description": "A saved workflow program's name: the file .outer/workflows/<name>.js in the Space folder, or in a plugin's Folder."
+      "description": "The name of a saved Code Mode program. Define exactly one .outer/workflows/<name>.ts or .outer/workflows/<name>.js entry in the Space Folder or plugin."
     },
     "TaskCwdEncoded": {
       "type": "string"

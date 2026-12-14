@@ -1,5 +1,8 @@
 import { Effect } from "effect"
-import { makeHostProcessEnvironment } from "@outer/process-environment/host"
+import {
+  gatewayVolumeSettings,
+  makeHostProcessEnvironment,
+} from "@outer/process-environment/host"
 import { spawn } from "@outer/process-environment/native"
 import { type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -334,6 +337,7 @@ export async function createOuterServer(
     LOGNAME: process.env.LOGNAME,
     SHELL: process.env.SHELL,
     TZ: process.env.TZ,
+    ...gatewayVolumeSettings(process.env),
     OUTER_GATEWAY_HOST: hostname,
     OUTER_GATEWAY_PORT: String(port),
     ...options.env,

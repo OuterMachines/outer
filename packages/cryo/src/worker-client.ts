@@ -1,3 +1,4 @@
+import type { CryoModulePlan } from "#cryo/module-plan"
 import type { CryoJsonObject } from "#cryo/json"
 import type { SnapshotHeader } from "#cryo/wasm-engine"
 import type {
@@ -119,6 +120,7 @@ export class CryoWorkerClient {
     options: WorkerClientOptions & {
       readonly maxConsoleBytes?: number
       readonly wasmPath?: string
+      readonly moduleHostSha256?: string
     } = {},
   ): Promise<{
     readonly client: CryoWorkerClient
@@ -126,21 +128,27 @@ export class CryoWorkerClient {
     readonly header: SnapshotHeader
   }> {
     const client = new CryoWorkerClient(options)
-    const res = await client.send(
-      {
-        id: client.nextId++,
-        kind: "initFromBytes",
-        snapshotBytes,
-        maxConsoleBytes: options.maxConsoleBytes,
-        wasmPath: options.wasmPath,
-        interruptSab: client.interruptSab,
-      },
-      false,
-    )
-    if (!res.header) {
-      throw new Error("Cryo worker did not return snapshot header on restore")
+    try {
+      const res = await client.send(
+        {
+          id: client.nextId++,
+          kind: "initFromBytes",
+          snapshotBytes,
+          moduleHostSha256: options.moduleHostSha256,
+          maxConsoleBytes: options.maxConsoleBytes,
+          wasmPath: options.wasmPath,
+          interruptSab: client.interruptSab,
+        },
+        false,
+      )
+      if (!res.header) {
+        throw new Error("Cryo worker did not return snapshot header on restore")
+      }
+      return { client, state: res.state, header: res.header }
+    } catch (error) {
+      client.close()
+      throw error
     }
-    return { client, state: res.state, header: res.header }
   }
 
   private send(
@@ -238,7 +246,10 @@ export class CryoWorkerClient {
     })
   }
 
-  async eval(code: string, filename: string): Promise<WorkerVmState> {
+  async eval(
+    code: string | CryoModulePlan,
+    filename: string,
+  ): Promise<WorkerVmState> {
     const res = await this.send(
       { id: this.nextId++, kind: "eval", code, filename },
       true,

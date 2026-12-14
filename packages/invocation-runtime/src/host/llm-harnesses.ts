@@ -37,6 +37,10 @@ import type { InvocationRuntimeResourceController } from "@outer/invocation-runt
 import type { AttemptModelTransportHost } from "@outer/invocation-runtime/host/invocation-session"
 import type { ModelTransportEndpointScope } from "@outer/invocation-runtime/host/model-transport-endpoint"
 import { makeOuterMcp } from "#runner-host/outer-mcp"
+import {
+  noImagesShown,
+  shownToolResult,
+} from "@outer/invocation-runtime/host/tool-files"
 import type { RunnerHostBridgeApi } from "@outer/invocation-runtime/tools/host-bridge"
 
 type SandboxProcessorExecution = NonNullable<
@@ -163,6 +167,7 @@ function llmPorts(
   const input = host.input()
   const access = harnessModelAccess(execution, identity.executorClass)
   const egress = admission.egress
+  const imagesShown = noImagesShown()
   const ports: ExecutorPorts = {
     log: host.log,
     runtimePacks: makeHarnessRuntimePacks({
@@ -183,6 +188,8 @@ function llmPorts(
     }),
     callTool: () =>
       Promise.reject(unreachable("An llm() session has no Outer tools.")),
+    shownToolResult: (result) =>
+      shownToolResult(result, undefined, imagesShown),
     ...nativeToolAuthority({
       harnessId: identity.harnessId,
       authority: execution.harnessToolAuthority,
@@ -192,7 +199,6 @@ function llmPorts(
       folders: harnessFolderViews(input),
       sourceSpace: input.spaceId,
       workspaceDirectory: host.workspace.primaryDir,
-      ownCodeMode: false,
       approval: harnessApprovalOf(input),
       commandSandbox: {
         platform: process.platform,
@@ -264,7 +270,6 @@ function llmConfiguration(input: {
     route: input.ports.model?.route,
     tools: [],
     nativeTools: [],
-    ownCodeMode: false,
     settings: nativeHarnessSettings(input.execution),
     approval: harnessApprovalOf(input.host.input()),
   }

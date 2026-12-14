@@ -1,4 +1,10 @@
 import { MessageReactInputSchema } from "@outer/gate/contracts/message-send"
+import { OuterTaskToolNames } from "@outer/gate/contracts/task-tools"
+import { TaskVerbRejection } from "#outer/task/errors"
+import {
+  explainedSchemaRefusal,
+  strictDecode,
+} from "#outer/task/composition/schema-refusal"
 import { eq } from "drizzle-orm"
 import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import { canonicalJson } from "@outer/utils/canonical-json"
@@ -58,9 +64,12 @@ export function reactToMessage(
   invocation: TaskPublishedToolInvocationInput,
 ) {
   return Effect.gen(function* () {
-    const args = yield* Schema.decodeUnknownEffect(MessageReactInputSchema)(
+    const args = yield* strictDecode(MessageReactInputSchema)(
       invocation.arguments,
-      { onExcessProperty: "error" },
+    ).pipe(
+      Effect.mapError(
+        explainedSchemaRefusal(OuterTaskToolNames.react, invocation.arguments),
+      ),
     )
     const task = invocation.task
     const toolCallId = toolCallOf(invocation)
@@ -118,9 +127,13 @@ export function reactToMessage(
             target.value.destination.taskId !== destination.taskId))
       )
         return yield* Effect.fail(
-          new Error(
-            "message_unknown: that message is not in this conversation; nothing changed.",
-          ),
+          new TaskVerbRejection({
+            reason: "refused",
+            message:
+              "message_unknown: that message is not in this conversation; nothing changed.",
+            explanation:
+              "message_unknown: that message is not in this conversation; nothing changed.",
+          }),
         )
       messageId = target.entry.entryId
       targetEntryId = target.entry.entryId
@@ -143,9 +156,13 @@ export function reactToMessage(
         )
         if (delivered?.kind !== "delivered")
           return yield* Effect.fail(
-            new Error(
-              "message_not_delivered: that message has not reached the channel yet, so it has no id there to react to; nothing changed.",
-            ),
+            new TaskVerbRejection({
+              reason: "refused",
+              message:
+                "message_not_delivered: that message has not reached the channel yet, so it has no id there to react to; nothing changed.",
+              explanation:
+                "message_not_delivered: that message has not reached the channel yet, so it has no id there to react to; nothing changed.",
+            }),
           )
         messageId = delivered.value.platformMessageId
       }
@@ -164,9 +181,13 @@ export function reactToMessage(
         canonicalJson(previous.value.destination) !== canonicalJson(destination)
       )
         return yield* Effect.fail(
-          new Error(
-            "reaction_call_conflict: this tool call already recorded a different reaction.",
-          ),
+          new TaskVerbRejection({
+            reason: "refused",
+            message:
+              "reaction_call_conflict: this tool call already recorded a different reaction.",
+            explanation:
+              "reaction_call_conflict: this tool call already recorded a different reaction.",
+          }),
         )
       return {
         summary: "The reaction was already applied.",
@@ -181,13 +202,22 @@ export function reactToMessage(
     if (destination.kind === "channel") {
       if (args.messageId === undefined)
         return yield* Effect.fail(
-          new Error(
-            "message_required: name the channel message to react to by the Channel message id shown with it; nothing changed.",
-          ),
+          new TaskVerbRejection({
+            reason: "invalid_arguments",
+            message:
+              "message_required: name the channel message to react to by the Channel message id shown with it; nothing changed.",
+            explanation:
+              "message_required: name the channel message to react to by the Channel message id shown with it; nothing changed.",
+          }),
         )
       if (Option.isNone(deps.providers))
         return yield* Effect.fail(
-          new Error("reaction_unavailable: no channel tools are connected."),
+          new TaskVerbRejection({
+            reason: "refused",
+            message: "reaction_unavailable: no channel tools are connected.",
+            explanation:
+              "reaction_unavailable: no channel tools are connected.",
+          }),
         )
       const providers = deps.providers.value
       const space = yield* deps.messages.database.db
@@ -197,7 +227,11 @@ export function reactToMessage(
         .get()
       if (space === undefined)
         return yield* Effect.fail(
-          new Error("space_unknown: the Task's Space is unavailable."),
+          new TaskVerbRejection({
+            reason: "refused",
+            message: "space_unknown: the Task's Space is unavailable.",
+            explanation: "space_unknown: the Task's Space is unavailable.",
+          }),
         )
       const senders = yield* channelSendersFor({
         database: deps.messages.database,
@@ -231,9 +265,13 @@ export function reactToMessage(
       const selected = available.flat()[0]
       if (selected === undefined)
         return yield* Effect.fail(
-          new Error(
-            "reaction_unsupported: the channel has no connected reaction tool in this Space.",
-          ),
+          new TaskVerbRejection({
+            reason: "refused",
+            message:
+              "reaction_unsupported: the channel has no connected reaction tool in this Space.",
+            explanation:
+              "reaction_unsupported: the channel has no connected reaction tool in this Space.",
+          }),
         )
       const result = yield* providers
         .callTool({

@@ -139,23 +139,30 @@
         },
         "actions": [
           {
-            "tool": "create_task",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "nodes": [
-                {
-                  "key": "child",
-                  "goal": {
-                    "statement": "Hold until told to go, then report.",
-                    "details": null
-                  },
-                  "executor": {
-                    "kind": "program",
-                    "language": "shell",
-                    "source": "if [ -f temporary/wl-go ]; then printf waiting-list-child-done; else printf x > temporary/wl-go; sleep 300; fi"
-                  },
-                  "place": "local-computer-sandboxed"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "child",
+                    "goal": {
+                      "statement": "Hold until told to go, then report.",
+                      "details": null
+                    },
+                    "executor": {
+                      "kind": "program",
+                      "language": "code_mode",
+                      "source": "const result = await run(\"if [ -f temporary/wl-go ]; then printf waiting-list-child-done; else printf x > temporary/wl-go; sleep 300; fi\"); if (result.exitCode !== 0) throw new Error(result.stderr); return result.stdout"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]

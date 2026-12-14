@@ -2,6 +2,12 @@ import * as stylex from "@stylexjs/stylex"
 import { lazy, Suspense, useCallback, useId, useRef, useState } from "react"
 import { Button } from "#components/button/button"
 import { styles as s } from "#components/document-preview/office/office-preview.stylex"
+import { OfficeCommentLayer } from "#components/document-preview/office/office-comment-layer"
+import type {
+  OfficeCommentPicking,
+  OfficeCommentTarget,
+  OfficeCommenting,
+} from "#internal/office-preview/office-comment"
 import { formatOfficeCause } from "#internal/office-preview/office-errors"
 import type {
   OfficeDocumentKind,
@@ -19,6 +25,11 @@ const WordDocumentPreview = lazy(
 const SpreadsheetPreview = lazy(
   () => import("#components/document-preview/office/spreadsheet"),
 )
+
+type SessionTarget = {
+  readonly session: number
+  readonly target: OfficeCommentTarget
+}
 
 type PreparedOffice = {
   readonly kind: OfficeDocumentKind
@@ -80,12 +91,14 @@ export default function OfficeDocumentPreview({
   kind,
   bytes,
   showNotes = false,
+  commenting,
   onDetails,
   onHasNotesChange,
 }: {
   readonly kind: OfficeDocumentKind
   readonly bytes: Uint8Array
   readonly showNotes?: boolean
+  readonly commenting?: OfficeCommenting | undefined
   readonly onDetails?: (details: string) => void
   readonly onHasNotesChange?: (hasNotes: boolean) => void
 }) {
@@ -95,6 +108,31 @@ export default function OfficeDocumentPreview({
   const [error, setError] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<PreparedOffice>()
   const submitPassword = useRef<((password: string) => void) | null>(null)
+  const [hovered, setHovered] = useState<SessionTarget>()
+  const [picked, setPicked] = useState<SessionTarget>()
+
+  const session = commenting?.session
+  const pickedTarget =
+    session !== undefined && picked?.session === session
+      ? picked.target
+      : undefined
+  const hoveredTarget =
+    session !== undefined &&
+    pickedTarget === undefined &&
+    hovered?.session === session
+      ? hovered.target
+      : undefined
+  const picking: OfficeCommentPicking | undefined =
+    session === undefined || pickedTarget !== undefined
+      ? undefined
+      : {
+          onHover: (target) =>
+            setHovered(target === undefined ? undefined : { session, target }),
+          onPick: (target) => {
+            setHovered(undefined)
+            setPicked({ session, target })
+          },
+        }
 
   const handleDetails = useCallback(
     (text: string) => {
@@ -237,12 +275,14 @@ export default function OfficeDocumentPreview({
             <SpreadsheetPreview
               bytes={prepared.bytes}
               view={prepared.view}
+              picking={picking}
               onDetails={handleDetails}
               onError={handleError}
             />
           ) : prepared.kind === "docx" ? (
             <WordDocumentPreview
               bytes={prepared.bytes}
+              picking={picking}
               onDetails={handleDetails}
               onError={handleError}
             />
@@ -250,6 +290,7 @@ export default function OfficeDocumentPreview({
             <PresentationPreview
               bytes={prepared.bytes}
               showNotes={showNotes}
+              picking={picking}
               onHasNotesChange={onHasNotesChange}
               onDetails={handleDetails}
               onError={handleError}
@@ -257,6 +298,17 @@ export default function OfficeDocumentPreview({
           )}
         </Suspense>
       )}
+      {commenting !== undefined && prepared && !error ? (
+        <OfficeCommentLayer
+          hover={hoveredTarget}
+          target={pickedTarget}
+          onSubmit={(target, text) => {
+            setPicked(undefined)
+            commenting.onComment(target.label, text)
+          }}
+          onExit={commenting.onExit}
+        />
+      ) : null}
     </div>
   )
 }

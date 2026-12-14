@@ -1,5 +1,5 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { eq, inArray, notInArray } from "drizzle-orm"
+import { and, eq, inArray, lt, notInArray } from "drizzle-orm"
 import { Effect } from "effect"
 import {
   outerPlaceExecLaunches,
@@ -41,6 +41,49 @@ export const placeRelaysOf = (
     .from(outerPlaceRelays)
     .where(eq(outerPlaceRelays.instanceId, instanceId))
     .all()
+
+const unusedBefore = (
+  database: SqliteGatewayDatabaseService,
+  instanceId: string,
+  before: number,
+) =>
+  and(
+    eq(outerPlaceRelays.instanceId, instanceId),
+    lt(outerPlaceRelays.madeAtMillis, before),
+    notInArray(
+      outerPlaceRelays.relayId,
+      database.db
+        .select({ relayId: outerPlaceRelayLaunches.relayId })
+        .from(outerPlaceRelayLaunches),
+    ),
+  )
+
+export const unusedPlaceRelays = (
+  database: SqliteGatewayDatabaseService,
+  instanceId: string,
+  before: number,
+) =>
+  database.db
+    .select()
+    .from(outerPlaceRelays)
+    .where(unusedBefore(database, instanceId, before))
+    .all()
+
+export const forgetUnusedPlaceRelays = (
+  database: SqliteGatewayDatabaseService,
+  instanceId: string,
+  before: number,
+  ids: string[],
+) =>
+  database.db
+    .delete(outerPlaceRelays)
+    .where(
+      and(
+        unusedBefore(database, instanceId, before),
+        inArray(outerPlaceRelays.relayId, ids),
+      ),
+    )
+    .run()
 
 export const insertPlaceRelayLaunch = (
   database: SqliteGatewayDatabaseService,

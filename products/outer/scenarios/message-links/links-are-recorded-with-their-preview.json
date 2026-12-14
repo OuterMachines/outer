@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "message-links",
-    "shows": "An agent's send_message with links records each link with the message: a served port with its Task and the Task's default place, a web page with no preview and no request to the site while the place's web access is off, and with the page's own title and its og:image stored with the message, readable by its digest, once web access is on, from a site that refuses a request with no User-Agent as Cloudflare does; a port of a Task that is not the person's is refused and nothing is sent"
+    "shows": "An agent calls tools.tasks.sendMessage with links. A served port is recorded with its Task and default Place. With web access off there is no page preview or request to the site. With access on the request carries a User-Agent and the stored preview includes the title and og:image readable by digest. A port linked to another person's Task is refused and nothing is sent."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -117,22 +117,29 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Here are the web-access-off links.",
-              "links": [
-                {
-                  "url": "https://site.test/card"
-                },
-                {
-                  "port": 5173,
-                  "title": "Dev server"
-                },
-                {
-                  "url": "https://site.test/plain",
-                  "title": "Plain page"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Here are the web-access-off links.",
+                "links": [
+                  {
+                    "url": "https://site.test/card"
+                  },
+                  {
+                    "port": 5173,
+                    "title": "Dev server"
+                  },
+                  {
+                    "url": "https://site.test/plain",
+                    "title": "Plain page"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -155,7 +162,13 @@
           "$binding": "mloff-task"
         },
         "match": {
-          "messageIncludes": ["Sent the message"]
+          "messageIncludes": [
+            "\"kind\": \"message_sent\"",
+            "\"replayed\": false",
+            {
+              "$binding": "mloff-task"
+            }
+          ]
         },
         "timeoutMs": 30000
       },
@@ -165,6 +178,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "mloff-task"
+            }
           }
         }
       ]
@@ -393,22 +432,29 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Here are the web-access-on links.",
-              "links": [
-                {
-                  "url": "https://site.test/card"
-                },
-                {
-                  "port": 5173,
-                  "title": "Dev server"
-                },
-                {
-                  "url": "https://site.test/plain",
-                  "title": "Plain page"
-                }
-              ]
+              "source": "export default async function main(input) { return tools.tasks.sendMessage(input) }",
+              "input": {
+                "text": "Here are the web-access-on links.",
+                "links": [
+                  {
+                    "url": "https://site.test/card"
+                  },
+                  {
+                    "port": 5173,
+                    "title": "Dev server"
+                  },
+                  {
+                    "url": "https://site.test/plain",
+                    "title": "Plain page"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -431,7 +477,13 @@
           "$binding": "mlon-task"
         },
         "match": {
-          "messageIncludes": ["Sent the message"]
+          "messageIncludes": [
+            "\"kind\": \"message_sent\"",
+            "\"replayed\": false",
+            {
+              "$binding": "mlon-task"
+            }
+          ]
         },
         "timeoutMs": 30000
       },
@@ -441,6 +493,32 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"kind\": \"message_sent\""
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"replayed\": false"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": {
+              "$binding": "mlon-task"
+            }
           }
         }
       ]
@@ -659,16 +737,23 @@
         },
         "actions": [
           {
-            "tool": "send_message",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "text": "Bad link.",
-              "links": [
-                {
-                  "port": 3000,
-                  "title": "Nope",
-                  "taskId": "task_doesnotexist"
-                }
-              ]
+              "source": "export default async function main(input) { try { return await tools.tasks.sendMessage(input) } catch (error) { return error.message } }",
+              "input": {
+                "text": "Bad link.",
+                "links": [
+                  {
+                    "port": 3000,
+                    "title": "Nope",
+                    "taskId": "task_doesnotexist"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -701,6 +786,18 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "link_task_unknown"
           }
         }
       ]

@@ -180,6 +180,7 @@ const finishedStatus = (status: TaskStatus) =>
 
 export type IndexMember = {
   readonly taskId: string
+  readonly latestTaskId: string
   readonly title: string | undefined
   readonly kind: "child" | "dependency" | "routine"
   readonly status: TaskStatus
@@ -187,6 +188,55 @@ export type IndexMember = {
   readonly orderAt: string
   readonly startedAt: string
   readonly statusLine: string | undefined
+}
+
+type ContinuationRow = IndexedRow & { readonly continues: string }
+
+export function resolveContinuationChains(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly headIds: ReadonlyArray<string>
+}) {
+  return Effect.gen(function* () {
+    const unique = [...new Set(input.headIds)]
+    const chainIdsByHead = new Map<string, Array<string>>(
+      unique.map((head) => [head, [head]]),
+    )
+    const latestByHead = new Map<string, IndexedRow>()
+    if (unique.length === 0) return { chainIdsByHead, latestByHead }
+    const headOf = new Map<string, string>(unique.map((head) => [head, head]))
+    let frontier: ReadonlyArray<string> = unique
+    while (frontier.length > 0) {
+      const rows: ReadonlyArray<ContinuationRow> = yield* input.database.db
+        .select({
+          ...indexedColumns,
+          continues: sql<string>`json_extract(${taskRows.forkTurnsJson}, '$.fromTaskId')`,
+        })
+        .from(taskRows)
+        .where(
+          and(
+            eq(taskRows.taskId, taskRows.rootId),
+            inArray(
+              sql`json_extract(${taskRows.forkTurnsJson}, '$.fromTaskId')`,
+              [...frontier],
+            ),
+            sql`json_extract(${taskRows.definitionJson}, '$.metadata.createdBy') IS NULL`,
+          ),
+        )
+        .orderBy(taskRows.createdAt, taskRows.taskId)
+        .all()
+      const next: Array<string> = []
+      for (const row of rows) {
+        const head = headOf.get(row.continues)
+        if (head === undefined || headOf.has(row.taskId)) continue
+        headOf.set(row.taskId, head)
+        chainIdsByHead.get(head)?.push(row.taskId)
+        latestByHead.set(head, row)
+        next.push(row.taskId)
+      }
+      frontier = next
+    }
+    return { chainIdsByHead, latestByHead }
+  })
 }
 
 export const TASK_GROUP_ORDER: ReadonlyArray<SpaceThreadTaskGroupKey> = [
@@ -278,24 +328,42 @@ export function indexMembers(input: {
             .limit(ROUTINE_RUNS_SHOWN)
             .all()
     const chatThreads = new Set(routineRuns.map((row) => row.taskId))
+    const candidates = new Map<
+      string,
+      { readonly row: IndexedRow; readonly kind: IndexMember["kind"] }
+    >()
+    const collect = (row: IndexedRow, kind: IndexMember["kind"]) => {
+      if (!candidates.has(row.taskId)) candidates.set(row.taskId, { row, kind })
+    }
+    for (const row of children) collect(row, "child")
+    for (const row of detachedBelow) collect(row, "child")
+    for (const row of keptStartedHere) collect(row, "child")
+    for (const row of dependencies) collect(row, "dependency")
+    for (const row of routineRuns) collect(row, "routine")
+    const chains = yield* resolveContinuationChains({
+      database: input.database,
+      headIds: [...candidates.keys()],
+    })
     const members = new Map<string, IndexMember>()
-    const add = (row: IndexedRow, kind: IndexMember["kind"]) => {
-      if (members.has(row.taskId)) return
-      const status = storedVoiceStatus(row)
+    for (const { row, kind } of candidates.values()) {
+      const latest = chains.latestByHead.get(row.taskId) ?? row
+      const chainIds = chains.chainIdsByHead.get(row.taskId) ?? [row.taskId]
+      const reopened = latest.taskId !== row.taskId
+      const status = storedVoiceStatus(latest)
       const finished = finishedStatus(status)
       const working =
         status === "running" || status === "finishing" || status === "watching"
       const waitingOnYou =
         !finished &&
-        row.executorKind === "person" &&
+        latest.executorKind === "person" &&
         input.viewerId !== null &&
-        row.executorPerson === input.viewerId
-      const chatThread = chatThreads.has(row.taskId)
-      const asked = input.asked.has(row.taskId)
+        latest.executorPerson === input.viewerId
+      const chatThread = !reopened && chatThreads.has(row.taskId)
+      const asked = chainIds.some((taskId) => input.asked.has(taskId))
       const answered = chatThread && !working && !waitingOnYou && !asked
       const waiting = waitingOnYou || asked || status === "done"
       const scheduled =
-        !waiting && row.standing && !finished && row.scheduled === 1
+        !waiting && latest.standing && !finished && latest.scheduled === 1
       const group: SpaceThreadTaskGroupKey =
         finished || answered
           ? "completed"
@@ -306,14 +374,17 @@ export function indexMembers(input: {
               : working
                 ? "working"
                 : "idle"
-      const statusLine = row.statusLine?.trim()
+      const orderAt =
+        latest.updatedAt > row.updatedAt ? latest.updatedAt : row.updatedAt
+      const statusLine = latest.statusLine?.trim()
       members.set(row.taskId, {
         taskId: row.taskId,
-        title: row.title ?? undefined,
+        latestTaskId: latest.taskId,
+        title: row.title ?? latest.title ?? undefined,
         kind,
         status,
         group,
-        orderAt: row.updatedAt,
+        orderAt,
         startedAt: row.createdAt,
         statusLine:
           statusLine === undefined || statusLine === ""
@@ -321,11 +392,6 @@ export function indexMembers(input: {
             : statusLine,
       })
     }
-    for (const row of children) add(row, "child")
-    for (const row of detachedBelow) add(row, "child")
-    for (const row of keptStartedHere) add(row, "child")
-    for (const row of dependencies) add(row, "dependency")
-    for (const row of routineRuns) add(row, "routine")
     return [...members.values()]
   })
 }
@@ -459,41 +525,43 @@ export function startedSince(input: {
   readonly rootId: string
   readonly since: string | null
 }) {
-  return input.database.db
-    .select({
-      taskId: taskRows.taskId,
-      createdAt: taskRows.createdAt,
-      status: taskRows.status,
-      standing: taskRows.standing,
-      mergeWaits: indexedColumns.mergeWaits,
-      merging: indexedColumns.merging,
-      metadata: sql<
-        string | null
-      >`json_extract(${taskRows.definitionJson}, '$.metadata')`,
-    })
-    .from(taskRows)
-    .where(
-      and(
-        childrenOf(input.rootId),
-        input.since === null
-          ? undefined
-          : sql`${taskRows.createdAt} >= ${input.since}`,
-      ),
-    )
-    .all()
-    .pipe(
-      Effect.map((rows) =>
-        rows.map(
-          (row): StartedEntry => ({
-            taskId: row.taskId,
-            sentAt: row.createdAt,
-            id: `${row.taskId}:started`,
-            status: storedVoiceStatus(row),
-            call: Option.isSome(decodeCallTaskMetadataJson(row.metadata)),
-          }),
+  return Effect.gen(function* () {
+    const rows = yield* input.database.db
+      .select({
+        taskId: taskRows.taskId,
+        createdAt: taskRows.createdAt,
+        status: taskRows.status,
+        standing: taskRows.standing,
+        mergeWaits: indexedColumns.mergeWaits,
+        merging: indexedColumns.merging,
+        metadata: sql<
+          string | null
+        >`json_extract(${taskRows.definitionJson}, '$.metadata')`,
+      })
+      .from(taskRows)
+      .where(
+        and(
+          childrenOf(input.rootId),
+          input.since === null
+            ? undefined
+            : sql`${taskRows.createdAt} >= ${input.since}`,
         ),
-      ),
+      )
+      .all()
+    const chains = yield* resolveContinuationChains({
+      database: input.database,
+      headIds: rows.map((row) => row.taskId),
+    })
+    return rows.map(
+      (row): StartedEntry => ({
+        taskId: row.taskId,
+        sentAt: row.createdAt,
+        id: `${row.taskId}:started`,
+        status: storedVoiceStatus(chains.latestByHead.get(row.taskId) ?? row),
+        call: Option.isSome(decodeCallTaskMetadataJson(row.metadata)),
+      }),
     )
+  })
 }
 
 const STARTED_WINDOW_MS = 60_000

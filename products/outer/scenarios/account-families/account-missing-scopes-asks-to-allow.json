@@ -1,7 +1,7 @@
 {
   "id": "account-missing-scopes-asks-to-allow",
-  "lane": "L1",
-  "budgetMs": 30000,
+  "lane": "L2",
+  "budgetMs": 75000,
   "prerequisites": [
     "split-google-accounts-per-plugin has completed in this environment",
     "The environment serves the Google stand-ins accounts.google.com, oauth2.googleapis.com, gmailmcp.googleapis.com and calendarmcp.googleapis.com"
@@ -10,7 +10,7 @@
     "suite": "account-families",
     "shows": "A third Google account, person-3@google.test, whose person unticked Calendar's permissions on Google's page, holds Gmail's scopes alone, read from Google's answer. Chosen for Gmail and for Calendar in the Space, Gmail is offered and Calendar is not: Calendar's row offers Allow Google Calendar for person-3@google.test, a sandboxed Task's first request carries no Calendar tool and its prompt says Google Calendar is not offered in this Space and why. Pressing Allow, with Google granting only what each consent asks for as it does for a Desktop client, sends Google a consent request for person-3 holding the scopes the account already has and Calendar's, and updates the same account, which then holds both Gmail's and Calendar's: neither plugin offers Allow"
   },
-  "requires": ["space", "harness"],
+  "requires": ["space", "harness", "gs-task-done"],
   "steps": [
     {
       "id": "gm-next",
@@ -333,10 +333,13 @@
         },
         "match": {
           "messageIncludes": ["[gm-task]"],
-          "toolName": "codemode",
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          },
           "systemIncludes": "Google Calendar is not offered in this Space: "
         },
-        "timeoutMs": 8000
+        "timeoutMs": 30000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -357,9 +360,13 @@
         },
         "actions": [
           {
-            "tool": "codemode",
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
             "input": {
-              "code": "text(Object.keys(tools).filter((name) => name.includes(\"_mcp_\")).join(\" \"))"
+              "source": "export default async function main() { return (await tools.search({ namespace: 'gmail' })).items.concat((await tools.search({ namespace: 'calendar' })).items).map(item => item.path) }",
+              "yield_time_ms": 15000
             }
           }
         ]
@@ -382,12 +389,9 @@
           "$binding": "gm-task"
         },
         "match": {
-          "messageIncludes": [
-            "[gm-task]",
-            "mcp__outer__mcp_gmail_search_threads"
-          ]
+          "messageIncludes": ["[gm-task]", "tools.gmail.search_threads"]
         },
-        "timeoutMs": 8000
+        "timeoutMs": 20000
       },
       "retain": "/0/requestId",
       "assert": [
@@ -395,6 +399,24 @@
           "pointer": "",
           "expect": {
             "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/kind",
+          "expect": {
+            "equals": "tool_result"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "\"tools.gmail.search_threads\""
           }
         }
       ]
@@ -407,10 +429,7 @@
           "$binding": "gm-task"
         },
         "match": {
-          "messageIncludes": [
-            "[gm-task]",
-            "mcp__outer__mcp_calendar_list_events"
-          ]
+          "messageIncludes": ["[gm-task]", "tools.calendar.list_events"]
         }
       },
       "retain": "/count",
@@ -453,7 +472,7 @@
         "taskId": {
           "$binding": "gm-task"
         },
-        "timeoutMs": 6000
+        "timeoutMs": 10000
       },
       "retain": "/task/lifecycle",
       "assert": [

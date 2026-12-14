@@ -1,4 +1,19 @@
 import {
+  DESKTOP_BROWSER_PREVIEW_PARTITION,
+  DESKTOP_BROWSER_PREVIEW_WEB_PREFERENCES,
+  DesktopBrowserPreviewCapturePageInputSchema,
+  DesktopBrowserPreviewCapturePageResultSchema,
+  DesktopBrowserPreviewDownloadEventSchema,
+  DesktopBrowserPreviewDownloadIdSchema,
+  DesktopBrowserPreviewOpenTabEventSchema,
+  type DesktopBrowserPreviewBridge,
+  type DesktopBrowserPreviewDownloadEvent,
+  type DesktopBrowserPreviewOpenTabEvent,
+  desktopBrowserPreviewCapturePageChannel,
+  desktopBrowserPreviewDownloadEventChannel,
+  desktopBrowserPreviewForgetDownloadChannel,
+  desktopBrowserPreviewOpenTabChannel,
+  desktopBrowserPreviewRevealDownloadChannel,
   ClientAppearanceEnvironmentIpc,
   ClientLocalStateHostIpc,
   clientMediaMenuChannel,
@@ -272,6 +287,7 @@ export const desktopShellBridgeMethods = {
   | "currentLocation"
   | "openLocationSettings"
   | "pathReveal"
+  | "browserPreview"
 >
 
 const pathRevealLabel = () => {
@@ -343,6 +359,74 @@ export const desktopShellBridge: DesktopShellBridge = {
     ipcRenderer.on(clientAppSettingsChangedChannel, handleChange)
     return () => {
       ipcRenderer.removeListener(clientAppSettingsChangedChannel, handleChange)
+    }
+  },
+}
+
+export const desktopBrowserPreviewBridge: DesktopBrowserPreviewBridge = {
+  partition: DESKTOP_BROWSER_PREVIEW_PARTITION,
+  webPreferences: DESKTOP_BROWSER_PREVIEW_WEB_PREFERENCES,
+  capturePage: async (webContentsId: number) =>
+    Schema.decodeUnknownSync(DesktopBrowserPreviewCapturePageResultSchema)(
+      await ipcRenderer.invoke(
+        desktopBrowserPreviewCapturePageChannel,
+        Schema.encodeSync(DesktopBrowserPreviewCapturePageInputSchema)({
+          webContentsId,
+        }),
+      ),
+    ),
+  revealDownload: async (id: string) => {
+    await ipcRenderer.invoke(
+      desktopBrowserPreviewRevealDownloadChannel,
+      Schema.encodeSync(DesktopBrowserPreviewDownloadIdSchema)({ id }),
+    )
+  },
+  forgetDownload: async (id: string) => {
+    await ipcRenderer.invoke(
+      desktopBrowserPreviewForgetDownloadChannel,
+      Schema.encodeSync(DesktopBrowserPreviewDownloadIdSchema)({ id }),
+    )
+  },
+  subscribeDownloads: (
+    listener: (event: DesktopBrowserPreviewDownloadEvent) => void,
+  ) => {
+    const handleDownload = (
+      _event: Electron.IpcRendererEvent,
+      raw: DesktopBrowserPreviewDownloadEvent,
+    ) => {
+      const decoded = Schema.decodeUnknownOption(
+        DesktopBrowserPreviewDownloadEventSchema,
+        { onExcessProperty: "error" },
+      )(raw)
+      if (decoded._tag === "Some") listener(decoded.value)
+    }
+    ipcRenderer.on(desktopBrowserPreviewDownloadEventChannel, handleDownload)
+    return () => {
+      ipcRenderer.removeListener(
+        desktopBrowserPreviewDownloadEventChannel,
+        handleDownload,
+      )
+    }
+  },
+  subscribeOpenTab: (
+    listener: (event: DesktopBrowserPreviewOpenTabEvent) => void,
+  ) => {
+    const handleOpenTab = (
+      _event: Electron.IpcRendererEvent,
+      raw: DesktopBrowserPreviewOpenTabEvent,
+    ) => {
+      const decoded = Schema.decodeUnknownOption(
+        DesktopBrowserPreviewOpenTabEventSchema,
+        { onExcessProperty: "error" },
+      )(raw)
+      if (decoded._tag === "Some") listener(decoded.value)
+    }
+    ipcRenderer.on(desktopBrowserPreviewOpenTabChannel, handleOpenTab)
+    return () => {
+      ipcRenderer.removeListener(
+        desktopBrowserPreviewOpenTabChannel,
+        handleOpenTab,
+      )
     }
   },
 }
