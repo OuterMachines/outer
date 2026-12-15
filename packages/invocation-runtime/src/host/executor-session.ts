@@ -1413,6 +1413,11 @@ export function makeExecutorSessionHost(deps: {
       current.prompt = prompt
       current.handle = handle
       followHarnessEnd(current)
+      void state.modelTransportEndpoints.localEndpointEnded.then((reason) => {
+        if (current.state !== state || current.ended !== undefined) return
+        current.ended = reason
+        if (current.live === undefined) deps.sessionEnded(reason)
+      })
       const startFolder = state.directories.workspacePrimaryDir
       current.opening = {
         handedOver:

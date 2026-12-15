@@ -319,7 +319,8 @@
       "units": [
         "remembered-note-lands-in-the-notes",
         "next-task-finds-then-forgets-the-note",
-        "first-task-after-restart-is-offered-memory"
+        "first-task-after-restart-is-offered-memory",
+        "maintenance-runs-with-large-history"
       ]
     },
     "search": {

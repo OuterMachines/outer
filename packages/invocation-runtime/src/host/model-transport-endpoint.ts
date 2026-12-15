@@ -17,7 +17,17 @@ import {
   type ProcessorHarnessModelEndpointFailureKind as ModelTransportEndpointFailureKind,
 } from "@outer/processor/harness-runtime"
 import { RunnerTransportResourceExhaustedError } from "@outer/invocation-runtime-protocol"
-import { Cause, Data, Effect, Exit, Predicate, Schema, Scope } from "effect"
+import { hostStoppedAnsweringIn } from "#runner-host/host-stopped-answering"
+import {
+  Cause,
+  Data,
+  Effect,
+  Exit,
+  Option,
+  Predicate,
+  Schema,
+  Scope,
+} from "effect"
 import * as Crypto from "@outer/utils/crypto"
 import type { ExecutorPorts } from "@outer/processor/executor"
 import * as Base64 from "effect/encoding/Base64"
@@ -663,6 +673,7 @@ export interface TurnScopedLocalEndpoint extends ProcessorHarnessLocalEndpoint {
   readonly resume: () => void
   readonly largestReceived: () => number
   readonly forgetReceived: () => void
+  readonly ended: Promise<string>
 }
 
 export type HostServedLocalEndpoints = (
@@ -681,7 +692,36 @@ type RelayedHostRequest = {
 const RELAYED_REQUEST_ORIGIN = "http://local-endpoint.invalid"
 const RELAYED_ANSWER_REFUSED = 502
 const BODYLESS_ANSWER_STATUSES = new Set([204, 205, 304])
+const HOOK_TAKE_RETRY_DELAY_MS = 250
+const HOOK_TAKE_MAX_CONSECUTIVE_FAILURES = 5
 export const HOOK_BODY_PIECE_BYTES = 4_194_304
+
+function isRetryableHookTakeFailure(cause: unknown): boolean {
+  if (Option.isSome(hostStoppedAnsweringIn(cause))) return true
+  if (!Predicate.isError(cause)) return false
+  return (
+    cause.message.includes("Runner host RPC timed out") ||
+    cause.message.includes("Runner host RPC cancellation was not acknowledged")
+  )
+}
+
+function waitBeforeHookTakeRetry(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
 
 type RelayedAnswerAddress = {
   readonly endpointId: string
@@ -805,10 +845,15 @@ export async function relayedHostEndpoint(input: {
   const served = await input.serve()
   let largestReceived = 0
   let closed = false
+  let closingByCaller = false
   let polling: AbortController | undefined
   let relayDone = Promise.resolve()
   let draining = false
   let takenWhileDraining: ReadonlyArray<RelayedHostRequest> = []
+  let resolveEnded: (reason: string) => void = () => undefined
+  const ended = new Promise<string>((resolve) => {
+    resolveEnded = resolve
+  })
   const answers = new Set<Promise<void>>()
   const inFlight = new Map<string, AbortController>()
   const notRelayed = (what: string, cause: unknown) =>
@@ -988,10 +1033,38 @@ export async function relayedHostEndpoint(input: {
   }
   const relay = async (signal: AbortSignal) => {
     const relaying = () => !closed && !signal.aborted
+    let consecutiveFailures = 0
     while (relaying()) {
-      const taken = await input.take(served.endpointId, signal)
+      let taken: Awaited<ReturnType<typeof input.take>>
+      try {
+        taken = await input.take(served.endpointId, signal)
+        consecutiveFailures = 0
+      } catch (cause) {
+        if (!relaying()) return
+        if (
+          isRetryableHookTakeFailure(cause) &&
+          consecutiveFailures < HOOK_TAKE_MAX_CONSECUTIVE_FAILURES
+        ) {
+          consecutiveFailures += 1
+          notRelayed(
+            `Hook endpoint ${served.endpointId} take failed (${consecutiveFailures}/${HOOK_TAKE_MAX_CONSECUTIVE_FAILURES}); retrying`,
+            cause,
+          )
+          await waitBeforeHookTakeRetry(HOOK_TAKE_RETRY_DELAY_MS, signal)
+          continue
+        }
+        throw cause
+      }
       for (const requestId of taken.withdrawn ?? []) withdraw(requestId)
-      if (!taken.open) return
+      if (!taken.open) {
+        if (!closingByCaller) {
+          closed = true
+          resolveEnded(
+            `Hook endpoint ${served.endpointId} was closed by the host.`,
+          )
+        }
+        return
+      }
       if (taken.request === null) continue
       if (draining) takenWhileDraining = [...takenWhileDraining, taken.request]
       else serve(taken.request)
@@ -1013,12 +1086,15 @@ export async function relayedHostEndpoint(input: {
     takenWhileDraining = []
     for (const request of waited) serve(request)
     relayDone = relay(controller.signal).catch((cause: unknown) => {
-      if (controller.signal.aborted) return undefined
+      if (controller.signal.aborted || closingByCaller) return undefined
+      const detail = Predicate.isError(cause) ? cause.message : String(cause)
+      const reason = `Hook endpoint ${served.endpointId} could not take its next request, so it is closed at the host: ${detail}`
       notRelayed(
         `Hook endpoint ${served.endpointId} could not take its next request, so it is closed at the host`,
         cause,
       )
       closed = true
+      resolveEnded(reason)
       return input
         .close(served.endpointId)
         .then(() => undefined)
@@ -1034,7 +1110,9 @@ export async function relayedHostEndpoint(input: {
     forgetReceived: () => {
       largestReceived = 0
     },
+    ended,
     close: async () => {
+      closingByCaller = true
       closed = true
       polling?.abort()
       for (const controller of inFlight.values()) controller.abort()
@@ -1059,6 +1137,7 @@ export interface ModelTransportEndpointScope {
   ) => Promise<ProcessorHarnessLocalEndpoint>
   readonly largestRequestReceived: () => number
   readonly forgetRequestsReceived: () => void
+  readonly localEndpointEnded: Promise<string>
   readonly close: () => Promise<void>
 }
 
@@ -1072,6 +1151,10 @@ export function makeModelTransportEndpointScope(
   const availablePorts =
     localHttpPorts === undefined ? undefined : new Set(localHttpPorts)
   let closed = false
+  let resolveLocalEndpointEnded: (reason: string) => void = () => undefined
+  const localEndpointEnded = new Promise<string>((resolve) => {
+    resolveLocalEndpointEnded = resolve
+  })
   const scopeClosed = () =>
     new ModelTransportEndpointError({
       reason: "scope_closed",
@@ -1152,6 +1235,9 @@ export function makeModelTransportEndpointScope(
         try: async () => {
           const endpoint = await serve(handle)
           localEndpoints.add(endpoint)
+          void endpoint.ended.then((reason) => {
+            if (!closed) resolveLocalEndpointEnded(reason)
+          })
           return endpoint
         },
         catch: (cause) =>
@@ -1245,6 +1331,7 @@ export function makeModelTransportEndpointScope(
     forgetRequestsReceived: () => {
       for (const endpoint of localEndpoints) endpoint.forgetReceived()
     },
+    localEndpointEnded,
     close: () => {
       closed = true
       availablePorts?.clear()

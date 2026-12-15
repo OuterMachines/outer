@@ -1,0 +1,552 @@
+{
+  "id": "maintenance-runs-with-large-history",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "memory",
+    "shows": "The declared Memory Task completes maintenance across multiple batches when unread Space history and notes exceed the 64 KiB inline MCP tool result limit, saving source-cited notes from both batches that a later Task finds via search_memory"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mm-seed-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-seed-1",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-seed-1",
+                "goal": {
+                  "statement": "Seed first half of large Space history and notes [mm-seed-1]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { const pad = 'alpha-beta-gamma-delta-'.repeat(80); for (let i = 0; i < 10; i += 1) { await tools.memory.remember({ id: 'seed-note-' + i, kind: 'handbook', text: 'seed-note-' + i + ' ' + pad.repeat(2) }); } for (let i = 0; i < 12; i += 1) { await tools.tasks.sendMessage({ text: 'seed-first-' + i + ' ' + pad }); } return 'seeded-first'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-1-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-seed-1"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-mid",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-seed-mid",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-seed-mid",
+                "goal": {
+                  "statement": "Midpoint marker for batched Memory maintenance [mm-seed-mid]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { return 'midpoint'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-mid-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-seed-mid"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-seed-2",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-seed-2",
+                "goal": {
+                  "statement": "Seed second half of large Space history [mm-seed-2]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { const pad = 'epsilon-zeta-eta-theta-'.repeat(80); for (let i = 0; i < 15; i += 1) { await tools.tasks.sendMessage({ text: 'seed-second-' + i + ' ' + pad }); } return 'seeded-second'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-2-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-seed-2"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-end",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-seed-end",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-seed-end",
+                "goal": {
+                  "statement": "End marker for batched Memory maintenance [mm-seed-end]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { return 'endpoint'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-seed-end-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-seed-end"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-memory-task",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/declaration/plugin",
+            "equals": "memory"
+          }
+        },
+        "pointer": "/0/taskId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-trigger",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mm-memory-task"
+            }
+          },
+          "body": {
+            "text": "Run memory maintenance now.",
+            "key": "mm-run-1"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-llm-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mm-memory-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Maintain this Space memory",
+            "\"hasMore\":true",
+            "[mm-seed-1]"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-answer-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mm-llm-1"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"maintained-batch-one\",\"kind\":\"preference\",\"text\":\"Maintained first batch from large history\"},\"sources\":[\"",
+                { "$binding": "mm-seed-1" },
+                "@0\"]}],\"workflows\":[],\"consumed\":[\"",
+                { "$binding": "mm-seed-mid" },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-llm-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mm-memory-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Maintain this Space memory",
+            "[mm-seed-2]",
+            "[mm-seed-end]",
+            "\"hasMore\":false"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-answer-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mm-llm-2"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"maintained-batch-two\",\"kind\":\"preference\",\"text\":\"Maintained second batch from large history\"},\"sources\":[\"",
+                { "$binding": "mm-seed-end" },
+                "@0\"]}],\"workflows\":[],\"consumed\":[\"",
+                { "$binding": "mm-seed-end" },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-attempt-done",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mm-memory-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/settlement/terminalOutcome"
+        },
+        "pointer": "/kind",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "equals": "Memory updated."
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-verify-notes",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-verify-notes",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-verify-notes",
+                "goal": {
+                  "statement": "Read both maintained notes from Memory [mm-verify-notes]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { const first = await tools.memory.search_memory({ query: 'Maintained first batch' }); const second = await tools.memory.search_memory({ query: 'Maintained second batch' }); return JSON.stringify({ first, second }); }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-verify-notes-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-verify-notes"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-verify-notes-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mm-verify-notes"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "maintained-batch-one"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "maintained-batch-two"
+          }
+        }
+      ]
+    }
+  ]
+}

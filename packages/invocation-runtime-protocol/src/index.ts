@@ -1244,6 +1244,7 @@ export type RunnerHostRpcMethod = Schema.Schema.Type<
 const RunnerHostRpcStillWorkingMethodSchema = Schema.Literals([
   "host.callable.invoke",
   "host.model_transport.open",
+  "host.hook_endpoint.take",
   "host.permission.authorize",
   "host.mcp.call",
   "host.mcp.request",

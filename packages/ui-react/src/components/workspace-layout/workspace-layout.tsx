@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex"
 import { type PointerEvent, type ReactNode } from "react"
 import { CollapseTransition } from "#components/collapse-transition/collapse-transition"
 import { Icon } from "#components/icon/icon"
+import { copySelectionWithoutTheme } from "#internal/clean-copy"
 import { styles as s1 } from "#internal/presentation/primitives.stylex"
 
 /**
@@ -160,6 +161,7 @@ export function WorkspaceLayout({
         surface === "canvas" && s0.canvasFrame,
         compact && s0.mobileFrame,
       )}
+      onCopy={copySelectionWithoutTheme}
       onPointerMove={sidebarOverlay ? dismissSidebarPeekOutside : undefined}
       onPointerLeave={sidebarOverlay ? dismissSidebarPeekOutside : undefined}
       onKeyDown={(event) => {
