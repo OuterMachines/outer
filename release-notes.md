@@ -8,7 +8,7 @@ Outer 0.10.4 upgrades the agent harnesses with Claude Code subscription support 
 
 - **Clickable Space folder and file references.** Folder and file references mentioned in a Space are now clickable and open directly in-app.
 - **Compact link cards with site icons.** Links without a preview image now render as compact rows displaying the site's favicon/touch icon (falling back to a globe), while image link cards cap their preview height cleanly.
-- **Browser preview and dialog fixes.** Fixed browser preview thread routing, person turn attribution, and webview recovery; removed stale modal `backdrop-filter` rules so dialogs stay opaque without flashing while scrolling on macOS.
+- **Browser preview, sidebar, and dialog fixes.** Fixed browser preview thread routing, person turn attribution, and webview recovery; announced deleted Spaces so the sidebar drops them live without a refresh; and removed stale modal `backdrop-filter` rules so dialogs stay opaque without flashing while scrolling on macOS.
 - **Cleaner Task search and forwarding.** Refused accidentally forwarding a message back into its own conversation, ranked the Space conversation last in Task search results, and routed cross-Space `$conversation` relays to the target Space.
 
 ## Local Computer and remote Folder prewarming

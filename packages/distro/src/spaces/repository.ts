@@ -244,6 +244,40 @@ function toUserSpace(
   })
 }
 
+function announceSpaceListChange(input: {
+  readonly sqlite: SqliteGatewayDatabaseService
+  readonly personId: string
+  readonly spaceId: string
+  readonly change: "listed" | "unlisted"
+}) {
+  return Effect.gen(function* () {
+    const context = yield* Effect.context()
+    yield* afterSqliteTransactionCommit(
+      publishRuntimeConfigurationUpdated({
+        personId: input.personId,
+        source: "spaces",
+        scope: "user",
+        areas: ["spaces"],
+        reason: `space:${input.spaceId}:${input.change}`,
+      }).pipe(
+        Effect.provide(withoutSqliteTransaction(context, input.sqlite)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                input.change === "listed"
+                  ? "A Space this computer now lists was not announced to the app; it shows on its next read of the Space list."
+                  : "A Space this computer no longer lists was not announced to the app; it leaves on its next read of the Space list.",
+                cause,
+              ),
+        ),
+      ),
+      input.sqlite,
+      `space-${input.change}:${input.spaceId}:${input.personId}`,
+    )
+  })
+}
+
 function ownerPrincipalId(ownerPrincipal: OwnerPrincipalRef): string {
   return ownerPrincipal.kind === "context_identity"
     ? ownerPrincipal.contextIdentityId
@@ -558,30 +592,13 @@ export const outerSpacesRepositoryLayer = Layer.effect(
             (existingById === undefined ||
               existingById.displayName !== space.displayName ||
               existingById.description !== space.description)
-          ) {
-            const context = yield* Effect.context()
-            yield* afterSqliteTransactionCommit(
-              publishRuntimeConfigurationUpdated({
-                personId: ownerPrincipal.contextIdentityId,
-                source: "spaces",
-                scope: "user",
-                areas: ["spaces"],
-                reason: `space:${space.id}:listed`,
-              }).pipe(
-                Effect.provide(withoutSqliteTransaction(context, sqlite)),
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning(
-                        "A Space this computer now lists was not announced to the app; it shows on its next read of the Space list.",
-                        cause,
-                      ),
-                ),
-              ),
+          )
+            yield* announceSpaceListChange({
               sqlite,
-              `space-listed:${space.id}`,
-            )
-          }
+              personId: ownerPrincipal.contextIdentityId,
+              spaceId: space.id,
+              change: "listed",
+            })
           return decodeUserSpace({ ...space, ownerPrincipal })
         }),
       claimArrivingSpaceSlug: (actingPrincipal, space) =>
@@ -777,6 +794,13 @@ export const outerSpacesRepositoryLayer = Layer.effect(
                     )
                     .onConflictDoNothing()
                     .run()
+                for (const reader of readers)
+                  yield* announceSpaceListChange({
+                    sqlite,
+                    personId: reader.contextIdentityId,
+                    spaceId: space.id,
+                    change: "unlisted",
+                  })
                 yield* mounts.value.unmountEverywhere(space.id)
                 yield* eraseSpaceFolderRecords(space.id)
               }
