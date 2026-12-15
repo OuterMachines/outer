@@ -20,7 +20,10 @@ import type { RuntimePackProvision } from "@outer/services/runtime-executable"
 import type { PluginVmSetupManifest } from "@outer/gate/contracts/vm-setup"
 import type { PluginPrivateNetwork } from "@outer/gate/contracts/private-network"
 import type { PluginNetworkOption } from "@outer/gate/contracts/network-option"
-import type { SpaceDocumentsContribution } from "@outer/gate/contracts/space-rules"
+import type {
+  SpaceDocumentsContribution,
+  SpaceViewContribution,
+} from "@outer/gate/contracts/space-rules"
 import type {
   PluginAccountsDeclarationInput,
   PluginRemoteMcpServer,
@@ -152,6 +155,7 @@ export type OuterPluginEntryDefinition = PluginHostDeclarations &
     requestReviewers?: ReadonlyArray<RequestReviewer>
     presentations?: ReadonlyArray<PresentationContributionDefinition>
     spaceDocuments?: SpaceDocumentsContribution
+    spaceView?: SpaceViewContribution
     remoteMcpServers?: ReadonlyArray<PluginRemoteMcpServer>
     accounts?: PluginAccountsDeclarationInput
   }
@@ -194,6 +198,7 @@ export type OuterPluginDefinition = PluginHostDeclarations &
     requestReviewers?: ReadonlyArray<RequestReviewer>
     presentations?: ReadonlyArray<PresentationContributionDefinition>
     spaceDocuments?: SpaceDocumentsContribution
+    spaceView?: SpaceViewContribution
     remoteMcpServers?: ReadonlyArray<PluginRemoteMcpServer>
     accounts?: PluginAccountsDeclarationInput
     tools?: ReadonlyArray<PluginToolEntry>

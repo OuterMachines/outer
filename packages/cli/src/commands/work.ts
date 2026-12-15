@@ -8,6 +8,7 @@ import {
   Stdio,
   Stream,
 } from "effect"
+import type { TaskBudgetUse } from "@outer/gate/contracts/task-execution"
 import { createHash } from "node:crypto"
 import type { TurnAddress } from "@outer/gate/contracts/turn-intake"
 import {
@@ -201,6 +202,20 @@ export function tasks(
   })
 }
 
+function budgetAmount(meter: TaskBudgetUse["meter"], amount: number) {
+  if (meter === "usd") return `$${(amount / 1_000_000).toFixed(2)}`
+  if (meter === "time") return `${amount}s`
+  return `${amount}`
+}
+
+function budgetLine(use: TaskBudgetUse) {
+  const period =
+    use.period === "month"
+      ? ` this month${use.month === undefined ? "" : ` (${use.month})`}`
+      : ""
+  return `Budget ${use.meter}${period}: ${budgetAmount(use.meter, use.spent)} of ${budgetAmount(use.meter, use.limit)} spent by it and the Tasks below it, ${budgetAmount(use.meter, use.left)} left`
+}
+
 export function taskShow(
   common: Common & { readonly taskId: string; readonly last: number },
 ) {
@@ -221,6 +236,7 @@ export function taskShow(
         title: view.task.title ?? null,
         status: view.task.status ?? null,
         result: view.task.settlement?.terminalOutcome?.summary ?? null,
+        budgets: view.task.budgetUse ?? [],
         messages: recent.map((item) => ({
           kind: item.kind,
           at: item.authoredAt,
@@ -241,6 +257,8 @@ export function taskShow(
     )
     const result = view.task.settlement?.terminalOutcome?.summary
     if (result !== undefined) yield* writeOut(`Result: ${result}`)
+    for (const use of view.task.budgetUse ?? [])
+      yield* writeOut(budgetLine(use))
     for (const item of recent)
       yield* writeOut(
         item.kind === "turn"

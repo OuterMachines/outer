@@ -323,6 +323,15 @@
         "maintenance-runs-with-large-history"
       ]
     },
+    "goals": {
+      "harnesses": ["pi"],
+      "units": [
+        "goal-owner-tracks-its-goal",
+        "child-inherits-the-goal-and-only-reads-it",
+        "target-set-then-goal-closed-empties-the-view",
+        "goals-view-listed-only-while-a-goal-is-open"
+      ]
+    },
     "search": {
       "harnesses": ["pi"],
       "units": ["result-text-finds-its-task"]
@@ -412,6 +421,15 @@
       "harnesses": ["codex"],
       "units": []
     },
+    "task-budgets": {
+      "harnesses": ["pi"],
+      "units": [
+        "tree-limit-pauses-and-resumes",
+        "usd-total-limit-declined",
+        "agent-asks-for-more-budget",
+        "monthly-limit-resumes-next-month"
+      ]
+    },
     "spending-budget": {
       "harnesses": ["pi", "claude", "codex", "opencode", "cursor"],
       "units": ["used-up-budget-refuses-the-next-call"]
@@ -492,6 +510,7 @@
         "canceled-task-attempt-ends-on-peer",
         "turn-journal-reaches-peer",
         "child-on-second-wakes-its-parent-on-first",
+        "child-on-second-spends-against-the-tree",
         "automatic-child-placement",
         "sleeping-computer-hands-its-seats-over",
         "task-starts-when-an-unheard-computer-answers",

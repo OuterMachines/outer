@@ -1,0 +1,413 @@
+{
+  "id": "monthly-limit-resumes-next-month",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-budgets",
+    "shows": "A Task with a $0.10 monthly dollar limit spends past it and pauses with a card; when the clock moves 32 days on, which is always a later month, the card closes by itself, the Task carries on with a new turn, and its view shows the new month's spend as 0 of the limit"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "month-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "month-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "month-task",
+                "goal": {
+                  "statement": "Answer with the costly model, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "budgets": {
+                  "usd": {
+                    "usdMicros": 100000,
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "month-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "month-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-spends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "month-request"
+        },
+        "actions": [
+          {
+            "model": {
+              "$binding": "harness",
+              "pointer": "/pricing/costlyModel"
+            }
+          },
+          {
+            "usage": {
+              "input": 100000,
+              "output": 10000
+            }
+          },
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { return 1 }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-paused",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "month-task"
+        },
+        "attemptId": {
+          "$binding": "month-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "month-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "month-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/period",
+          "expect": {
+            "equals": "month"
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/left",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "month-clock-first-half",
+      "operation": "env.clock",
+      "input": {
+        "advanceSeconds": 1382400
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-clock-second-half",
+      "operation": "env.clock",
+      "input": {
+        "advanceSeconds": 1382400
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "month-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-card-closed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "month-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 0
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/pendingCount",
+      "assert": [
+        {
+          "pointer": "/pendingCount",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-new-month",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "month-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/spent",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/left",
+          "expect": {
+            "equals": 100000
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "month-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "month-resumed"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "Done in the new month."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "month-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "month-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

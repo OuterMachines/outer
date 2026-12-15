@@ -105,6 +105,7 @@ import {
   resultsToAnotherPersons,
   resultsToNotFound,
 } from "#outer/task/composition/task-results-to"
+import * as Crypto from "@outer/utils/crypto"
 import * as NodeCrypto from "@outer/utils/node-crypto"
 
 function holdsAccountOf(contextIdentityId: string) {
@@ -487,6 +488,7 @@ function createRoots(input: {
   readonly call: TaskCreate & { readonly key: string }
   readonly sentByPerson: boolean
   readonly requestedAt: string
+  readonly rootTaskIds: ReadonlyArray<string>
 }) {
   return Effect.gen(function* () {
     const accepts = yield* AdmitSubmissionCommandService
@@ -645,6 +647,9 @@ function createRoots(input: {
                       },
                 authority,
                 selectionRequired: true,
+                ...(input.rootTaskIds[index] === undefined
+                  ? {}
+                  : { taskId: input.rootTaskIds[index] }),
               })
             }).pipe(
               Effect.mapError((cause) =>
@@ -1018,6 +1023,22 @@ export function createTaskForPerson(input: {
         trees: call.trees,
       })
     const leased = yield* leasesBeforeTheDatabase(call)
+    const rootTaskIds =
+      call.parent === undefined
+        ? yield* Effect.forEach(call.trees, () =>
+            Crypto.Crypto.use((crypto) => crypto.randomUUIDv4).pipe(
+              Effect.map((minted) => `task:${minted}`),
+              Effect.provide(NodeCrypto.layer),
+              Effect.mapError((cause) =>
+                refused(
+                  "unavailable",
+                  "This computer could not make the new Task's id. Nothing was created.",
+                  cause,
+                ),
+              ),
+            ),
+          )
+        : []
     const transact = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       leased.length === 0
         ? withSqliteTransaction(
@@ -1056,6 +1077,7 @@ export function createTaskForPerson(input: {
           call,
           sentByPerson: input.sentByPerson,
           requestedAt: input.requestedAt,
+          rootTaskIds,
         })
       }).pipe(
         Effect.tap((created) => {

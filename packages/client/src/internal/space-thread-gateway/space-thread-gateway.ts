@@ -64,6 +64,7 @@ import {
   ownerPrincipalRefsEqual,
   type OwnerPrincipalRef,
 } from "@outer/gate/contracts/owner-principal"
+import { TaskBudgetUseSchema } from "@outer/gate/contracts/task-execution"
 import {
   SpaceExecutionSetupResponseSchema,
   SpaceExecutionSetupSchema,
@@ -76,6 +77,9 @@ import {
   type SpaceDocumentAsset,
   SpaceDocumentAssetContentSchema,
   SpaceDocumentsSchema,
+  SpacePluginViewPageSchema,
+  SpacePluginViewSchema,
+  SpacePluginViewsSchema,
 } from "@outer/gate/contracts/space-rules"
 import { VmSetupStatusSchema } from "@outer/gate/contracts/vm-setup"
 import {
@@ -214,6 +218,8 @@ import {
   type SpaceThreadAttachment,
   type SpaceThreadCallSchema,
   type SpaceThreadCitation,
+  type SpaceThreadTaskBudget,
+  type SpaceThreadPluginViewPage,
   type SpaceThreadDelegation,
   type SpaceThreadAsk,
   type SpaceThreadFormAnswer,
@@ -3816,6 +3822,13 @@ export const makeSpaceThreadGatewayCommand = (input: {
       readonly thread: SpaceTaskThread
     }
   >()
+  const openRootThreadReads = new Map<
+    string,
+    {
+      readonly transcript: TaskTranscript
+      readonly thread: SpaceTaskThread
+    }
+  >()
   const startedRunsCache = new Map<
     string,
     {
@@ -3826,6 +3839,10 @@ export const makeSpaceThreadGatewayCommand = (input: {
   const mediaPreviews = new Map<string, string>()
   const mediaDimensions = new Map<string, MediaDimensions>()
   const documentImages = new Map<string, string>()
+  const pluginViewDocuments = new Map<
+    string,
+    typeof SpacePluginViewSchema.Type.document
+  >()
   const remember = <A>(
     cache: Map<string, A>,
     key: string,
@@ -3896,6 +3913,71 @@ export const makeSpaceThreadGatewayCommand = (input: {
       `/gateway/v1/internal/tasks/${encodeURIComponent(taskId)}`,
       TaskReadBodySchema,
     ).pipe(Effect.flatMap((body) => heldTaskRead(taskId, body)))
+  const readBudgets = (
+    budgeted: ReadonlyArray<string>,
+    reads: ReadonlyMap<string, TaskRead>,
+  ) =>
+    Effect.forEach(
+      [
+        ...new Set([
+          ...budgeted,
+          ...[...reads].flatMap(([taskId, read]) =>
+            readStatusOf(read) === "waiting" ? [taskId] : [],
+          ),
+        ]),
+      ],
+      (taskId) =>
+        request(
+          `/gateway/v1/internal/tasks/${encodeURIComponent(taskId)}`,
+          TaskBudgetBodySchema,
+        ).pipe(
+          Effect.map(
+            (body) =>
+              [
+                taskId,
+                {
+                  budget: (body.task.budgetUse ?? []).map((use) => ({
+                    meter: use.meter,
+                    period: use.period,
+                    limit: use.limit,
+                    spent: use.spent,
+                    left: use.left,
+                  })),
+                  paused: (
+                    body.task.attempts?.at(-1)?.settlement?.diagnostics ?? []
+                  ).some((diagnostic) => diagnostic.code === BUDGET_PAUSED),
+                },
+              ] as const,
+          ),
+          Effect.option,
+        ),
+      { concurrency: 4 },
+    ).pipe(
+      Effect.map(
+        (states): ReadonlyMap<string, TaskBudgetState> =>
+          new Map(states.flatMap(Option.toArray)),
+      ),
+    )
+  const citationsOf = (
+    taskIds: ReadonlyArray<string>,
+    reads: ReadonlyMap<string, TaskRead>,
+    budgets: ReadonlyMap<string, TaskBudgetState>,
+    spaces: ReadonlyArray<SpaceSummary>,
+  ): ReadonlyArray<SpaceThreadCitation> =>
+    taskIds.flatMap((taskId) => {
+      const found = reads.get(taskId)
+      if (found === undefined) return []
+      const link = taskLink(taskId, found, spaces)
+      if (link === undefined) return []
+      const citation: Types.Mutable<SpaceThreadCitation> = { ...link }
+      const status = readStatusOf(found)
+      if (status !== undefined) citation.status = status
+      const budget = budgets.get(taskId)
+      if (budget !== undefined && budget.budget.length > 0)
+        citation.budget = budget.budget
+      if (budget?.paused === true) citation.budgetPaused = true
+      return [citation]
+    })
   const readTasks = (taskIds: ReadonlyArray<string>) =>
     Effect.forEach(
       chunksOf(taskIds, TASK_VIEWS_READ_MOST),
@@ -5031,6 +5113,164 @@ export const makeSpaceThreadGatewayCommand = (input: {
           }),
         },
       }
+    })
+  const readPluginViews = (
+    command: Extract<SpaceThreadCommand, { kind: "plugin_views" }>,
+  ) =>
+    Effect.gen(function* () {
+      const viewsPath = `/gateway/v1/internal/users/me/spaces/${encodeURIComponent(command.space)}/plugin-views`
+      const [{ spaces }, listed] = yield* Effect.all(
+        [resolve(command.space), request(viewsPath, SpacePluginViewsSchema)],
+        { concurrency: 2 },
+      )
+      const read = yield* Effect.forEach(
+        listed.views,
+        (view) => {
+          const key = `${command.space}\u0000${view.pluginId}\u0000${view.digest}`
+          const known = pluginViewDocuments.get(key)
+          if (known !== undefined)
+            return Effect.succeed(Option.some({ view, document: known }))
+          return optionalRead(
+            request(
+              `${viewsPath}/${encodeURIComponent(view.pluginId)}`,
+              SpacePluginViewSchema,
+            ),
+          ).pipe(
+            Effect.map(
+              Option.map((answer) => {
+                remember(
+                  pluginViewDocuments,
+                  `${command.space}\u0000${answer.pluginId}\u0000${answer.digest}`,
+                  answer.document,
+                  previewCacheLimit,
+                )
+                return {
+                  view: { ...view, digest: answer.digest },
+                  document: answer.document,
+                }
+              }),
+            ),
+          )
+        },
+        { concurrency: 4 },
+      )
+      const shown = read.flatMap((entry) =>
+        Option.isSome(entry) ? [entry.value] : [],
+      )
+      const taskIds = [
+        ...new Set(shown.flatMap((entry) => taskReferenceIds(entry.document))),
+      ]
+      const reads =
+        taskIds.length === 0
+          ? new Map<string, TaskRead>()
+          : Option.getOrElse(
+              yield* optionalRead(readTasks(taskIds)),
+              () => new Map<string, TaskRead>(),
+            )
+      const budgets = yield* readBudgets(
+        shown.flatMap((entry) => taskBudgetIds(entry.document)),
+        reads,
+      )
+      return {
+        kind: "plugin_views" as const,
+        views: {
+          space: command.space,
+          views: shown.map((entry) => ({
+            pluginId: entry.view.pluginId,
+            label: entry.view.label,
+            icon: entry.view.icon,
+            ...(entry.view.description === undefined
+              ? {}
+              : { description: entry.view.description }),
+            digest: entry.view.digest,
+            document: entry.document,
+            tasks: citationsOf(
+              [...new Set(taskReferenceIds(entry.document))],
+              reads,
+              budgets,
+              spaces,
+            ),
+          })),
+        },
+      }
+    })
+  const PageRefusalSchema = Schema.Struct({
+    data: Schema.Struct({ code: Schema.String }),
+  })
+  const readPluginViewPage = (
+    command: Extract<SpaceThreadCommand, { kind: "plugin_view_page" }>,
+  ) =>
+    Effect.gen(function* () {
+      const asked = {
+        space: command.space,
+        pluginId: command.pluginId,
+        pageId: command.pageId,
+      }
+      const path = `/gateway/v1/internal/users/me/spaces/${encodeURIComponent(command.space)}/plugin-views/${encodeURIComponent(command.pluginId)}/pages/${encodeURIComponent(command.pageId)}`
+      const [{ spaces }, response] = yield* Effect.all(
+        [
+          resolve(command.space),
+          Effect.tryPromise((signal) =>
+            input.request({ method: "GET", path, signal }),
+          ).pipe(
+            Effect.timeout("30 seconds"),
+            Effect.mapError(() => unreached),
+          ),
+        ],
+        { concurrency: 2 },
+      )
+      if (response.status === 404) {
+        const code = Option.match(
+          Schema.decodeUnknownOption(PageRefusalSchema)(response.body),
+          { onNone: () => "", onSome: (refusal) => refusal.data.code },
+        )
+        return {
+          kind: "plugin_view_page" as const,
+          page: {
+            state:
+              code === "page_missing"
+                ? ("page_missing" as const)
+                : ("view_missing" as const),
+            ...asked,
+          },
+        }
+      }
+      if (response.status < 200 || response.status >= 300)
+        return yield* Effect.fail(refusedWith(response))
+      const answer = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({
+          ok: Schema.Literal(true),
+          data: SpacePluginViewPageSchema,
+        }),
+      )(response.body).pipe(Effect.mapError(() => unavailable))
+      const document = answer.data.document
+      const talkTo = talkToOf(document)
+      const taskIds = [
+        ...new Set([
+          ...(talkTo === undefined ? [] : [talkTo]),
+          ...taskReferenceIds(document),
+        ]),
+      ]
+      const reads =
+        taskIds.length === 0
+          ? new Map<string, TaskRead>()
+          : Option.getOrElse(
+              yield* optionalRead(readTasks(taskIds)),
+              () => new Map<string, TaskRead>(),
+            )
+      const budgets = yield* readBudgets(taskBudgetIds(document), reads)
+      const shown: Types.Mutable<
+        Extract<SpaceThreadPluginViewPage, { readonly state: "shown" }>
+      > = {
+        state: "shown",
+        ...asked,
+        label: answer.data.label,
+        digest: answer.data.digest,
+        document,
+        tasks: citationsOf(taskIds, reads, budgets, spaces),
+      }
+      if (talkTo !== undefined) shown.talkTo = talkTo
+      return { kind: "plugin_view_page" as const, page: shown }
     })
   const startCall = (
     command: Extract<SpaceThreadCommand, { kind: "call_start" }>,
@@ -6538,6 +6778,27 @@ export const makeSpaceThreadGatewayCommand = (input: {
             !heldUnderOpened(taskId, new Set([taskId])),
         ),
       )
+      const threadsHeld = new Set(threads.flat().map(([taskId]) => taskId))
+      const openRootThreads = yield* Effect.forEach(
+        [...openRoots].filter((taskId) => !threadsHeld.has(taskId)),
+        (taskId) => {
+          followedThreads.add(taskId)
+          return optionalRead(readTranscript(taskId, true)).pipe(
+            Effect.map(
+              Option.map((transcript) => {
+                const remembered = openRootThreadReads.get(taskId)
+                if (remembered?.transcript === transcript)
+                  return [taskId, remembered.thread] as const
+                const thread = threadOf(transcript, snapshot.viewer)
+                remember(openRootThreadReads, taskId, { transcript, thread })
+                return [taskId, thread] as const
+              }),
+            ),
+          )
+        },
+        { concurrency: 4 },
+      )
+      threads.push(openRootThreads.flatMap(Option.toArray))
       const openedReads = openedEntries.flatMap((entry) =>
         openRoots.has(entry.taskId)
           ? []
@@ -6774,6 +7035,7 @@ export const makeSpaceThreadGatewayCommand = (input: {
           ...childReads.map((read) => read.task.content.taskId),
           ...delegatedReads.map((read) => read.task.content.taskId),
           ...continuationIds,
+          ...openRoots,
         ]),
       ].sort()
       const followTasks = [
@@ -7409,6 +7671,10 @@ export const makeSpaceThreadGatewayCommand = (input: {
         }
       if (command.kind === "react") return yield* react(command)
       if (command.kind === "documents") return yield* readDocuments(command)
+      if (command.kind === "plugin_views")
+        return yield* readPluginViews(command)
+      if (command.kind === "plugin_view_page")
+        return yield* readPluginViewPage(command)
       if (command.kind === "apps" || command.kind === "set_app_enabled")
         return yield* spaceApps(command)
       if (command.kind === "send")
@@ -7743,7 +8009,77 @@ type SpaceThreadObserverSignal =
 
 const SPACE_ACTIVITY_SETTLE = Duration.seconds(1)
 
+type ViewJson = typeof Schema.Json.Type
+type ViewJsonArray = Extract<ViewJson, ReadonlyArray<ViewJson>>
+
+const isViewJsonArray = (node: ViewJson): node is ViewJsonArray =>
+  Array.isArray(node)
+
+const taskReferenceIds = (node: ViewJson): ReadonlyArray<string> => {
+  if (isViewJsonArray(node)) return node.flatMap(taskReferenceIds)
+  if (node === null || typeof node !== "object") return []
+  const { kind, taskId, taskBudget, root, children, main, aside, rows, cells } =
+    node
+  if (
+    (kind === "task_reference" || kind === undefined) &&
+    typeof taskId === "string"
+  )
+    return [taskId]
+  if (typeof taskBudget === "string") return [taskBudget]
+  return [root, children, main, aside, rows, cells, node.entries].flatMap(
+    (part) => (part === undefined ? [] : taskReferenceIds(part)),
+  )
+}
+
+const talkToOf = (document: ViewJson) =>
+  document !== null &&
+  typeof document === "object" &&
+  !isViewJsonArray(document) &&
+  typeof document.talkTo === "string"
+    ? document.talkTo
+    : undefined
+
+const taskBudgetIds = (node: ViewJson): ReadonlyArray<string> => {
+  if (isViewJsonArray(node)) return node.flatMap(taskBudgetIds)
+  if (node === null || typeof node !== "object") return []
+  const { taskBudget, root, children, main, aside, entries } = node
+  if (typeof taskBudget === "string") return [taskBudget]
+  return [root, children, main, aside, entries].flatMap((part) =>
+    part === undefined ? [] : taskBudgetIds(part),
+  )
+}
+
+const TaskBudgetBodySchema = Schema.Struct({
+  task: Schema.Struct({
+    budgetUse: Schema.optional(Schema.Array(TaskBudgetUseSchema)),
+    attempts: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          settlement: Schema.optional(
+            Schema.NullOr(
+              Schema.Struct({
+                diagnostics: Schema.optional(
+                  Schema.Array(Schema.Struct({ code: Schema.String })),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+    ),
+  }),
+})
+
+const BUDGET_PAUSED = "task_budget_paused"
+
+type TaskBudgetState = {
+  readonly budget: ReadonlyArray<SpaceThreadTaskBudget>
+  readonly paused: boolean
+}
+
 const SPACE_READ_SPACING = Duration.millis(500)
+
+const BUDGET_SETTLE = Duration.seconds(2)
 
 const PROVISIONING_REREAD = Duration.seconds(2)
 
@@ -7964,6 +8300,10 @@ export const makeSpaceThreadLayer = (
         Set<Queue.Queue<SpaceThreadObserverSignal>>
       >()
       const documentObservers = new Map<
+        string,
+        Set<Queue.Queue<SpaceThreadLiveSignal>>
+      >()
+      const pluginViewObservers = new Map<
         string,
         Set<Queue.Queue<SpaceThreadLiveSignal>>
       >()
@@ -8654,6 +8994,184 @@ export const makeSpaceThreadLayer = (
               }),
             )
           }),
+        observePluginViews: ({ space, publish }) =>
+          Effect.gen(function* () {
+            const readCurrent = command({ kind: "plugin_views", space }).pipe(
+              Effect.flatMap((result) =>
+                result.kind === "plugin_views"
+                  ? Effect.succeed(result.views)
+                  : Effect.fail(unavailable),
+              ),
+            )
+            const signals = yield* Queue.unbounded<SpaceThreadLiveSignal>()
+            const watch = yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                live.open((signal) => {
+                  Queue.offerUnsafe(signals, signal)
+                }),
+              ),
+              (opened) => Effect.sync(() => opened.close()),
+            )
+            watch.watch([space])
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const registered = pluginViewObservers.get(space) ?? new Set()
+                registered.add(signals)
+                pluginViewObservers.set(space, registered)
+              }),
+              () =>
+                Effect.sync(() => {
+                  const registered = pluginViewObservers.get(space)
+                  registered?.delete(signals)
+                  if (registered?.size === 0) pluginViewObservers.delete(space)
+                }),
+            )
+            const referencedBy = (views: typeof initial) =>
+              new Set(
+                views.views.flatMap((view) => taskReferenceIds(view.document)),
+              )
+            const budgetBound = (views: typeof initial) =>
+              new Set(
+                views.views.flatMap((view) => taskBudgetIds(view.document)),
+              )
+            const initial = yield* readCurrent
+            yield* publish.initial(initial)
+            yield* publish.drain
+            let referenced = referencedBy(initial)
+            let bound = budgetBound(initial)
+            let link: "unknown" | "up" | "down" = "unknown"
+            return yield* Effect.forever(
+              Effect.gen(function* () {
+                const batch = yield* Queue.takeAll(signals)
+                let changed = false
+                let spending = false
+                for (const signal of batch) {
+                  if (
+                    signal.kind === "plugin-views" ||
+                    signal.kind === "documents" ||
+                    (signal.kind === "changed" &&
+                      signal.taskId !== undefined &&
+                      referenced.has(signal.taskId))
+                  )
+                    changed = true
+                  if (
+                    signal.kind === "changed" &&
+                    signal.entryTaskId !== undefined &&
+                    bound.has(signal.entryTaskId)
+                  )
+                    spending = true
+                  if (signal.kind !== "connection") continue
+                  if (signal.connected && link === "down") changed = true
+                  link = signal.connected ? "up" : "down"
+                }
+                if ((!changed && !spending) || link === "down") return
+                const reread = readCurrent.pipe(
+                  Effect.flatMap((views) => {
+                    referenced = referencedBy(views)
+                    bound = budgetBound(views)
+                    return publish.live(views)
+                  }),
+                  Effect.catch(() => Effect.void),
+                )
+                yield* reread
+                if (spending)
+                  yield* Effect.sleep(BUDGET_SETTLE).pipe(
+                    Effect.andThen(reread),
+                  )
+              }),
+            )
+          }),
+        observePluginViewPage: ({ space, pluginId, pageId, publish }) =>
+          Effect.gen(function* () {
+            const readCurrent = command({
+              kind: "plugin_view_page",
+              space,
+              pluginId,
+              pageId,
+            }).pipe(
+              Effect.flatMap((result) =>
+                result.kind === "plugin_view_page"
+                  ? Effect.succeed(result.page)
+                  : Effect.fail(unavailable),
+              ),
+            )
+            const signals = yield* Queue.unbounded<SpaceThreadLiveSignal>()
+            const watch = yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                live.open((signal) => {
+                  Queue.offerUnsafe(signals, signal)
+                }),
+              ),
+              (opened) => Effect.sync(() => opened.close()),
+            )
+            watch.watch([space])
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const registered = pluginViewObservers.get(space) ?? new Set()
+                registered.add(signals)
+                pluginViewObservers.set(space, registered)
+              }),
+              () =>
+                Effect.sync(() => {
+                  const registered = pluginViewObservers.get(space)
+                  registered?.delete(signals)
+                  if (registered?.size === 0) pluginViewObservers.delete(space)
+                }),
+            )
+            const referencedBy = (page: typeof initial) =>
+              new Set(
+                page.state === "shown" ? taskReferenceIds(page.document) : [],
+              )
+            const budgetBound = (page: typeof initial) =>
+              new Set(
+                page.state === "shown" ? taskBudgetIds(page.document) : [],
+              )
+            const initial = yield* readCurrent
+            yield* publish.initial(initial)
+            yield* publish.drain
+            let referenced = referencedBy(initial)
+            let bound = budgetBound(initial)
+            let link: "unknown" | "up" | "down" = "unknown"
+            return yield* Effect.forever(
+              Effect.gen(function* () {
+                const batch = yield* Queue.takeAll(signals)
+                let changed = false
+                let spending = false
+                for (const signal of batch) {
+                  if (
+                    signal.kind === "plugin-views" ||
+                    (signal.kind === "changed" &&
+                      signal.taskId !== undefined &&
+                      referenced.has(signal.taskId))
+                  )
+                    changed = true
+                  if (
+                    signal.kind === "changed" &&
+                    signal.entryTaskId !== undefined &&
+                    bound.has(signal.entryTaskId)
+                  )
+                    spending = true
+                  if (signal.kind !== "connection") continue
+                  if (signal.connected && link === "down") changed = true
+                  link = signal.connected ? "up" : "down"
+                }
+                if ((!changed && !spending) || link === "down") return
+                const reread = readCurrent.pipe(
+                  Effect.flatMap((page) => {
+                    referenced = referencedBy(page)
+                    bound = budgetBound(page)
+                    return publish.live(page)
+                  }),
+                  Effect.catch(() => Effect.void),
+                )
+                yield* reread
+                if (spending)
+                  yield* Effect.sleep(BUDGET_SETTLE).pipe(
+                    Effect.andThen(reread),
+                  )
+              }),
+            )
+          }),
         spaceChanges: ({ space }) =>
           spaceSignalChanges(
             space,
@@ -8766,6 +9284,8 @@ export const makeSpaceThreadLayer = (
               Effect.sync(() => {
                 for (const signals of documentObservers.get(space) ?? [])
                   Queue.offerUnsafe(signals, { kind: "documents" })
+                for (const signals of pluginViewObservers.get(space) ?? [])
+                  Queue.offerUnsafe(signals, { kind: "plugin-views" })
               }),
             ),
           ),

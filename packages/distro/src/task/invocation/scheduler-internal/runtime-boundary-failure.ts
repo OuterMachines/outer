@@ -15,6 +15,10 @@ import {
   MODEL_CREDENTIAL_UNREADABLE,
   SIGN_IN_UNREADABLE,
 } from "#outer/model-egress/credential-unreadable"
+import {
+  BUDGET_USED_UP,
+  budgetRefusalOfError,
+} from "#outer/model-egress/budget-refusal"
 import { missedRunnerStartDeadline } from "#outer/task/invocation/runtime/place-runner-service"
 import { runnerErrorFromUnknown } from "#outer/task/invocation/harness-sessions"
 import { settlementDiagnostic } from "#outer/task/invocation/scheduler-internal/settlement-diagnostic"
@@ -43,6 +47,13 @@ export function runtimeBoundaryFailure(input: {
   }
   const error = runnerErrorFromUnknown(input.failure)
   const summary = input.summary(error.message)
+  const refused = budgetRefusalOfError(error)
+  if (refused !== undefined)
+    return {
+      summary: refused.message,
+      failureClass: BUDGET_USED_UP,
+      diagnostic: settlementDiagnostic("runtime_failed", summary),
+    }
   const unreadable = credentialBrieflyUnreadable(error)
   return {
     summary,

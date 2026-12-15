@@ -24,6 +24,9 @@ import {
   type SpaceThreadHistoryPage,
   type SpaceThreadMessage,
   type SpaceThreadDocuments,
+  type SpaceThreadPluginView,
+  type SpaceThreadPluginViewPage,
+  type SpaceThreadPluginViews,
   type SpaceThreadParticipant,
   type SpaceThreadReply,
   type SpaceThreadTask,
@@ -277,6 +280,323 @@ const fixtureDocuments = (space: string): SpaceThreadDocuments => ({
     )}`,
   },
 })
+
+const fixtureHash = (character: string) => `sha256:${character.repeat(64)}`
+
+const fixtureGoalTask = (slug: string, shortId: string, title: string) =>
+  ({
+    taskId: `goal-${slug}-task`,
+    space: "outer",
+    rootId: `goal-${slug}`,
+    shortId,
+    title,
+  }) as const
+
+const flakyGoalTask = fixtureGoalTask("flaky", "9c1e", "Fewer flaky tests")
+const readingGoalTask = fixtureGoalTask("reading", "4d7a", "Reading habit")
+const latencyGoalTask = fixtureGoalTask("latency", "e05b", "Quick API")
+
+const fixtureReadings = (values: ReadonlyArray<number>) =>
+  values.map((value, index) => ({
+    at: new Date(Date.UTC(2026, 9, 1 + index * 2, 16)).toISOString(),
+    value,
+  }))
+
+type FixtureGoal = {
+  readonly page: string
+  readonly title: string
+  readonly kind: string
+  readonly metric: string
+  readonly unit: string
+  readonly readings: ReadonlyArray<number>
+  readonly notes: ReadonlyArray<string>
+  readonly baseline: number
+  readonly target?: number
+  readonly change: string
+  readonly owner: string
+  readonly linked: ReadonlyArray<string>
+}
+
+const fixtureGoalMetric = (
+  goal: FixtureGoal,
+  nodeId: string,
+  layout: "figure" | "row",
+): typeof Schema.Json.Type => {
+  const readings = fixtureReadings(goal.readings)
+  const latest = readings.at(-1)
+  const shared = {
+    kind: "metric",
+    nodeId,
+    layout,
+    label: layout === "row" ? goal.title : goal.metric,
+    value: latest?.value ?? goal.baseline,
+    unit: goal.unit,
+    change: goal.change,
+  }
+  const row = latest === undefined ? shared : { ...shared, noteAt: latest.at }
+  if (goal.target === undefined)
+    return layout === "row"
+      ? { ...row, detail: "\u2014" }
+      : { ...shared, detail: `Baseline ${goal.baseline} ${goal.unit}` }
+  const range = {
+    from: goal.baseline,
+    to: goal.target,
+    fromLabel: `Baseline ${goal.baseline} ${goal.unit}`,
+    toLabel: `Target ${goal.target} ${goal.unit}`,
+  }
+  return layout === "row"
+    ? { ...row, detail: `${goal.target} ${goal.unit}`, range }
+    : { ...shared, range }
+}
+
+type FixtureJson = typeof Schema.Json.Type
+
+const fixtureGoalPageRoot = (goal: FixtureGoal): FixtureJson => {
+  const readings = fixtureReadings(goal.readings)
+  const tasks: ReadonlyArray<FixtureJson> = [
+    {
+      kind: "task_reference",
+      nodeId: "goal-owner",
+      taskId: goal.owner,
+      label: "Owns this goal",
+    },
+    ...goal.linked.map(
+      (taskId, row): FixtureJson => ({
+        kind: "task_reference",
+        nodeId: `goal-task-${row}`,
+        taskId,
+      }),
+    ),
+  ]
+  const columns: ReadonlyArray<FixtureJson> = [
+    { key: "value", label: "Value" },
+    { key: "note", label: "Note" },
+    { key: "at", label: "Date", align: "end" },
+    { key: "task", label: "Measured by" },
+  ]
+  const rows = readings
+    .map(
+      (reading, index): FixtureJson => ({
+        rowId: `reading-${index}`,
+        cells: [
+          { columnKey: "value", text: `${reading.value} ${goal.unit}` },
+          { columnKey: "note", text: goal.notes[index] ?? "" },
+          { columnKey: "at", at: reading.at },
+          { columnKey: "task", text: "Owning Task", taskId: goal.owner },
+        ],
+      }),
+    )
+    .reverse()
+  return {
+    kind: "split",
+    nodeId: "goal",
+    main: [
+      fixtureGoalMetric(goal, "goal-figure", "figure"),
+      goal.target === undefined
+        ? {
+            kind: "line_chart",
+            nodeId: "goal-chart",
+            label: goal.metric,
+            unit: goal.unit,
+            headline: "none",
+            points: readings,
+          }
+        : {
+            kind: "line_chart",
+            nodeId: "goal-chart",
+            label: goal.metric,
+            unit: goal.unit,
+            headline: "none",
+            target: goal.target,
+            points: readings,
+          },
+      { kind: "stack", nodeId: "goal-tasks", gap: "compact", children: tasks },
+      {
+        kind: "table",
+        nodeId: "goal-readings",
+        caption: "Readings",
+        columns,
+        rows,
+      },
+    ],
+    aside: [
+      {
+        kind: "key_value",
+        nodeId: "goal-properties",
+        entries: [
+          { key: "kind", label: "Kind", value: goal.kind },
+          { key: "metric", label: "Metric", value: goal.metric },
+          {
+            key: "target",
+            label: "Target",
+            value:
+              goal.target === undefined
+                ? "None"
+                : `${goal.target} ${goal.unit}`,
+          },
+          {
+            key: "baseline",
+            label: "Baseline",
+            value: `${goal.baseline} ${goal.unit}`,
+          },
+          { key: "budget", label: "Budget", taskBudget: goal.owner },
+          { key: "started", label: "Started", at: "2026-09-28T16:00:00.000Z" },
+        ],
+      },
+    ],
+  }
+}
+
+const fixtureGoals: ReadonlyArray<FixtureGoal> = [
+  {
+    page: "goal-flaky",
+    title: "Cut flaky test failures to five a week",
+    kind: "Ongoing",
+    metric: "flaky failures per week",
+    unit: "failures",
+    readings: [38, 33, 29, 24],
+    notes: ["", "Quarantined the slow login test", "", "Fixed the retry race"],
+    baseline: 40,
+    target: 5,
+    change: "\u221216 in 7 days",
+    owner: flakyGoalTask.taskId,
+    linked: [heroTask.taskId],
+  },
+  {
+    page: "goal-reading",
+    title: "Read 300 pages this month",
+    kind: "One-time",
+    metric: "pages read",
+    unit: "pages",
+    readings: [40, 85, 120],
+    notes: [],
+    baseline: 0,
+    target: 300,
+    change: "+120 in 7 days",
+    owner: readingGoalTask.taskId,
+    linked: [surveyTask.taskId],
+  },
+  {
+    page: "goal-latency",
+    title: "Keep median API latency low",
+    kind: "Ongoing",
+    metric: "p50 latency",
+    unit: "ms",
+    readings: [150],
+    notes: ["First reading after the cache change"],
+    baseline: 180,
+    change: "\u221230 in 7 days",
+    owner: latencyGoalTask.taskId,
+    linked: [],
+  },
+]
+
+const fixtureGoalTasks: SpaceThreadPluginView["tasks"] = [
+  {
+    ...flakyGoalTask,
+    status: "running",
+    budget: [
+      {
+        meter: "usd",
+        period: "month",
+        limit: 20_000_000,
+        spent: 6_420_000,
+        left: 13_580_000,
+      },
+    ],
+  },
+  { ...readingGoalTask, status: "running" },
+  { ...latencyGoalTask, status: "running" },
+  { ...heroTask, status: "finished" },
+  { ...surveyTask, status: "running" },
+]
+
+const fixtureGoalsDocument = (
+  documentId: string,
+  root: typeof Schema.Json.Type,
+  title?: string,
+  talkTo?: string,
+): typeof Schema.Json.Type => {
+  const base = {
+    schemaVersion: "ui-document.v1",
+    protocol: { id: "outer.ui-document", version: 1 },
+    documentId,
+    presentationInstanceId: `${documentId}-view`,
+    revision: 3,
+    status: "live",
+    locale: "en-US",
+    direction: "auto",
+    projectionSchemaFingerprint: fixtureHash("1"),
+    projectionBasisRefs: [fixtureHash("2")],
+    actionManifestFingerprint: fixtureHash("3"),
+    visibilityBasisFingerprint: fixtureHash("4"),
+  }
+  const titled = title === undefined ? base : { ...base, title }
+  const named = talkTo === undefined ? titled : { ...titled, talkTo }
+  return { ...named, root }
+}
+
+const fixturePluginViews = (space: string): SpaceThreadPluginViews => ({
+  space,
+  views: [
+    {
+      pluginId: "fixture-goals",
+      label: "Goals",
+      icon: "goal",
+      description: "Measured outcomes this Space is working toward.",
+      digest: "fixture-goals-1",
+      tasks: fixtureGoalTasks,
+      document: fixtureGoalsDocument("fixture-goals", {
+        kind: "metric_table",
+        nodeId: "goals",
+        caption: "Open goals",
+        columns: {
+          label: "Goal",
+          range: "Progress",
+          value: "Current",
+          detail: "Target",
+          change: "Last 7 days",
+          note: "Updated",
+        },
+        children: fixtureGoals.map((goal, index) => ({
+          kind: "page_link",
+          nodeId: `goal-${index}-row`,
+          page: goal.page,
+          accessibleName: `Open ${goal.title}`,
+          children: [fixtureGoalMetric(goal, `goal-${index}-metric`, "row")],
+        })),
+      }),
+    },
+  ],
+})
+
+const fixturePluginViewPage = (
+  space: string,
+  pluginId: string,
+  pageId: string,
+): SpaceThreadPluginViewPage => {
+  const goal = fixtureGoals.find((candidate) => candidate.page === pageId)
+  if (pluginId !== "fixture-goals")
+    return { state: "view_missing", space, pluginId, pageId }
+  if (goal === undefined)
+    return { state: "page_missing", space, pluginId, pageId }
+  return {
+    state: "shown",
+    space,
+    pluginId,
+    pageId,
+    label: "Goals",
+    digest: `fixture-${pageId}-1`,
+    tasks: fixtureGoalTasks,
+    talkTo: goal.owner,
+    document: fixtureGoalsDocument(
+      `fixture-${pageId}`,
+      fixtureGoalPageRoot(goal),
+      goal.title,
+      goal.owner,
+    ),
+  }
+}
 
 const openingQuestion = [
   "I want this space to be somewhere the team can return to throughout the week, not just a place to send a quick request. When someone opens it after a few days away, they should be able to understand what changed and why.",
@@ -2206,6 +2526,20 @@ export const makeSpaceThreadFixtureLayer = (
               Effect.flatMap(() => publish.live(documentsOf(space))),
             ),
           )
+        }),
+      observePluginViews: ({ space, publish }) =>
+        Effect.gen(function* () {
+          yield* requireSpace(space)
+          yield* publish.initial(fixturePluginViews(space))
+          yield* publish.drain
+          return yield* Effect.never
+        }),
+      observePluginViewPage: ({ space, pluginId, pageId, publish }) =>
+        Effect.gen(function* () {
+          yield* requireSpace(space)
+          yield* publish.initial(fixturePluginViewPage(space, pluginId, pageId))
+          yield* publish.drain
+          return yield* Effect.never
         }),
       observe: ({ space, publish }) =>
         Effect.gen(function* () {

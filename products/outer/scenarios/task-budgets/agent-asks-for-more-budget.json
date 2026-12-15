@@ -1,0 +1,463 @@
+{
+  "id": "agent-asks-for-more-budget",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-budgets",
+    "shows": "A Task with a 1000-token limit reads its own limit through its Task tools, asks the person to raise it to 5000 with update_task request_budget, and creates a child with a wider 2000-token limit, which its own 1000-token limit still covers; the card names the Task by its title and offers to allow 5,000 tokens and the limit stays 1000 until the person approves, after which the Task's view shows 5000 and the Task takes its next turn"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "ask-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "ask-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "ask-task",
+                "goal": {
+                  "statement": "Ask the person for more budget when you need it.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "budgets": {
+                  "tokens": 1000
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ask-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "ask-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-reads",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ask-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const own = await tools.tasks.read({}); return { budgets: own.budgets } }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-sees-budgets",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ask-task"
+        },
+        "match": {
+          "messageIncludes": ["\"meter\": \"tokens\"", "\"limit\": 1000"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ask-sees-budgets"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const asked = await tools.tasks.update({ action: \"request_budget\", budget: { meter: \"tokens\", limit: 5000 }, reason: \"The work needs more tokens.\" }); let widened; try { await tools.tasks.create({ nodes: [{ key: \"wide\", goal: { statement: \"Wider than what is left.\", details: null }, budgets: { tokens: 2000 } }] }); widened = \"created a wider child\" } catch (error) { widened = String(error) } return { asked, widened } }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-creates-wider-child",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ask-task"
+        },
+        "match": {
+          "messageIncludes": ["created a wider child"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ask-creates-wider-child"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "Asked the person for more budget."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ask-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions/0/label",
+          "expect": {
+            "equals": "Allow 5,000 tokens total"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "matches": "asks for a budget of 5,000 tokens total, up from 1,000 tokens total\\. [0-9,]+ tokens? spent so far counts toward it\\. Reason: The work needs more tokens\\.$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-unchanged",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ask-task"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 1000
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "ask-approve",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "ask-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "ask-card"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-raised",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "ask-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/budgetUse/0/limit",
+        "expect": {
+          "equals": 5000
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 5000
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "ask-answer-arrives",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ask-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-finishes",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ask-answer-arrives"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "Carried on with the larger budget."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ask-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

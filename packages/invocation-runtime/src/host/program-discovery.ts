@@ -44,7 +44,8 @@ export function taskCapabilities(
   host: HostSessionState["programPlaceHost"],
 ) {
   if (!tools.has(CODE_MODE_PROGRAM_TOOL)) return undefined
-  const directory = input.folderExecutionDirectory
+  const directory =
+    input.placeFolderExecutionDirectory ?? input.folderExecutionDirectory
   const mounts =
     directory?.kind === "folder_workspace"
       ? directory.mounts.map(
@@ -65,11 +66,10 @@ export function taskCapabilities(
   ])
     .then(([{ resources }, removed]) => {
       const withdrawn = new Set(removed)
-      const rows: string[] = (resources ?? []).map(
+      const resourceRows: string[] = (resources ?? []).map(
         ({ alias, mode, actions }) =>
           alias + " (" + mode + ", " + actions.join(", ") + ")",
       )
-      rows.push(...mounts)
       const namespaces = removed
         ? programNamespaces(
             operations(inventory, withdrawn, {
@@ -81,28 +81,43 @@ export function taskCapabilities(
               "tools." + namespace + " (" + String(count) + ")",
           )
         : []
-      return formatGuide(rows, namespaces)
+      return formatGuide(resourceRows, mounts, namespaces)
     })
-    .catch(() => formatGuide(mounts, []))
+    .catch(() => formatGuide([], mounts, []))
 }
 
-function formatGuide(rows: readonly string[], namespaces: readonly string[]) {
+function formatGuide(
+  resourceRows: readonly string[],
+  mounts: readonly string[],
+  namespaces: readonly string[],
+) {
+  const rows = [...resourceRows, ...mounts]
   const shown = [...rows.slice(0, 8), ...namespaces.slice(0, 8)]
   const more = rows.length + namespaces.length - shown.length
+  const resourceLine =
+    resourceRows.length > 0
+      ? mounts.length > 0
+        ? 'Use tools.resources.list({}) for current scoped Resource bindings (aliases and rights); pass Folder names (without trailing /) to tools.files.task in folders: ["<name>"].'
+        : "Use tools.resources.list({}) for current scoped Resource bindings (aliases and rights)."
+      : mounts.length > 0
+        ? 'No scoped Resource bindings are attached (tools.resources.list({}) returns []). Pass workspace Folder names from cwd (without trailing /) to tools.files.task in folders: ["<name>"].'
+        : "No scoped Resource bindings are attached (tools.resources.list({}) returns [])."
+  const moreHints = [
+    ...(resourceRows.length > 8 ? ["tools.resources.list({})"] : []),
+    ...(namespaces.length > 8 ? ["tools.search()"] : []),
+  ]
+  const moreSuffix =
+    moreHints.length > 0 ? " Use " + moreHints.join(" and ") + " for more." : ""
   return [
     "Task access and program namespaces",
     "Call known tools directly in program_run. To discover operations use tools.search(), then tools.search({namespace}) or tools.search({query}).",
-    "Use tools.resources.list({}) for current Folder aliases and rights.",
+    resourceLine,
     ...shown.map((row) => {
       const line = row.replaceAll(/\p{Cc}/gu, " ")
       return line.length > 112 ? line.slice(0, 109) + "…" : line
     }),
     ...(more > 0
-      ? [
-          "Additional entries omitted (" +
-            String(more) +
-            "). Use tools.resources.list({}) and tools.search() for more.",
-        ]
+      ? ["Additional entries omitted (" + String(more) + ")." + moreSuffix]
       : []),
   ].join("\n")
 }

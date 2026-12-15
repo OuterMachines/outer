@@ -84,7 +84,8 @@ import {
   taskStartRefused,
 } from "#outer/task/invocation/start-refusal"
 import { initialTaskTurn } from "#outer/task/projections/submission"
-import { attemptResourceGrantOf } from "#outer/task/resources/attempt-resource-grant"
+import { issueAttemptGrant } from "#outer/task/resources/attempt-resource-grant"
+import type { TaskBudgetFigure } from "#outer/task/resources/task-budgets"
 import type { SpaceAgentHarness } from "#outer/spaces/space-agent-harnesses"
 
 export type PreparedAttemptStart = {
@@ -94,6 +95,7 @@ export type PreparedAttemptStart = {
   readonly processor: DistributionProcessor | null
   readonly executor: TaskAttemptExecutor
   readonly attemptGrant: AttemptResourceGrant
+  readonly budgetFigures: ReadonlyArray<TaskBudgetFigure>
   readonly runtimeContext: SpaceRuntimeContext
   readonly ownerPrincipal: OwnerPrincipalRef
   readonly system: CompiledInstructions
@@ -620,10 +622,13 @@ function processorExecutionOf(input: {
       return yield* refusedPlan(
         `The Task's harness ${processorId} has no prepared native inventory.`,
       )
-    const codeModeExposure = yield* captureProcessorModelToolExposure({
-      runtimeContext: input.space.runtimeContext,
-      toolsDisabled: toolMode === "none" || input.task.tools?.length === 0,
-    })
+    const liveCall = processor.protocolCapabilities?.liveCall === true
+    const codeModeExposure = liveCall
+      ? undefined
+      : yield* captureProcessorModelToolExposure({
+          runtimeContext: input.space.runtimeContext,
+          toolsDisabled: toolMode === "none" || input.task.tools?.length === 0,
+        })
     const programSurface =
       codeModeExposure?.tools.some(
         (tool) => tool.name === CODE_MODE_PROGRAM_TOOL,
@@ -985,7 +990,7 @@ export function planStart(input: {
     const requestedCeilings = decodeRequestedCeilings(
       listed.input.requestedResourceCeilings,
     )
-    const attemptGrant = yield* attemptResourceGrantOf({
+    const issued = yield* issueAttemptGrant({
       task,
       grantId: input.grantId,
       attemptId,
@@ -998,6 +1003,7 @@ export function planStart(input: {
         ? { requestedCeilings: requestedCeilings.value }
         : {}),
     })
+    const attemptGrant = issued.grant
     const start: AttemptStartInput = { ...listed, authorityRefs }
     const keeps = input.key !== null
     const planWith = (
@@ -1271,6 +1277,7 @@ export function planStart(input: {
         processor,
         executor,
         attemptGrant,
+        budgetFigures: issued.budgetFigures,
         runtimeContext: space.runtimeContext,
         ownerPrincipal: input.ownerPrincipal,
         system: prompt.system,

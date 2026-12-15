@@ -57,6 +57,7 @@ export type AcceptDecision<P> =
       readonly taskId: string
       readonly by: string
       readonly closed: boolean
+      readonly budget?: true
     }
 
 type Decided =
@@ -136,6 +137,7 @@ export function accept<P, E0, R0, E1, R1>(input: {
               taskId: input.taskId,
               by: under.taskId,
               closed: under.closed,
+              ...(under.budget === true ? { budget: true as const } : {}),
             }
             return held
           }

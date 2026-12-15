@@ -7,6 +7,13 @@ artifacts, run `bun run check:generated-artifacts` (including
 the actual builds. Follow the [verification skill](../../docs/verification/SKILL.md)
 and [feature map](../../docs/verification/features/README.md).
 
+A landing or merge with contract changes records them with
+`bun run contract:step`, then regenerates the peer and lead baselines with
+`bun run contract:peer-baseline` and `bun run contract:lead-baseline`. For a
+conflict in `contract-revisions.ts` or `journal-contracts.json`, take one
+side and run the step again. Never run `bun run contract:seal`; it belongs to
+`bun run release:cut`.
+
 ## Product store
 
 The runtime installs and validates the generated roster under

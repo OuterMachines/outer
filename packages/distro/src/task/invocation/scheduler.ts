@@ -398,6 +398,23 @@ import {
   LocalPlacesKeptNotices,
 } from "#outer/local-places/keeper"
 import { ResourceMeterService } from "#outer/task/resources/meter"
+import {
+  outerTaskBudgetSpent,
+  TASK_BUDGET_PAUSED,
+} from "#outer/database/task-tree-budget-schema"
+import {
+  budgetRefusalOfDiagnostics,
+  taskLimitStopSummary,
+} from "#outer/model-egress/budget-refusal"
+import {
+  outgrownAttemptGrant,
+  spentFigureOf,
+  spentTaskBudget,
+  type TaskBudgetFigure,
+  taskBudgetFigures,
+  taskBudgetPausedSummary,
+  taskBudgetRaisedSummary,
+} from "#outer/task/resources/task-budgets"
 import { WorkspaceAuthorityService } from "@outer/services/workspace"
 import { ProductDistributionService } from "#outer/distribution/product-distribution"
 import {
@@ -456,6 +473,7 @@ import {
 } from "#outer/task/core/card-wake"
 import { takesQuestionTurn } from "#outer/task/core/question-rise"
 import { raiseFromRun } from "#outer/task/core/raise-routing"
+import { withdrawStaleTaskRaiseInputs } from "#outer/task/core/raise-turn-status"
 import {
   raiseUnstarted,
   releaseUntilStarted,
@@ -902,6 +920,7 @@ const decodeDeliveredResults = Schema.decodeUnknownOption(
 class SetupNotBuilt extends Data.Class<{ readonly reason: string | null }> {}
 const START_DEADLINE_RETRY_MS = [5_000, 15_000, 45_000]
 const START_DEADLINE_MISSES_KEPT_MS = 10 * 60 * 1_000
+const TREE_SPENT_POLL_MS = 2_000
 const SESSION_GONE_RESTARTS_KEPT_MS = 60 * 1_000
 const LATE_MCP_LISTING_KEPT_MS = 5 * 60 * 1_000
 const SESSION_AHEAD_TRIES = 3
@@ -4104,6 +4123,7 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               taskId: decision.taskId,
               by: decision.by,
               closed: decision.closed,
+              budget: decision.budget === true,
             }),
           )
         : decision.kind === "live"
@@ -4945,6 +4965,15 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               turnId: row.ref,
             })
             if (recorded === undefined || recorded.turn === null) continue
+            const stale = yield* withdrawStaleTaskRaiseInputs({
+              database: sqlite,
+              taskId: attempt.taskId,
+              turns: [recorded.turn],
+            }).pipe(Effect.orElseSucceed(() => new Set<string>()))
+            if (stale.has(row.ref)) {
+              forwarded.length = 0
+              continue
+            }
             const steered: SteeredTurn = {
               turnId: row.ref,
               turn: recorded.turn,
@@ -7336,6 +7365,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         )
         const told = yield* keptTurnsTold(task, turns)
         const text = yield* consumedTurnText({
+          database: sqlite,
+          taskId: task.taskId,
           consumed: untold,
           readers: yield* policyReaders(task),
           turn: (turnId) =>
@@ -8229,6 +8260,23 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         if (claim !== undefined) turnClaims.set(attempt.attemptId, claim)
         const deadlineAt = harness.planned.prepared.attemptGrant.deadlineAt
         let dispatchingSettled = false
+        let stoppedForBudget: TaskBudgetFigure | undefined
+        let raisedDuring: TaskBudgetFigure | undefined
+        const grantFigures = harness.planned.prepared.budgetFigures
+        const grantIssuedAt = Date.parse(
+          harness.planned.prepared.attemptGrant.issuedAt,
+        )
+        const grantCeilings = harness.planned.prepared.attemptGrant.ceilings
+        const outgrown = (now: ReadonlyArray<TaskBudgetFigure>) =>
+          outgrownAttemptGrant({
+            start: grantFigures,
+            now,
+            ceilings: grantCeilings,
+            elapsedMs:
+              clock.currentTimeMillisUnsafe() -
+              grantIssuedAt +
+              2 * TREE_SPENT_POLL_MS,
+          })
         const joined = Fiber.join(dispatching).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
@@ -8237,7 +8285,24 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           ),
           Effect.map(Option.some),
         )
-        const finished = yield* (
+        const treeSpent = budgetRead(taskBudgetFigures(attempt.taskId)).pipe(
+          Effect.map((figures) => {
+            const spent = spentFigureOf(figures)
+            if (spent !== undefined) {
+              stoppedForBudget = spent
+              return true
+            }
+            raisedDuring = outgrown(figures)
+            return raisedDuring !== undefined
+          }),
+          Effect.orElseSucceed(() => false),
+          Effect.repeat({
+            until: (stop) => stop,
+            schedule: Schedule.spaced(Duration.millis(TREE_SPENT_POLL_MS)),
+          }),
+          Effect.as(Option.none()),
+        )
+        const finished = yield* Effect.raceFirst(
           deadlineAt === null
             ? joined
             : joined.pipe(
@@ -8250,7 +8315,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                   ),
                 ),
                 Effect.map(Option.flatten),
-              )
+              ),
+          treeSpent,
         ).pipe(
           Effect.onExit((exit) =>
             Effect.gen(function* () {
@@ -8258,7 +8324,12 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                 if (Exit.isSuccess(exit) && Option.isNone(exit.value)) {
                   yield* interruptActiveRunner({
                     attemptId: attempt.attemptId,
-                    reason: "The Attempt ran past its deadline.",
+                    reason:
+                      stoppedForBudget !== undefined
+                        ? "The Task's budget is used up."
+                        : raisedDuring !== undefined
+                          ? "The Task's budget was raised past what this Attempt was given; a new Attempt carries on."
+                          : "The Attempt ran past its deadline.",
                   }).pipe(Effect.ignore)
                 }
                 yield* Fiber.interrupt(dispatching)
@@ -8515,6 +8586,69 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           return startAgain
         }
         startDeadlineMisses.delete(attempt.taskId)
+        const failedHere =
+          Option.isNone(settledAs) ||
+          (settledAs.value.lifecycle === "terminal" &&
+            settledAs.value.terminalOutcome === "failed")
+        const refusedInTurn =
+          openSession?.budgetRefusedInTurn() ??
+          (Option.isSome(settledAs)
+            ? budgetRefusalOfDiagnostics(settledAs.value.diagnostics ?? [])
+            : undefined)
+        const grantDeadlineAt = harness.planned.prepared.attemptGrant.deadlineAt
+        const ranPastDeadline =
+          stoppedForBudget === undefined &&
+          raisedDuring === undefined &&
+          (Option.isNone(finished) ||
+            (grantDeadlineAt !== null &&
+              clock.currentTimeMillisUnsafe() >= Date.parse(grantDeadlineAt)))
+        const pausedOn =
+          stoppedForBudget ??
+          (failedHere && refusedInTurn?.cause?.kind === "task_tree"
+            ? yield* budgetRead(taskBudgetFigures(attempt.taskId)).pipe(
+                Effect.map(spentFigureOf),
+                Effect.orElseSucceed(() => undefined),
+              )
+            : undefined)
+        const summary = !failedHere
+          ? undefined
+          : pausedOn !== undefined
+            ? taskBudgetPausedSummary(pausedOn)
+            : raisedDuring !== undefined
+              ? taskBudgetRaisedSummary(raisedDuring)
+              : refusedInTurn === undefined && !ranPastDeadline
+                ? undefined
+                : taskLimitStopSummary({
+                    refusal: refusedInTurn,
+                    ranPastDeadline,
+                    grantFigures,
+                    grant: harness.planned.prepared.attemptGrant,
+                  })
+        if (summary !== undefined) {
+          providerContinuations.delete(attempt.taskId)
+          const ended = Option.isSome(settledAs)
+            ? settledAs.value
+            : yield* failedBoundaryResult(
+                attempt,
+                summary,
+                classifySchedulerFailure({ kind: "budget_exhaustion" }),
+              )
+          const { failureClass: _failureClass, ...kept } = ended
+          return yield* coreTurnResult(
+            harnessSettlingOf(attempt, harness.planned),
+            yield* admitAttemptProviderResult({
+              ...kept,
+              lifecycle: "waiting",
+              terminalOutcome: null,
+              continuation: null,
+              summary,
+              diagnostics: [
+                ...(ended.diagnostics ?? []),
+                { code: TASK_BUDGET_PAUSED, summary },
+              ],
+            }),
+          )
+        }
         const gaveUp =
           Option.isSome(settledAs) && harnessGaveUpTransiently(settledAs.value)
         const continued = gaveUp
@@ -10353,7 +10487,16 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       })
     const holdRow = (taskId: string) =>
       cachedTaskRow(sqlite, taskId).pipe(Effect.map((held) => held?.row))
-    const heldBy = (taskId: string) =>
+    const budgetRead = <A, E>(
+      effect: Effect.Effect<A, E, SqliteGatewayDatabase>,
+    ) =>
+      effect.pipe(
+        Effect.provideService(SqliteGatewayDatabase, sqlite),
+        Option.isSome(budgetPolicies)
+          ? Effect.provideService(UserBudgetPolicyService, budgetPolicies.value)
+          : (read) => read,
+      )
+    const heldUnderAncestor = (taskId: string) =>
       Effect.gen(function* () {
         const walked = new Set<string>([taskId])
         let current = yield* holdRow(taskId)
@@ -10376,6 +10519,19 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             return { taskId: parent, closed: true }
         }
         return null
+      })
+    const heldBy = (taskId: string) =>
+      Effect.gen(function* () {
+        const under = yield* heldUnderAncestor(taskId)
+        if (under !== null) return under
+        const spent = yield* budgetRead(spentTaskBudget(taskId))
+        if (spent === undefined) return null
+        yield* sqlite.db
+          .insert(outerTaskBudgetSpent)
+          .values({ taskId: spent.taskId })
+          .onConflictDoNothing()
+          .run()
+        return { taskId: spent.taskId, closed: false, budget: true as const }
       }).pipe(
         Effect.mapError(
           coreTaskError(`Whether Task ${taskId} is held could not be read.`),

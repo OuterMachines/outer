@@ -1,6 +1,7 @@
 import {
   forgetAttachedBlob,
   rememberAttachedBlob,
+  withImagesDimensions,
 } from "#internal/attachment-blobs"
 import {
   formatSelectionQuotes,
@@ -52,6 +53,8 @@ import {
   useOuterClientRouteCreateFolderSpace,
   useOuterClientRouteAttachFolderSpace,
   useOuterClientRouteSpace,
+  useOuterClientRouteSpaceView,
+  useOuterClientRouteSpaceViewPage,
 } from "#internal/route-projection"
 import type { ResourceState } from "@outer/constellation"
 import {
@@ -135,6 +138,10 @@ import {
   QuoteChips,
   type QuoteChipItem,
   SpaceDocumentPage,
+  SpacePluginViewPage,
+  SpacePillSidebarToggle,
+  type SpacePluginViewHeading,
+  OuterUiDocument,
   SpaceDocumentLinkChip,
   MentionChip,
   SettingsGroup,
@@ -181,6 +188,8 @@ import type {
   SpaceThreadAttachment,
   SpaceThreadCitation,
   SpaceThreadDocuments,
+  SpaceThreadPluginView,
+  SpaceThreadPluginViewPage,
   SpaceThreadFormAnswer,
   SpaceThreadLink,
   SpaceThreadMessage,
@@ -235,7 +244,12 @@ import {
 import {
   MAXIMUM_SPACE_SETTINGS_PANEL_WIDTH_PX,
   MINIMUM_SPACE_SETTINGS_PANEL_WIDTH_PX,
+  makeUiDocumentPresentationTarget,
 } from "@outer/design-contract"
+import {
+  decodeAdmittedUiDocument,
+  type UiDocumentNode,
+} from "@outer/services/ui-document"
 import { useOuterClientPreparedAppearance } from "#internal/application-appearance"
 import { useOuterClientSessionSpaceCatalog } from "#internal/command-shortcut-presentation"
 import { identityColorValue } from "#internal/identity-palette"
@@ -262,6 +276,8 @@ import {
   SpaceRoutinesResource,
   SpaceRoutineThreadResource,
   SpaceDocumentsResource,
+  SpacePluginViewsResource,
+  SpacePluginViewPageResource,
   SpaceFoldersResource,
   SpaceExecutionSettingsAction,
   SpaceExecutionSettingsResource,
@@ -450,6 +466,15 @@ const describeAttachments = (
           },
         }
   })
+}
+
+const addSizedAttachments = (
+  files: ReadonlyArray<File>,
+  add: (attachments: ReadonlyArray<SpaceThreadAttachment>) => void,
+) => {
+  Effect.runFork(
+    withImagesDimensions(describeAttachments(files)).pipe(Effect.map(add)),
+  )
 }
 
 const pickAttachmentFiles = (
@@ -1242,6 +1267,8 @@ const attachmentToMarkdownEmbed = (
       kind: "image",
       src: attachment.preview.src,
       alt: caption.length > 0 ? caption : attachment.preview.alt,
+      width: attachment.preview.width,
+      height: attachment.preview.height,
       caption: caption.length > 0 ? caption : undefined,
       onOpen:
         onOpenAttachment === undefined
@@ -1993,6 +2020,33 @@ type SpaceDocumentQuote = {
   readonly path: string
   readonly excerpt: string
   readonly directory?: string | null
+  readonly view?: string
+}
+
+type SpaceTaskQuote = SpaceDocumentQuote & { readonly taskId: string }
+
+type SpaceTalkPanel = {
+  readonly taskId: string
+  readonly placeholder: string
+  readonly quoted: SpaceDocumentQuote | undefined
+  readonly onDismissQuote: () => void
+  readonly autoFocus: boolean
+}
+
+const talkPanelProps = (talk: SpaceTalkPanel | undefined, taskId: string) =>
+  talk === undefined || talk.taskId !== taskId
+    ? {}
+    : {
+        placeholder: talk.placeholder,
+        quoted: talk.quoted,
+        onDismissQuote: talk.onDismissQuote,
+        autoFocus: talk.autoFocus,
+      }
+
+type SpaceTalkTarget = {
+  readonly space: string
+  readonly taskId: string
+  readonly title: string
 }
 
 const formatDocumentQuote = (
@@ -2002,7 +2056,9 @@ const formatDocumentQuote = (
   const typedBody = typed.trim()
   if (quoted === undefined) return typedBody
   return [
-    `Quoting the document "${quoted.title}" (${quoted.directory ?? ""}${quoted.path}):`,
+    quoted.view === undefined
+      ? `Quoting the document "${quoted.title}" (${quoted.directory ?? ""}${quoted.path}):`
+      : `Quoting the ${quoted.view} page "${quoted.title}":`,
     quoted.excerpt
       .split("\n")
       .map((line) => `> ${line}`)
@@ -2024,6 +2080,280 @@ const selectionQuoteItems = (
 
 const rememberedDocumentPlaces = new Map<string, SpaceDocumentPlace>()
 const seenDocumentVersions = new Map<string, string>()
+
+const READ_ONLY_VIEW_TARGET = makeUiDocumentPresentationTarget(() => undefined)
+
+const levelTwoHeadings = (
+  node: UiDocumentNode,
+): ReadonlyArray<SpacePluginViewHeading> =>
+  node.kind === "heading"
+    ? node.level === 2
+      ? [{ nodeId: node.nodeId, text: node.text }]
+      : []
+    : node.kind === "card" && node.title !== undefined
+      ? [
+          { nodeId: node.nodeId, text: node.title },
+          ...node.children.flatMap(levelTwoHeadings),
+        ]
+      : node.kind === "split"
+        ? [...node.main, ...node.aside].flatMap(levelTwoHeadings)
+        : "children" in node
+          ? node.children.flatMap(levelTwoHeadings)
+          : []
+
+const viewSearch = (pluginId: string, page?: string) =>
+  `?${new URLSearchParams(
+    page === undefined ? { view: pluginId } : { view: pluginId, page },
+  ).toString()}`
+
+const shownViewDocument = (document: typeof Schema.Json.Type) =>
+  Effect.runSync(
+    Effect.option(
+      Effect.try(() =>
+        decodeAdmittedUiDocument({ document, admittedActions: [] }),
+      ),
+    ),
+  )
+
+const useViewTaskReference = (
+  tasks: ReadonlyArray<SpaceThreadCitation>,
+  talk?: {
+    readonly taskId: string
+    readonly open: (task: SpaceThreadCitation) => void
+  },
+) => {
+  const openSpaceTask = useOpenSpaceTask()
+  const openTask = (task: SpaceThreadCitation) =>
+    talk !== undefined && task.taskId === talk.taskId
+      ? talk.open(task)
+      : openSpaceTask(task)
+  const byId = useMemo(
+    () => new Map(tasks.map((task) => [task.taskId, task])),
+    [tasks],
+  )
+  return (taskId: string) => {
+    const task = byId.get(taskId)
+    if (task === undefined) return undefined
+    const pausedOnBudget =
+      task.status === "waiting" &&
+      (task.budgetPaused === true ||
+        (task.budget ?? []).some((limit) => limit.left === 0))
+    return {
+      title: task.title ?? taskLabel(task),
+      status: task.status,
+      statusLabel: pausedOnBudget
+        ? "Paused, budget spent"
+        : spaceThreadTaskStatusLabel(task.status),
+      onOpen: () => openTask(task),
+      ...(task.budget === undefined ? {} : { budget: task.budget }),
+    }
+  }
+}
+
+const viewTalkTask = (page: SpaceThreadPluginViewPage | undefined) =>
+  page?.state === "shown" && page.talkTo !== undefined
+    ? page.tasks.find((task) => task.taskId === page.talkTo)
+    : undefined
+
+const viewTaskTitle = (task: SpaceThreadCitation) =>
+  task.title ?? taskLabel(task)
+
+const SpacePluginViewPageContent = ({
+  space,
+  spaceName,
+  pluginId,
+  pageId,
+  label,
+  onQuote,
+  onTalk,
+  onQuoteToTask,
+}: {
+  readonly space: string
+  readonly spaceName: string
+  readonly pluginId: string
+  readonly pageId: string
+  readonly label: string
+  readonly onQuote: (quote: SpaceDocumentQuote) => void
+  readonly onTalk: (task: SpaceThreadCitation) => void
+  readonly onQuoteToTask: (
+    task: SpaceThreadCitation,
+    quote: SpaceDocumentQuote,
+  ) => void
+}) => {
+  const navigation = useOuterRootViewNavigation()
+  const spacePath = `/spaces/${encodeURIComponent(space)}`
+  const resource = useResource(SpacePluginViewPageResource, {
+    space,
+    pluginId,
+    pageId,
+  })
+  const page =
+    resource.status === "ready" || resource.status === "refreshing"
+      ? resource.value
+      : undefined
+  const shown = page?.state === "shown" ? page : undefined
+  const asked = JSON.stringify([space, pluginId, pageId])
+  const [left, setLeft] = useState<string>()
+  if (page !== undefined && page.state !== "shown" && left !== asked) {
+    setLeft(asked)
+    navigation.open(
+      spacePath,
+      page.state === "page_missing" ? viewSearch(pluginId) : "",
+      { replace: true },
+    )
+  }
+  const document = useMemo(
+    () =>
+      shown === undefined ? Option.none() : shownViewDocument(shown.document),
+    [shown],
+  )
+  const talkTask = viewTalkTask(shown)
+  const taskReference = useViewTaskReference(
+    shown?.tasks ?? [],
+    talkTask === undefined
+      ? undefined
+      : { taskId: talkTask.taskId, open: onTalk },
+  )
+  if (shown === undefined) return null
+  const title = Option.match(document, {
+    onNone: () => label,
+    onSome: (decoded) => decoded.title ?? label,
+  })
+  const quoteOf = (excerpt: string): SpaceDocumentQuote => ({
+    space,
+    title,
+    path: pageId,
+    excerpt,
+    view: label,
+  })
+  return (
+    <SpacePluginViewPage
+      key={asked}
+      label={title}
+      above={{
+        label,
+        onOpen: () => navigation.open(spacePath, viewSearch(pluginId)),
+      }}
+      quoteActions={
+        talkTask === undefined
+          ? [
+              {
+                id: "space",
+                label: "Quote",
+                onQuote: (excerpt) => onQuote(quoteOf(excerpt)),
+              },
+            ]
+          : [
+              {
+                id: "space",
+                label: `Quote in ${spaceName}`,
+                onQuote: (excerpt) => onQuote(quoteOf(excerpt)),
+              },
+              {
+                id: "task",
+                label: `Quote in ${viewTaskTitle(talkTask)}`,
+                onQuote: (excerpt) => onQuoteToTask(talkTask, quoteOf(excerpt)),
+              },
+            ]
+      }
+    >
+      {Option.isNone(document) ? (
+        <Text tone="muted">This page can't be shown right now.</Text>
+      ) : (
+        <OuterUiDocument
+          aria-label={title}
+          document={document.value}
+          target={READ_ONLY_VIEW_TARGET}
+          interactionState={[]}
+          images={[]}
+          variant="page"
+          taskReference={taskReference}
+          openPage={(next) =>
+            navigation.open(spacePath, viewSearch(pluginId, next))
+          }
+        />
+      )}
+    </SpacePluginViewPage>
+  )
+}
+
+const SpacePluginPageTalkToggle = ({
+  space,
+  pluginId,
+  pageId,
+  isOpen,
+  onToggle,
+}: {
+  readonly space: string
+  readonly pluginId: string
+  readonly pageId: string
+  readonly isOpen: (taskId: string) => boolean
+  readonly onToggle: (task: SpaceThreadCitation) => void
+}) => {
+  const resource = useResource(SpacePluginViewPageResource, {
+    space,
+    pluginId,
+    pageId,
+  })
+  const talkTask = viewTalkTask(
+    resource.status === "ready" || resource.status === "refreshing"
+      ? resource.value
+      : undefined,
+  )
+  if (talkTask === undefined) return null
+  const title = viewTaskTitle(talkTask)
+  return (
+    <SpacePillSidebarToggle
+      sidebar={{
+        open: isOpen(talkTask.taskId),
+        onToggle: () => onToggle(talkTask),
+        openLabel: `Message ${title}`,
+        closeLabel: `Hide ${title}`,
+      }}
+    />
+  )
+}
+
+const SpacePluginViewContent = ({
+  view,
+  onOpenPage,
+}: {
+  readonly view: SpaceThreadPluginView
+  readonly onOpenPage: (page: string) => void
+}) => {
+  const document = useMemo(
+    () => shownViewDocument(view.document),
+    [view.document],
+  )
+  const taskReference = useViewTaskReference(view.tasks)
+  return (
+    <SpacePluginViewPage
+      label={view.label}
+      {...(view.description === undefined
+        ? {}
+        : { description: view.description })}
+      headings={Option.match(document, {
+        onNone: () => [],
+        onSome: ({ root }) => levelTwoHeadings(root),
+      })}
+    >
+      {Option.isNone(document) ? (
+        <Text tone="muted">This view can't be shown right now.</Text>
+      ) : (
+        <OuterUiDocument
+          aria-label={view.label}
+          document={document.value}
+          target={READ_ONLY_VIEW_TARGET}
+          interactionState={[]}
+          images={[]}
+          variant="page"
+          taskReference={taskReference}
+          openPage={onOpenPage}
+        />
+      )}
+    </SpacePluginViewPage>
+  )
+}
 
 const SpaceDocumentView = ({
   documents,
@@ -4737,6 +5067,7 @@ const SpaceDetailsPanel = ({
   quotedDocuments,
   onDismissDocumentsQuote,
   autoFocusDocuments,
+  talk,
 }: {
   readonly senderColor?: string
   readonly onOpenAttachment: SpaceAttachmentOpenHandler
@@ -4751,6 +5082,7 @@ const SpaceDetailsPanel = ({
   readonly quotedDocuments?: SpaceDocumentQuote
   readonly onDismissDocumentsQuote?: () => void
   readonly autoFocusDocuments?: boolean
+  readonly talk?: SpaceTalkPanel
 }) => {
   useResource(SpaceRoutinesResource, { space })
   const moreTasks = useAction(SpaceThreadMoreTasksAction)
@@ -4818,6 +5150,7 @@ const SpaceDetailsPanel = ({
         onOpenChild={(opened) =>
           onPanelViewChange({ ...routine, child: opened })
         }
+        {...talkPanelProps(talk, routine.routine)}
         {...(isDocuments
           ? {
               placeholder: "Message Documents",
@@ -4918,6 +5251,7 @@ const SpaceDetailsPanel = ({
           onPanelViewChange({ taskTree: selectedRoot.id, child })
         }
         openWait={openWait}
+        {...talkPanelProps(talk, selectedRoot.id)}
       />
     )
   }
@@ -6337,7 +6671,9 @@ const SpaceTaskThreadPanel = ({
     awayHeadline === undefined &&
     lastSpoken?.sender.isSelf === true
   const addAttachments = (files: ReadonlyArray<File>) =>
-    setAttachments((current) => [...current, ...describeAttachments(files)])
+    addSizedAttachments(files, (added) =>
+      setAttachments((current) => [...current, ...added]),
+    )
   const composerLabel = `Message ${title}`
   const focusComposer = useCallback(
     () =>
@@ -6856,7 +7192,9 @@ const DocumentPreviewTaskOverlay = ({
       .map((message) => message.id),
   )
   const addAttachments = (files: ReadonlyArray<File>) =>
-    setAttachments((current) => [...current, ...describeAttachments(files)])
+    addSizedAttachments(files, (added) =>
+      setAttachments((current) => [...current, ...added]),
+    )
 
   const thread: DocumentPreviewThread = {
     title,
@@ -7543,7 +7881,32 @@ const SpaceThreadTranscriptView = ({
       seenDocumentVersions.set(space, documents.versionId)
     setDocumentPlaceState({ space, ...next })
   }
-  const documentOpen = place.open && documents !== undefined
+  const pluginViewsResource = useResource(SpacePluginViewsResource, { space })
+  const pluginViewsRead =
+    pluginViewsResource.status === "ready" ||
+    pluginViewsResource.status === "refreshing"
+  const pluginViews = pluginViewsRead ? pluginViewsResource.value.views : []
+  const viewNavigation = useOuterRootViewNavigation()
+  const spacePath = `/spaces/${encodeURIComponent(space)}`
+  const routedView = useOuterClientRouteSpaceView()
+  const routedPage = useOuterClientRouteSpaceViewPage()
+  const shownPluginView =
+    routedView === undefined
+      ? undefined
+      : pluginViews.find((view) => view.pluginId === routedView)
+  const viewGone =
+    routedView !== undefined &&
+    routedPage === undefined &&
+    pluginViewsRead &&
+    shownPluginView === undefined
+  const routedViewKey = JSON.stringify([space, routedView ?? null])
+  const [leftView, setLeftView] = useState<string>()
+  if (viewGone && leftView !== routedViewKey) {
+    setLeftView(routedViewKey)
+    viewNavigation.open(spacePath, "", { replace: true })
+  }
+  const documentOpen =
+    place.open && documents !== undefined && routedView === undefined
   const documentsTaskId = documents?.taskId ?? null
   const documentBack = documentPlaceBack(place)
   const documentForward = documentPlaceForward(place)
@@ -7564,6 +7927,14 @@ const SpaceThreadTranscriptView = ({
   const [documentsFocusNonce, setDocumentsFocusNonce] = useState(0)
   const quotedDocuments =
     quotingDocuments?.space === space ? quotingDocuments : undefined
+  const [talking, setTalking] = useState<SpaceTalkTarget>()
+  const [talkFocusNonce, setTalkFocusNonce] = useState(0)
+  const talkingHere = talking?.space === space ? talking : undefined
+  const [quotingTask, setQuotingTask] = useState<SpaceTaskQuote>()
+  const quotedTask =
+    quotingTask?.space === space && quotingTask.taskId === talkingHere?.taskId
+      ? quotingTask
+      : undefined
   const focusDocumentsComposer = useCallback(() => {
     requestAnimationFrame(() =>
       document
@@ -7577,7 +7948,17 @@ const SpaceThreadTranscriptView = ({
   const popoutOpen = documentOpen && popoutSpace === space
   const toggleDocument = () => {
     setPopoutSpace(undefined)
+    if (routedView !== undefined) viewNavigation.open(spacePath, "")
     setDocumentPlace({ ...place, open: !documentOpen })
+  }
+  const togglePluginView = (pluginId: string) => {
+    if (routedView === pluginId) {
+      viewNavigation.open(spacePath, "")
+      return
+    }
+    setPopoutSpace(undefined)
+    if (place.open) setDocumentPlace({ ...place, open: false })
+    viewNavigation.open(spacePath, viewSearch(pluginId))
   }
   useCommandRegistration(SpaceDocumentToggleCommand, {
     input: { version: 1, space },
@@ -7863,14 +8244,17 @@ const SpaceThreadTranscriptView = ({
       : spaceSettingsPanelWidthPx
   const setPanelWidth = (value: number) =>
     setPanelWidthState({ source: spaceSettingsPanelWidthPx, value })
-  const addAttachments = (files: ReadonlyArray<File>) => {
-    const attachments = describeAttachments(files)
-    if (attachments.length === 0) return
-    view.dispatch({ version: 1, _tag: "attachments-added", attachments })
-    rememberSpaceThreadComposer(space, {
-      attachments: [...view.state.attachments, ...attachments],
+  const addAttachments = (files: ReadonlyArray<File>) =>
+    addSizedAttachments(files, (attachments) => {
+      if (attachments.length === 0) return
+      view.dispatch({ version: 1, _tag: "attachments-added", attachments })
+      rememberSpaceThreadComposer(space, {
+        attachments: [
+          ...(rememberedSpaceThreadComposer(space)?.attachments ?? []),
+          ...attachments,
+        ],
+      })
     })
-  }
   const attach = () => pickAttachmentFiles(addAttachments)
   // Every publication carries only the newest stretch of the record; the
   // Surface folds each into the messages it holds, so appends cost the
@@ -8475,6 +8859,25 @@ const SpaceThreadTranscriptView = ({
     if (documentsThreadOpen) togglePanel(false)
     else openDocumentsThread()
   }
+  const talkThreadOpen = (taskId: string) =>
+    panelOpen && panelViewTaskId(shownPanelView) === taskId
+  const openTalk = (task: SpaceThreadCitation) => {
+    const title = viewTaskTitle(task)
+    setTalking({ space, taskId: task.taskId, title })
+    setTalkFocusNonce((count) => count + 1)
+    openTask(task)
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLTextAreaElement>(
+          `textarea[aria-label="${CSS.escape(`Message ${title}`)}"]`,
+        )
+        ?.focus({ preventScroll: true }),
+    )
+  }
+  const toggleTalk = (task: SpaceThreadCitation) => {
+    if (talkThreadOpen(task.taskId)) togglePanel(false)
+    else openTalk(task)
+  }
   const pane = (
     <SpaceThreadPane
       accentColor={senderColor}
@@ -8500,6 +8903,54 @@ const SpaceThreadTranscriptView = ({
         call.execute({ space, operation })
       }}
       onCallPress={toggleRootsPanel}
+      pluginViews={pluginViews.map((pluginView) => ({
+        id: pluginView.pluginId,
+        label: pluginView.label,
+        icon: pluginView.icon,
+        open: shownPluginView?.pluginId === pluginView.pluginId,
+        onToggle: () => togglePluginView(pluginView.pluginId),
+        accessory:
+          routedPage !== undefined &&
+          shownPluginView?.pluginId === pluginView.pluginId ? (
+            <SpacePluginPageTalkToggle
+              space={space}
+              pluginId={pluginView.pluginId}
+              pageId={routedPage}
+              isOpen={talkThreadOpen}
+              onToggle={toggleTalk}
+            />
+          ) : undefined,
+        view:
+          routedPage !== undefined &&
+          shownPluginView?.pluginId === pluginView.pluginId ? (
+            <SpacePluginViewPageContent
+              space={space}
+              spaceName={transcript.space.name}
+              pluginId={pluginView.pluginId}
+              pageId={routedPage}
+              label={pluginView.label}
+              onQuote={(quote) => {
+                setQuoting(quote)
+                focusComposer()
+              }}
+              onTalk={openTalk}
+              onQuoteToTask={(task, quote) => {
+                setQuotingTask({ ...quote, taskId: task.taskId })
+                openTalk(task)
+              }}
+            />
+          ) : (
+            <SpacePluginViewContent
+              view={pluginView}
+              onOpenPage={(page) =>
+                viewNavigation.open(
+                  spacePath,
+                  viewSearch(pluginView.pluginId, page),
+                )
+              }
+            />
+          ),
+      }))}
       spaceDocument={
         documents === undefined
           ? undefined
@@ -8867,6 +9318,17 @@ const SpaceThreadTranscriptView = ({
               quotedDocuments={quotedDocuments}
               onDismissDocumentsQuote={() => setQuotingDocuments(undefined)}
               autoFocusDocuments={documentOpen && documentsFocusNonce > 0}
+              talk={
+                talkingHere === undefined
+                  ? undefined
+                  : {
+                      taskId: talkingHere.taskId,
+                      placeholder: `Message ${talkingHere.title}`,
+                      quoted: quotedTask,
+                      onDismissQuote: () => setQuotingTask(undefined),
+                      autoFocus: talkFocusNonce > 0,
+                    }
+              }
             />
           </>
         ) : undefined

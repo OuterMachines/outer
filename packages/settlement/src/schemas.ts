@@ -37,6 +37,7 @@ export const SettlementFailureClassSchema = Schema.Literals([
   "gate_failed",
   "start_failed",
   "unsafe",
+  "program_failed",
 ])
 export type SettlementFailureClass = Schema.Schema.Type<
   typeof SettlementFailureClassSchema

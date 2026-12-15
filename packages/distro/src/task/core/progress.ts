@@ -3,7 +3,6 @@ import { answerApproves } from "#outer/task/authority/request-approval"
 import { restoredConversationOf } from "#outer/conversation/conversation-reader"
 import { citedResultEvidenceRefs } from "#outer/task/projections/evidence-refs"
 import type {
-  ResourceUsage,
   TaskEvidenceRef,
   TaskAttemptRef,
   TaskOutput,
@@ -628,14 +627,9 @@ function onlyOwnAsksOpen(input: {
   )
 }
 
-const canonicalUsageKeys = new WeakMap<
-  ResourceUsage["measurements"][number] | TaskEvidenceRef,
-  string
->()
+const canonicalUsageKeys = new WeakMap<TaskEvidenceRef, string>()
 
-function canonicalUsageKey(
-  value: ResourceUsage["measurements"][number] | TaskEvidenceRef,
-) {
+function canonicalUsageKey(value: TaskEvidenceRef) {
   const known = canonicalUsageKeys.get(value)
   if (known !== undefined) return known
   const key = canonicalJson(value)
@@ -649,13 +643,38 @@ export function aggregateResourceUsage(task: Pick<TaskRecord, "attempts">) {
   )
   const measurements = new Map<
     string,
-    (typeof usages)[number]["measurements"][number]
+    {
+      readonly resource: string
+      readonly unit: string
+      consumed: number
+      readonly evidenceRefs: Map<string, TaskEvidenceRef>
+    }
   >()
   const debitRefs = new Set<string>()
   const evidenceRefs = new Map<string, TaskEvidenceRef>()
   for (const usage of usages) {
-    for (const measurement of usage.measurements)
-      measurements.set(canonicalUsageKey(measurement), measurement)
+    for (const measurement of usage.measurements) {
+      const key = canonicalJson({
+        resource: measurement.resource,
+        unit: measurement.unit,
+      })
+      const existing = measurements.get(key)
+      if (existing === undefined) {
+        const measurementRefs = new Map<string, TaskEvidenceRef>()
+        for (const ref of measurement.evidenceRefs)
+          measurementRefs.set(canonicalUsageKey(ref), ref)
+        measurements.set(key, {
+          resource: measurement.resource,
+          unit: measurement.unit,
+          consumed: measurement.consumed,
+          evidenceRefs: measurementRefs,
+        })
+      } else {
+        existing.consumed += measurement.consumed
+        for (const ref of measurement.evidenceRefs)
+          existing.evidenceRefs.set(canonicalUsageKey(ref), ref)
+      }
+    }
     for (const debitRef of usage.debitRefs) debitRefs.add(debitRef)
     for (const ref of usage.evidenceRefs)
       evidenceRefs.set(canonicalUsageKey(ref), ref)
@@ -663,7 +682,14 @@ export function aggregateResourceUsage(task: Pick<TaskRecord, "attempts">) {
   return {
     measurements: [...measurements.entries()]
       .sort(([left], [right]) => compareCanonicalText(left, right))
-      .map(([, measurement]) => measurement),
+      .map(([, measurement]) => ({
+        resource: measurement.resource,
+        unit: measurement.unit,
+        consumed: measurement.consumed,
+        evidenceRefs: [...measurement.evidenceRefs.entries()]
+          .sort(([left], [right]) => compareCanonicalText(left, right))
+          .map(([, ref]) => ref),
+      })),
     debitRefs: [...debitRefs].sort(compareCanonicalText),
     evidenceRefs: [...evidenceRefs.values()],
   }

@@ -257,7 +257,7 @@ function useArrivedFromWork(status: TaskBubbleStatus) {
   return arrived
 }
 
-function TaskStatusMark({
+export function TaskStatusMark({
   status,
   size = 16,
   outlined = false,

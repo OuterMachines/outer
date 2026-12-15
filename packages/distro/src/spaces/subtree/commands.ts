@@ -89,6 +89,7 @@ import type {
 } from "@outer/gate/contracts/task"
 import { taskStatusLineOf } from "@outer/gate/contracts/task"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { taskBudgetCannotCrossSpaces } from "#outer/task/resources/task-budgets"
 import { isGroupConversation } from "#outer/spaces/declared-root"
 import { spacesStoodIn } from "#outer/spaces/space-standing"
 import {
@@ -2733,6 +2734,7 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
                 if (node.cwd !== undefined) plan.cwd = node.cwd
                 if (node.instructions !== undefined)
                   plan.instructions = node.instructions
+                if (node.budgets !== undefined) plan.budgets = node.budgets
                 const detached =
                   input.parentTaskId !== undefined &&
                   input.target.kind === "root"
@@ -3259,6 +3261,14 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
           author: context.author,
           personId: context.personId,
           sourceSpaceId: context.sourceTask.spaceRef.spaceId,
+        }
+        if (input.space.spaceId !== actor.sourceSpaceId) {
+          const uncountable = yield* taskBudgetCannotCrossSpaces({
+            creatorTaskId: context.sourceTask.taskId,
+            spaceName: `Space ${input.space.spaceSlug}`,
+          }).pipe(Effect.provideService(SqliteGatewayDatabase, sqlite))
+          if (uncountable !== undefined)
+            return yield* refused("target_refused", uncountable)
         }
         yield* requireTaskDisclosure({
           taskId: context.sourceTask.taskId,

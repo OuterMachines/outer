@@ -10,9 +10,12 @@ import {
   type BrowserPreviewTab,
   type DocumentPreviewThread,
 } from "@outer/ui-react"
-import { Option, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { useCallback, useRef, useState } from "react"
-import { rememberAttachedBlob } from "#internal/attachment-blobs"
+import {
+  rememberAttachedBlob,
+  withImageDimensions,
+} from "#internal/attachment-blobs"
 import {
   DESKTOP_BROWSER_PREVIEW_CANCEL_PICK_CHANNEL,
   DESKTOP_BROWSER_PREVIEW_PICK_CHANNEL,
@@ -1170,15 +1173,17 @@ function BrowserPreviewCore({
                 .slice(0, 32) || "page"
         const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" })
         const src = rememberAttachedBlob(blob)
-        onAttachScreenshot({
-          id: `browser-screenshot-${String(captureNumber)}-${String(Date.now())}`,
-          name: `browser-${slug}-${String(captureNumber)}.png`,
-          description: `${formatBytes(blob.size)} · ${capturedUrl}`,
-          preview: {
-            src,
-            alt: `Browser screenshot of ${capturedTitle} (${capturedUrl})`,
-          },
-        })
+        Effect.runFork(
+          withImageDimensions({
+            id: `browser-screenshot-${String(captureNumber)}-${String(Date.now())}`,
+            name: `browser-${slug}-${String(captureNumber)}.png`,
+            description: `${formatBytes(blob.size)} · ${capturedUrl}`,
+            preview: {
+              src,
+              alt: `Browser screenshot of ${capturedTitle} (${capturedUrl})`,
+            },
+          }).pipe(Effect.map(onAttachScreenshot)),
+        )
       })
       .catch(() => undefined)
   }, [activeTab, currentUrl, desktopPreview, onAttachScreenshot])

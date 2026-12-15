@@ -8,6 +8,7 @@ import { outerServiceRegistryLayer } from "#outer/spaces/services/service-regist
 import { spaceRulesServiceLayer } from "#outer/spaces/services/space-rules-service"
 import { lazyOuterSpaceProjectionServiceLayer } from "#outer/spaces/services/space-projection-lazy-service"
 import { spaceDocumentsAnnouncerLayer } from "#outer/spaces/space-documents"
+import { spacePluginViewsAnnouncerLayer } from "#outer/spaces/space-plugin-views"
 
 export function outerSpaceServices(spaces: GatewaySpace[] = []) {
   return composedGatewayModule(
@@ -39,6 +40,7 @@ export function outerSpaceServices(spaces: GatewaySpace[] = []) {
       layer: Layer.mergeAll(
         spaceRulesServiceLayer,
         spaceDocumentsAnnouncerLayer,
+        spacePluginViewsAnnouncerLayer,
         lazyOuterSpaceProjectionServiceLayer.pipe(
           Layer.provideMerge(outerServiceRegistryLayer),
         ),

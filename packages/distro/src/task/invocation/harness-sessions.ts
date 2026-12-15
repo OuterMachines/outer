@@ -193,6 +193,11 @@ import {
   signInUnreadableTooLong,
 } from "#outer/model-egress/credential-unreadable"
 import {
+  budgetRefusalOfError,
+  budgetRefusalOfStream,
+  type ModelBudgetRefusal,
+} from "#outer/model-egress/budget-refusal"
+import {
   missedRunnerStartDeadline,
   modelCallsHeldUntilStopped,
   RunnerLifecycleService,
@@ -534,6 +539,7 @@ export type HarnessSession = {
   readonly restartHarness: (attemptId: string) => Effect.Effect<boolean>
   readonly hostRestartedDuringTurn: () => boolean
   readonly signInUnreadableInTurn: () => string | undefined
+  readonly budgetRefusedInTurn: () => ModelBudgetRefusal | undefined
   readonly mcpListedLate: () => SandboxMcpRunFields | undefined
   readonly mcpCurrent: Effect.Effect<boolean>
   readonly compact: Effect.Effect<
@@ -3162,6 +3168,7 @@ function openHeldHarnessSession(
     let openedSessionId: string | undefined
     let hostRestartsAtTurn = 0
     let signInUnreadable: string | undefined
+    let budgetRefused: ModelBudgetRefusal | undefined
     const signInWatch: SignInWatch = { unreadableSince: undefined }
     const signInRefusedForGood = (seen: {
       readonly unreadable: string | undefined
@@ -3697,20 +3704,34 @@ function openHeldHarnessSession(
                 ? modelTransport
                     .handle(rpc, {
                       emit: (event) =>
-                        signInRefusedForGood({
-                          unreadable: modelStreamSignInUnreadable(event),
-                          readable: modelStreamOpened(event),
+                        Effect.sync(() => {
+                          budgetRefused = modelStreamOpened(event)
+                            ? undefined
+                            : (budgetRefusalOfStream(event) ?? budgetRefused)
                         }).pipe(
-                          Effect.flatMap((refused) =>
-                            stream.emit(
-                              refused
-                                ? modelStreamRefusedForGood(event)
-                                : event,
+                          Effect.andThen(
+                            signInRefusedForGood({
+                              unreadable: modelStreamSignInUnreadable(event),
+                              readable: modelStreamOpened(event),
+                            }).pipe(
+                              Effect.flatMap((refused) =>
+                                stream.emit(
+                                  refused
+                                    ? modelStreamRefusedForGood(event)
+                                    : event,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                     })
                     .pipe(
+                      Effect.tapError((error) =>
+                        Effect.sync(() => {
+                          budgetRefused =
+                            budgetRefusalOfError(error) ?? budgetRefused
+                        }),
+                      ),
                       Effect.catch((error) =>
                         signInRefusedForGood({
                           unreadable: credentialBrieflyUnreadable(error)
@@ -3838,6 +3859,7 @@ function openHeldHarnessSession(
         })
         const finished = yield* Deferred.make<void>()
         signInUnreadable = undefined
+        budgetRefused = undefined
         signInWatch.unreadableSince = undefined
         liveTurn = ref
         const modelRoute: WorkerModelTransport = (rpc, stream) =>
@@ -4253,6 +4275,7 @@ function openHeldHarnessSession(
       hostRestartedDuringTurn: () =>
         attachment.execution.worker.hostRestarts() !== hostRestartsAtTurn,
       signInUnreadableInTurn: () => signInUnreadable,
+      budgetRefusedInTurn: () => budgetRefused,
       mcpListedLate: () =>
         listedMcp?.ready === false ? listedMcp.listedLate() : undefined,
       mcpCurrent,

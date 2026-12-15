@@ -168,7 +168,11 @@ export type WaitingReason = (typeof WAITING_REASONS)[number]
 
 export type HarnessSessionOrigin = (typeof HARNESS_SESSION_ORIGINS)[number]
 
-export type HeldUnder = { readonly taskId: string; readonly closed: boolean }
+export type HeldUnder = {
+  readonly taskId: string
+  readonly closed: boolean
+  readonly budget?: true
+}
 
 export type TurnGates = {
   readonly gatesWait: boolean

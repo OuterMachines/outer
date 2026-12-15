@@ -1,4 +1,9 @@
 import { JournalReader } from "#outer/journal/read"
+import {
+  publicBudgetUse,
+  taskBudgetFigures,
+} from "#outer/task/resources/task-budgets"
+import { UserBudgetPolicyService } from "#outer/task/resources/user-budget-policy-service"
 import { transcriptSourceOf } from "#outer/conversation/transcript-source"
 import {
   historyCallableHandler,
@@ -29,6 +34,7 @@ import {
   type McpToolCallServices,
 } from "#outer/apps/services/mcp-service"
 import { taskEvidenceOf } from "#outer/task/outputs/task-evidence"
+import { latestSavedBranchVersionsOf } from "#outer/folders/branch-versions"
 import { SpaceFolderRepository } from "#outer/folders/repository"
 import {
   isReadTaskCallable,
@@ -453,6 +459,7 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
     const handles = yield* Effect.serviceOption(HandleService)
     const reviewerSessions = yield* Effect.serviceOption(ReviewerSessions)
     const mcpCallServices = yield* Effect.context<McpToolCallServices>()
+    const budgetPolicies = yield* Effect.serviceOption(UserBudgetPolicyService)
     const awayContext = yield* Effect.context<
       ComputerAsk | ComputerAvailability | OuterComputerPairingRepository
     >()
@@ -616,6 +623,29 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
               handles: Option.isSome(handles)
                 ? handles.value.listTaskHandles
                 : undefined,
+              latestSavedVersion: (taskId) =>
+                latestSavedBranchVersionsOf(taskId).pipe(
+                  Effect.provideService(
+                    SqliteGatewayDatabase,
+                    sqliteDatabase.value,
+                  ),
+                  Effect.orElseSucceed(() => []),
+                ),
+              budgets: (taskId) =>
+                taskBudgetFigures(taskId).pipe(
+                  Effect.map((figures) => publicBudgetUse(figures)),
+                  Effect.provideService(
+                    SqliteGatewayDatabase,
+                    sqliteDatabase.value,
+                  ),
+                  Option.isSome(budgetPolicies)
+                    ? Effect.provideService(
+                        UserBudgetPolicyService,
+                        budgetPolicies.value,
+                      )
+                    : (unprovided) => unprovided,
+                  Effect.orElseSucceed(() => []),
+                ),
               taskQueries: taskQueryCallablePort(
                 taskQueries.value,
                 sqliteDatabase.value,
@@ -672,6 +702,7 @@ export const taskPromptToolCatalogRuntimeLayer = Layer.effect(
                     ),
                   ),
                 running: runningToolCalls.value.ofTask,
+                latestAssistantText: runningToolCalls.value.latestTextOfTask,
                 heldElsewhere: (items) =>
                   heldElsewhereOf(items).pipe(
                     Effect.provideService(

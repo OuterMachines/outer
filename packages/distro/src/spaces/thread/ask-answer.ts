@@ -1,5 +1,6 @@
 import { PeerProtocolRefused } from "#outer/fleet/peer-protocol"
 import { AnswerAlreadyGiven } from "#outer/journal/person-answers"
+import { personReadableRefusalOf } from "#outer/task/core/request-answer"
 import type { GatewayRecordSchema } from "@outer/gate/contracts/common"
 import {
   SPACE_THREAD_SCHEMA_VERSION,
@@ -187,7 +188,8 @@ export function answerSpaceThreadAsk(
               "reply_refused",
               cause instanceof AnswerAlreadyGiven
                 ? cause.message
-                : "The answer was not taken.",
+                : (personReadableRefusalOf(cause) ??
+                    "The answer was not taken."),
               cause,
             ),
       ),

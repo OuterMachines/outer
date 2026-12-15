@@ -223,3 +223,32 @@ export function useOuterClientRouteAttachFolderSpace(): OuterClientRouteState["s
   const projection = useContext(OuterClientRouteProjectionContext)
   return useProjection(projection ?? absentProjection, selectAttachFolderSpace)
 }
+
+const spaceRouteParameter = (
+  snapshot: ProjectionSnapshot<typeof OuterClientRouteStateSchema>,
+  name: string,
+): string | undefined => {
+  if (
+    snapshot.value.space === undefined ||
+    !/^\/spaces\/[^/]+$/u.test(snapshot.value.pathname)
+  )
+    return undefined
+  const value = new URLSearchParams(snapshot.value.search).get(name)
+  return value === null || value.length === 0 ? undefined : value
+}
+
+export function useOuterClientRouteSpaceView(): string | undefined {
+  const projection = useContext(OuterClientRouteProjectionContext)
+  return useProjection(projection ?? absentProjection, (snapshot) =>
+    spaceRouteParameter(snapshot, "view"),
+  )
+}
+
+export function useOuterClientRouteSpaceViewPage(): string | undefined {
+  const projection = useContext(OuterClientRouteProjectionContext)
+  return useProjection(projection ?? absentProjection, (snapshot) =>
+    spaceRouteParameter(snapshot, "view") === undefined
+      ? undefined
+      : spaceRouteParameter(snapshot, "page"),
+  )
+}

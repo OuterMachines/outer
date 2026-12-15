@@ -46,7 +46,10 @@ import {
   PLUGIN_COMMAND_MCP_METHOD,
   PluginCommandAnswerSchema,
 } from "@outer/gate/contracts/place-server"
-import { PLUGIN_DATA_MCP_METHOD } from "@outer/gate/contracts/plugin-data"
+import {
+  PLUGIN_DATA_MCP_METHOD,
+  PluginDataRequestSchema,
+} from "@outer/gate/contracts/plugin-data"
 import type { TaskView } from "@outer/gate/contracts/task"
 import { HostExecServers, hostPlaceTarget } from "@outer/services/host-process"
 import {
@@ -153,12 +156,7 @@ const decodeNotifyClearAsk = Schema.decodeUnknownOption(
 const decodeCommandAnswer = Schema.decodeUnknownOption(
   PluginCommandAnswerSchema,
 )
-const decodePluginDataAsk = Schema.decodeUnknownOption(
-  Schema.Struct({
-    callId: Schema.NonEmptyString,
-    taskId: Schema.NonEmptyString,
-  }),
-)
+const decodePluginDataAsk = Schema.decodeUnknownOption(PluginDataRequestSchema)
 
 type PendingTrailer = {
   readonly serverId: string
@@ -239,12 +237,16 @@ export type HandleHostRequests = {
     readonly authorizedHandleId: string
     readonly params: Schema.Json | undefined
   }) => Effect.Effect<Schema.Json, Error>
-  readonly pluginData: (input: {
-    readonly pluginId: string
-    readonly taskId: string
-    readonly callId: string
-    readonly params: Schema.Json | undefined
-  }) => Effect.Effect<Schema.Json, Error>
+  readonly pluginData: (
+    input: {
+      readonly pluginId: string
+      readonly callId: string
+      readonly params: Schema.Json | undefined
+    } & (
+      | { readonly taskId: string }
+      | { readonly spaceId: string; readonly personId: string }
+    ),
+  ) => Effect.Effect<Schema.Json, Error>
 }
 
 export type GatewayHandleCommandInfo = {
@@ -536,10 +538,86 @@ export const handlesLayer = Layer.effect(
     const starting = new Map<string, StartingGatewayHandleServer>()
     const retireGenerations = new Map<string, number>()
     const pendingTrailers = new Map<string, Map<string, PendingTrailer>>()
+    const attachesInFlight = new Map<
+      string,
+      {
+        readonly serverKey: string
+        readonly handleId: string
+        readonly taskId: string
+        readonly done: Deferred.Deferred<void>
+      }
+    >()
+
+    const lifecycleTails = new Map<string, Deferred.Deferred<void>>()
+    const lifecycleKey = (
+      server: RunningGatewayHandleServer,
+      handleId: string,
+    ) => `${server.key}\u0000${handleId}`
+
+    const attachesOf = (input: {
+      readonly server: RunningGatewayHandleServer
+      readonly handleId?: string
+      readonly taskId?: string
+    }) =>
+      [...attachesInFlight.values()]
+        .filter(
+          (attach) =>
+            attach.serverKey === input.server.key &&
+            (input.handleId === undefined ||
+              attach.handleId === input.handleId) &&
+            (input.taskId === undefined || attach.taskId === input.taskId),
+        )
+        .map((attach) => attach.done)
+
+    const awaitEach = (dones: ReadonlyArray<Deferred.Deferred<void>>) =>
+      Effect.forEach(
+        dones,
+        (done) =>
+          Deferred.await(done).pipe(Effect.timeoutOption(LIFECYCLE_TIMEOUT)),
+        { discard: true },
+      )
+
+    const afterAttaches = (input: {
+      readonly server: RunningGatewayHandleServer
+      readonly handleId?: string
+      readonly taskId?: string
+    }) => awaitEach(attachesOf(input))
+
+    const inHandleOrder = (input: {
+      readonly server: RunningGatewayHandleServer
+      readonly handleId: string
+      readonly taskId?: string
+      readonly asks: Effect.Effect<void>
+    }) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const key = lifecycleKey(input.server, input.handleId)
+          const tail = lifecycleTails.get(key)
+          const before = [
+            ...(tail === undefined ? [] : [tail]),
+            ...attachesOf(input),
+          ]
+          const done = yield* Deferred.make<void>()
+          lifecycleTails.set(key, done)
+          yield* awaitEach(before).pipe(
+            Effect.andThen(input.asks),
+            Effect.interruptible,
+            Effect.ensuring(
+              Effect.gen(function* () {
+                if (lifecycleTails.get(key) === done) lifecycleTails.delete(key)
+                yield* Deferred.succeed(done, undefined)
+              }),
+            ),
+            Effect.forkIn(input.server.scope),
+          )
+          return done
+        }),
+      )
+
     const activePluginDataCalls = new Map<
       string,
       {
-        readonly taskId: string
+        readonly taskId: string | null
         readonly spaceId: string
         readonly personId: string
       }
@@ -959,20 +1037,21 @@ export const handlesLayer = Layer.effect(
           const active = activePluginDataCalls.get(activeKey)
           if (
             active === undefined ||
-            active.taskId !== ask.taskId ||
             active.spaceId !== input.spaceId ||
             active.personId !== input.personId
           )
             return yield* Effect.fail(
               new Error(
-                "Plugin data request does not match an active handle tool call in this Space.",
+                "Plugin data request does not match an active handle tool call or command in this Space.",
               ),
             )
           return yield* hostRequests.pluginData({
             pluginId: input.pluginId,
-            taskId: active.taskId,
             callId: ask.callId,
             params: input.params,
+            ...(active.taskId === null
+              ? { spaceId: active.spaceId, personId: active.personId }
+              : { taskId: active.taskId }),
           })
         })
       }
@@ -1236,6 +1315,36 @@ export const handlesLayer = Layer.effect(
         ).pipe(Effect.orElseSucceed(() => undefined))
       })
 
+    const askWithPluginData = (input: {
+      readonly server: RunningGatewayHandleServer
+      readonly method: string
+      readonly params: Schema.Json
+      readonly taskId: string | null
+    }) =>
+      Effect.gen(function* () {
+        const callId = crypto.randomUUID()
+        const activeKey = `${input.server.key}\u0000${callId}`
+        activePluginDataCalls.set(activeKey, {
+          taskId: input.taskId,
+          spaceId: input.server.spaceId,
+          personId: input.server.personId,
+        })
+        return yield* input.server.client
+          .request(
+            input.method,
+            Schema.decodeUnknownSync(Schema.JsonObject)({
+              ...Schema.decodeUnknownSync(Schema.JsonObject)(input.params),
+              call: callId,
+            }),
+          )
+          .pipe(
+            Effect.timeout(LIFECYCLE_TIMEOUT),
+            Effect.ensuring(
+              Effect.sync(() => activePluginDataCalls.delete(activeKey)),
+            ),
+          )
+      })
+
     const sendAttached = (input: {
       readonly server: RunningGatewayHandleServer
       readonly handleId: string
@@ -1260,27 +1369,56 @@ export const handlesLayer = Layer.effect(
         if (input.task.title !== undefined)
           attachedParams.title = input.task.title
         if (goal !== undefined) attachedParams.goal = goal
-        yield* input.server.client
-          .request(
-            HANDLE_ATTACHED_MCP_METHOD,
-            Schema.decodeUnknownSync(Schema.JsonObject)(attachedParams),
-          )
-          .pipe(
-            Effect.timeout(LIFECYCLE_TIMEOUT),
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.interrupt
-                : Effect.logWarning(
-                    "A gateway handle server did not answer outer/handle_attached.",
-                    {
-                      serverId: input.server.serverId,
-                      handleId: input.handleId,
-                      taskId: input.task.taskId,
-                      cause: Cause.pretty(cause),
-                    },
-                  ),
-            ),
-          )
+        const attachKey = JSON.stringify([
+          input.server.key,
+          input.handleId,
+          input.task.taskId,
+        ])
+        const lifecycleBefore = lifecycleTails.get(
+          lifecycleKey(input.server, input.handleId),
+        )
+        const done = yield* Deferred.make<void>()
+        attachesInFlight.set(attachKey, {
+          serverKey: input.server.key,
+          handleId: input.handleId,
+          taskId: input.task.taskId,
+          done,
+        })
+        yield* awaitEach(
+          lifecycleBefore === undefined ? [] : [lifecycleBefore],
+        ).pipe(
+          Effect.andThen(
+            askWithPluginData({
+              server: input.server,
+              method: HANDLE_ATTACHED_MCP_METHOD,
+              params: Schema.decodeUnknownSync(Schema.JsonObject)(
+                attachedParams,
+              ),
+              taskId: input.task.taskId,
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "A gateway handle server did not answer outer/handle_attached.",
+                  {
+                    serverId: input.server.serverId,
+                    handleId: input.handleId,
+                    taskId: input.task.taskId,
+                    cause: Cause.pretty(cause),
+                  },
+                ),
+          ),
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (attachesInFlight.get(attachKey)?.done === done)
+                attachesInFlight.delete(attachKey)
+              yield* Deferred.succeed(done, undefined)
+            }),
+          ),
+          Effect.forkIn(input.server.scope),
+        )
       })
 
     const sendDetachedAndMaybeClose = (input: {
@@ -1302,15 +1440,20 @@ export const handlesLayer = Layer.effect(
           handleId: input.handle.handleId,
         }).pipe(Effect.orElseSucceed(() => []))
         const server = yield* liveServerForHandle(input.handle)
-        if (server !== undefined)
-          yield* server.client
-            .request(HANDLE_DETACHED_MCP_METHOD, {
-              handleId: input.handle.handleId,
-              taskId: input.taskId,
-              reason: input.reason,
-              remainingHolders: remaining.length,
-            })
-            .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+        const detachedAsk =
+          server === undefined
+            ? Effect.void
+            : askWithPluginData({
+                server,
+                method: HANDLE_DETACHED_MCP_METHOD,
+                params: {
+                  handleId: input.handle.handleId,
+                  taskId: input.taskId,
+                  reason: input.reason,
+                  remainingHolders: remaining.length,
+                },
+                taskId: input.taskId,
+              }).pipe(Effect.ignore)
         const now = yield* Clock.currentTimeMillis
         let outcome: ClosedHandleOutcome = empty
         if (input.handle.destroyWhen === "no_holders") {
@@ -1335,25 +1478,47 @@ export const handlesLayer = Layer.effect(
             atMillis: now,
           }).pipe(Effect.orElseSucceed(() => empty))
         }
-        if (!outcome.closed) return outcome
+        if (!outcome.closed) {
+          if (server !== undefined)
+            yield* inHandleOrder({
+              server,
+              handleId: input.handle.handleId,
+              taskId: input.taskId,
+              asks: detachedAsk,
+            })
+          return outcome
+        }
         clearTrailersForHandle(input.handle.serverId, input.handle.handleId)
-        if (server !== undefined) {
+        if (server === undefined) return outcome
+        const closingAsks = Effect.gen(function* () {
+          yield* detachedAsk
           for (const otherTaskId of outcome.detachedTaskIds)
-            yield* server.client
-              .request(HANDLE_DETACHED_MCP_METHOD, {
+            yield* askWithPluginData({
+              server,
+              method: HANDLE_DETACHED_MCP_METHOD,
+              params: {
                 handleId: input.handle.handleId,
                 taskId: otherTaskId,
                 reason: input.reason,
                 remainingHolders: 0,
-              })
-              .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
-          yield* server.client
-            .request(HANDLE_CLOSED_MCP_METHOD, {
+              },
+              taskId: otherTaskId,
+            }).pipe(Effect.ignore)
+          yield* askWithPluginData({
+            server,
+            method: HANDLE_CLOSED_MCP_METHOD,
+            params: {
               handleId: input.handle.handleId,
               reason: input.reason,
-            })
-            .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
-        }
+            },
+            taskId: input.handle.madeByTaskId,
+          }).pipe(Effect.ignore)
+        })
+        yield* inHandleOrder({
+          server,
+          handleId: input.handle.handleId,
+          asks: closingAsks,
+        })
         return outcome
       })
 
@@ -1519,12 +1684,16 @@ export const handlesLayer = Layer.effect(
           if (outcome.closed && existing.blocksSettle)
             yield* releaseIfUnblocked(outcome.detachedTaskIds)
           if (outcome.closed)
-            yield* input.server.client
-              .request(HANDLE_CLOSED_MCP_METHOD, {
-                handleId: input.meta.id,
-                reason: "closed",
-              })
-              .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+            yield* inHandleOrder({
+              server: input.server,
+              handleId: input.meta.id,
+              asks: askWithPluginData({
+                server: input.server,
+                method: HANDLE_CLOSED_MCP_METHOD,
+                params: { handleId: input.meta.id, reason: "closed" },
+                taskId: existing.madeByTaskId,
+              }).pipe(Effect.ignore),
+            }).pipe(Effect.flatMap(Deferred.await))
         }
       }).pipe(
         Effect.catchCause((cause) =>
@@ -2050,6 +2219,7 @@ export const handlesLayer = Layer.effect(
             spaceId: input.spaceId,
             personId: input.personId,
           })
+          yield* afterAttaches({ server, taskId: input.taskId })
           const raw = yield* server.client
             .request("tools/call", {
               name: input.toolName,
@@ -2094,12 +2264,25 @@ export const handlesLayer = Layer.effect(
             input.spaceId,
             offer,
           )
+          const activeCallId = crypto.randomUUID()
+          const activeKey = `${server.key}\u0000${activeCallId}`
+          activePluginDataCalls.set(activeKey, {
+            taskId: null,
+            spaceId: input.spaceId,
+            personId: input.personId,
+          })
           const raw = yield* server.client
             .request(PLUGIN_COMMAND_MCP_METHOD, {
               argv: [...input.argv],
               person: input.personId,
+              call: activeCallId,
             })
-            .pipe(Effect.timeout(CALL_TIMEOUT))
+            .pipe(
+              Effect.timeout(CALL_TIMEOUT),
+              Effect.ensuring(
+                Effect.sync(() => activePluginDataCalls.delete(activeKey)),
+              ),
+            )
           const answered = Option.getOrUndefined(decodeCommandAnswer(raw))
           if (answered === undefined)
             return Option.some<GatewayHandleCommandResult>({
@@ -2130,6 +2313,11 @@ export const handlesLayer = Layer.effect(
                   continue
                 if (handlesNeedAfterHook(server.handles))
                   hookedTasks.add(input.taskId)
+                yield* afterAttaches({
+                  server,
+                  handleId: row.handle.handleId,
+                  taskId: input.taskId,
+                })
                 const answer = yield* server.client
                   .request(HANDLE_CONTEXT_MCP_METHOD, {
                     handleId: row.handle.handleId,
@@ -2356,12 +2544,16 @@ export const handlesLayer = Layer.effect(
               clearTrailersForHandle(closed.serverId, closed.handleId)
               for (const server of matching) {
                 if (server.serverId !== closed.serverId) continue
-                yield* server.client
-                  .request(HANDLE_CLOSED_MCP_METHOD, {
-                    handleId: closed.handleId,
-                    reason: input.reason,
-                  })
-                  .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore)
+                yield* inHandleOrder({
+                  server,
+                  handleId: closed.handleId,
+                  asks: server.client
+                    .request(HANDLE_CLOSED_MCP_METHOD, {
+                      handleId: closed.handleId,
+                      reason: input.reason,
+                    })
+                    .pipe(Effect.timeout(LIFECYCLE_TIMEOUT), Effect.ignore),
+                }).pipe(Effect.flatMap(Deferred.await))
               }
             }
           }

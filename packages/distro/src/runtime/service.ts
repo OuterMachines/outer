@@ -83,6 +83,7 @@ import { journalCommandRelayLayer } from "#outer/fleet/journal-command-relay"
 import { commandDeliveryDriverLayer } from "#outer/journal/command-delivery-runtime"
 import { journalCommandReceiverLayer } from "#outer/fleet/journal-command-receiver"
 import { startRequestTaskLifecycle } from "#outer/task/core/request-task-lifecycle"
+import { startTaskBudgetWatch } from "#outer/task/resources/task-budget-watch"
 import { startEventSubscriptions } from "#outer/task/triggers/event-subscriptions"
 import { mcpEventSources } from "#outer/task/triggers/mcp-event-source"
 import { EventSources } from "#outer/task/triggers/event-source"
@@ -2999,6 +3000,7 @@ export function outerRuntimeServices(
               yield* startRecordedAskDecisions
               yield* startOuterRuntimeLifecycle()
               yield* startRequestTaskLifecycle
+              yield* startTaskBudgetWatch
               yield* startEventSubscriptions.pipe(
                 Effect.provideService(EventSources, yield* mcpEventSources),
               )

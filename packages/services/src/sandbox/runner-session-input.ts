@@ -192,12 +192,15 @@ function sameRefs(
 export function runnerAttemptContextFromSandboxRunInput(
   input: SandboxRunInput,
 ): PrepareRunnerAttemptInput {
-  const execution = input.attemptExecution
-  if (!execution) {
+  const issued = input.attemptExecution
+  if (!issued) {
     throw new Error(
       "RunnerSessionInput requires a host-issued invocation execution envelope.",
     )
   }
+  const { deadlineFromTaskTimeLimit: _gatewayMark, ...attemptGrant } =
+    issued.attemptGrant
+  const execution: AttemptExecutionEnvelope = { ...issued, attemptGrant }
   const taskId = execution.taskRef.taskId
   const attemptId = execution.attemptRef.attemptId
   const deadlineAt =

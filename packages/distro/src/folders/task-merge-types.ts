@@ -16,6 +16,7 @@ export type TaskMergeRequest = {
   readonly taskId: string
   readonly attemptId: string | null
   readonly options?: GatewayJsonObject | undefined
+  readonly folderIds?: ReadonlyArray<string> | undefined
   readonly named?: ReadonlyArray<NamedFolderPaths> | undefined
   readonly waits?: boolean | undefined
   readonly preview?: boolean | undefined

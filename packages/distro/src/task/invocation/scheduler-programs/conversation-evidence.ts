@@ -207,6 +207,7 @@ const BOUNDARY_FAILURE_CODES = {
   gate_failed: "gate_boundary_failed",
   start_failed: "start_boundary_failed",
   unsafe: "unsafe_boundary_failed",
+  program_failed: "program_boundary_failed",
 } as const satisfies Record<SettlementFailureClass, string>
 
 const makeAttemptConversationEvidenceProgram: Effect.Effect<

@@ -917,7 +917,10 @@ export function normalizeToolProgramFailure(input: {
   } = TOOL_PROGRAM_FAILURE_DIAGNOSTICS[input.source]
   const declaredRefusal = input.source === "tool_refusal"
   const allowsDeclaredMessage =
-    input.source === "tool_refusal" || input.source === "script_error"
+    input.source === "tool_refusal" ||
+    input.source === "script_error" ||
+    input.source === "typescript_parse" ||
+    input.source === "quickjs_parse"
   const sanitizedDeclaredMessage =
     allowsDeclaredMessage && input.declaredMessage
       ? sanitizeToolProgramPublicMessage(input.declaredMessage)

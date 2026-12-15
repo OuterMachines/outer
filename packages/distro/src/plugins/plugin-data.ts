@@ -53,6 +53,9 @@ export function pluginDataRevision(input: {
   ]
 }
 
+export const pluginNotesMentionHandle = (pluginId: string) =>
+  `plugin-${pluginId}-notes`
+
 function isDocumentPathIn(path: string, directory: string) {
   if (!path.startsWith(directory) || !path.endsWith(".md")) return false
   const relative = path.slice(directory.length)
@@ -249,7 +252,7 @@ function callPluginData(
     })
     const mentionHandle = Schema.decodeUnknownSync(
       SpaceFolderMentionHandleSchema,
-    )(`plugin-${input.pluginId}-notes`)
+    )(pluginNotesMentionHandle(input.pluginId))
     const notesIn = (spaceId: string) =>
       Effect.gen(function* () {
         const repository = yield* available(SpaceFolderRepository)
@@ -645,12 +648,16 @@ function callPluginData(
   )
 }
 
-export function answerPluginDataRequest(input: {
-  readonly pluginId: string | undefined
-  readonly taskId: string
-  readonly callId: string
-  readonly params: unknown
-}) {
+export function answerPluginDataRequest(
+  input: {
+    readonly pluginId: string | undefined
+    readonly callId: string
+    readonly params: unknown
+  } & (
+    | { readonly taskId: string }
+    | { readonly spaceId: string; readonly personId: string }
+  ),
+) {
   return Effect.gen(function* () {
     const pluginId = input.pluginId
     if (pluginId === undefined)
@@ -674,7 +681,9 @@ export function answerPluginDataRequest(input: {
       )
     const value = yield* callPluginData({
       pluginId,
-      taskId: input.taskId,
+      ...("taskId" in input
+        ? { taskId: input.taskId }
+        : { spaceId: input.spaceId, personId: input.personId }),
       operation: request.operation,
       input: request.input,
     })

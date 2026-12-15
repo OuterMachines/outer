@@ -679,6 +679,13 @@ type GeneratedContributes = {
   requestReviewers?: Array<GatewayJsonValue>
   triggerSurface?: GatewayJsonValue
   spaceDocuments?: { directory: string }
+  spaceView?: {
+    path: string
+    pages?: string
+    label: string
+    icon: string
+    description?: string
+  }
   remoteMcpServers?: Array<GatewayJsonValue>
   accounts?: GatewayJsonValue
   setup?: {
@@ -767,6 +774,8 @@ export function sourcePluginManifest(input: {
       contributes.triggerSurface = triggerSurface
     if (definition.spaceDocuments !== undefined)
       contributes.spaceDocuments = { ...definition.spaceDocuments }
+    if (definition.spaceView !== undefined)
+      contributes.spaceView = { ...definition.spaceView }
     if (definition.remoteMcpServers !== undefined)
       contributes.remoteMcpServers = definition.remoteMcpServers.flatMap(
         (server) => {

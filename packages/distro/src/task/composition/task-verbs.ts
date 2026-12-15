@@ -399,6 +399,15 @@ import {
   TaskInteractionService,
   type TaskInteractionServiceApi,
 } from "#outer/task/ingress/interaction-delivery"
+import { requestTaskBudget } from "#outer/task/resources/task-budget-request"
+import {
+  agentAmount,
+  shownAmountAtLeast,
+} from "#outer/task/resources/task-budget-text"
+import {
+  taskBudgetFigures,
+  treeSpentUnder,
+} from "#outer/task/resources/task-budgets"
 import {
   AttemptSchedulerService,
   type AttemptSchedulerServiceApi,
@@ -2490,6 +2499,11 @@ function mergeTaskNow(
     const { args, own, task } = input
     const away = yield* placesBroughtIn(deps, task)
     const named = folderNamer(task)
+    const folderIds = yield* branchFolderIds(
+      task,
+      args.folders,
+      own ? "your" : `Task ${task.taskId}'s`,
+    )
     const paths =
       args.paths === undefined
         ? undefined
@@ -2501,6 +2515,7 @@ function mergeTaskNow(
         taskId: task.taskId,
         attemptId: own ? invocation.caller.attemptId : null,
         options: args.options,
+        folderIds,
         named: paths,
         preview: args.preview,
         diffs: own && args.preview === true,
@@ -2511,7 +2526,11 @@ function mergeTaskNow(
       task,
       holders: yield* copyHoldersOf(deps, task),
       own,
-      paths: args.paths,
+      paths:
+        args.paths ??
+        (args.folders === undefined || args.folders === "all"
+          ? undefined
+          : args.folders.map((folder) => folder.replace(/\/+$/u, ""))),
       preview: args.preview,
       resolutions: input.resolutions,
       options: args.options,
@@ -2719,18 +2738,25 @@ function restoredWithPlaces(
 function branchFolderIds(
   task: Pick<TaskView, "folderBindings">,
   folders: TaskFilesInput["folders"],
+  whose = "your",
 ) {
   return Effect.gen(function* () {
     if (folders === undefined || folders === "all") return undefined
     const held = heldFolderNamesOf(task.folderBindings)
-    return yield* Effect.forEach(folders, (name) => {
+    const available =
+      held.length === 0
+        ? "none are bound"
+        : `they are ${held.map((folder) => folder.folderName).join(", ")}`
+    const ids = yield* Effect.forEach(folders, (raw) => {
+      const name = raw.replace(/\/+$/u, "")
       const found = held.find((folder) => folder.folderName === name)
       return found === undefined
         ? refusal(
-            `${name} is not one of your Folders; they are ${held.map((folder) => folder.folderName).join(", ")}.`,
+            `${raw} is not one of ${whose} Folders; ${available}.${raw.includes("/") && held.some((folder) => raw.startsWith(`${folder.folderName}/`)) ? " Use paths for files or folders inside a Folder." : ""}`,
           )
         : Effect.succeed(found.folderId)
     })
+    return [...new Set(ids)]
   })
 }
 
@@ -3119,6 +3145,14 @@ function mergeFolderChanges(
   args: Schema.Schema.Type<typeof FolderMergeInputSchema>,
 ) {
   return Effect.gen(function* () {
+    if (args.folders !== undefined && args.paths !== undefined)
+      return yield* refusal(
+        "Pass either folders or paths to tools.files.task action merge, not both: folders selects whole Folders, and paths selects specific files or subfolders.",
+      )
+    if (Array.isArray(args.folders) && args.folders.length === 0)
+      return yield* refusal(
+        'tools.files.task action merge takes non-empty Folder names in folders, or "all", or omit folders to merge all changed Folders.',
+      )
     if (
       args.taskId === undefined ||
       (yield* namedTaskId({ ...deps, invocation, text: args.taskId })) ===
@@ -6842,6 +6876,88 @@ function triggerTarget(
   })
 }
 
+function requestOwnBudget(
+  deps: TaskVerbDependencies,
+  invocation: TaskPublishedToolInvocationInput,
+  args: Schema.Schema.Type<typeof UpdateTaskInputSchema>,
+) {
+  return Effect.gen(function* () {
+    yield* actionArguments(args, ["taskId", "budget", "reason"])
+    const budget = args.budget
+    if (budget === undefined)
+      return yield* refusal(
+        "tools.tasks.update action request_budget takes budget.",
+      )
+    const target = yield* triggerTarget(deps, invocation, args.taskId)
+    if (target.taskId !== invocation.task.taskId)
+      return yield* refusal(
+        "not_authorized: a Task asks the person for its own budget only; narrow a child's limits when you create it.",
+      )
+    const interactions = deps.interactions
+    const database = deps.database
+    if (interactions === undefined || database === undefined)
+      return yield* refusal(
+        "Asking the person for budget is unavailable on this computer.",
+      )
+    const period = budget.meter === "usd" ? (budget.period ?? "total") : "total"
+    if (budget.meter !== "usd" && budget.period === "month")
+      return yield* refusal(
+        "Only a usd limit takes period month; tokens, turns and time count the whole tree's lifetime.",
+      )
+    const own = (yield* taskBudgetFigures(target.taskId).pipe(
+      Effect.provideService(SqliteGatewayDatabase, database),
+      Effect.mapError(errorFromUnknown),
+    )).find(
+      (figure) =>
+        figure.taskId === target.taskId && figure.meter === budget.meter,
+    )
+    const under = yield* treeSpentUnder({
+      taskId: target.taskId,
+      meter: budget.meter,
+      period,
+    }).pipe(
+      Effect.provideService(SqliteGatewayDatabase, database),
+      Effect.mapError(errorFromUnknown),
+    )
+    const replaced =
+      own === undefined || own.period === period
+        ? undefined
+        : {
+            period: own.period,
+            limit: own.limit,
+            spent: own.spent,
+            month: own.month,
+          }
+    const asked = shownAmountAtLeast(budget.meter, budget.limit)
+    const requestId = yield* requestTaskBudget({
+      attemptId: invocation.caller.attemptId,
+      request: {
+        taskId: target.taskId,
+        meter: budget.meter,
+        period,
+        limit: replaced === undefined ? (own?.limit ?? null) : null,
+        asked,
+        spent: under.spent,
+        paused: false,
+        month: under.month,
+        reason: args.reason,
+        replaces: replaced,
+      },
+    }).pipe(
+      Effect.provideService(TaskQueryService, deps.taskQueries),
+      Effect.provideService(TaskInteractionService, interactions),
+      Effect.provideService(SqliteGatewayDatabase, database),
+      Effect.provideService(LocalComputerIdentity, deps.localComputer),
+      Effect.mapError(errorFromUnknown),
+    )
+    return {
+      summary: `A card asks the person to set your ${budget.meter} budget to ${agentAmount(budget.meter, asked)}${period === "month" ? " a month" : " in total"}. Only their answer changes it; it reaches you after this turn ends.`,
+      evidenceRefs: [],
+      output: { taskId: target.taskId, budgetRequestId: requestId },
+    }
+  })
+}
+
 function askToAddStandingTrigger(
   deps: TaskVerbDependencies,
   invocation: TaskPublishedToolInvocationInput,
@@ -7072,6 +7188,8 @@ function updateTask(
       case "add_trigger":
       case "remove_trigger":
         return yield* updateTaskTriggers(deps, invocation, args)
+      case "request_budget":
+        return yield* requestOwnBudget(deps, invocation, args)
       case "settle":
         if (args.answer !== undefined && args.personMessage !== undefined)
           return yield* answerOnWord(
@@ -7321,7 +7439,14 @@ function taskFilesAction(
           deps,
           invocation,
           yield* strictDecode(FolderMergeInputSchema)(
-            yield* picked(["taskId", "paths", "preview", "resolve", "options"]),
+            yield* picked([
+              "taskId",
+              "folders",
+              "paths",
+              "preview",
+              "resolve",
+              "options",
+            ]),
           ).pipe(
             Effect.mapError(
               explainedRefusal(

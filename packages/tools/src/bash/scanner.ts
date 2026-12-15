@@ -900,11 +900,78 @@ const PROTECTED_SCRATCH_VARIABLES = new Set([
   "CDPATH",
 ])
 
+const RESERVED_TRACKED_VARIABLES = new Set([
+  ...PROTECTED_SCRATCH_VARIABLES,
+  "IFS",
+  "PWD",
+  "OLDPWD",
+  "PATH",
+])
+
 const CWD_MUTATING_BUILTINS = new Set(["cd", "pushd", "popd"])
+
+const ENV_MUTATING_BUILTINS = new Set([
+  "eval",
+  "source",
+  ".",
+  "read",
+  "mapfile",
+  "readarray",
+  "getopts",
+  "let",
+  "set",
+  "trap",
+  "declare",
+  "local",
+  "typeset",
+  "unset",
+  "export",
+  "readonly",
+  "exec",
+])
 
 function commandBaseName(word: string) {
   const slash = word.lastIndexOf("/")
   return slash === -1 ? word : word.slice(slash + 1)
+}
+
+function assignedVariableNamesOf(node: Node): Array<string> | null {
+  if (node.type === "variable_assignment") {
+    const name = node.childForFieldName("name")
+    if (name?.type === "variable_name") return [name.text]
+    if (name?.type === "subscript") {
+      const target = name.childForFieldName("name")
+      return target?.type === "variable_name" ? [target.text] : null
+    }
+    return null
+  }
+  if (node.type === "declaration_command" || node.type === "unset_command") {
+    const names: Array<string> = []
+    for (const child of node.namedChildren) {
+      if (child === null) continue
+      if (child.type === "variable_assignment") {
+        const inner = assignedVariableNamesOf(child)
+        if (inner === null) return null
+        names.push(...inner)
+      } else if (child.type === "variable_name") {
+        names.push(child.text)
+      } else if (child.type === "word") {
+        const candidate = child.text.split("=")[0]
+        if (
+          candidate !== undefined &&
+          candidate.length > 0 &&
+          !candidate.startsWith("-")
+        )
+          names.push(candidate)
+        else if (child.text !== "-v" && node.type === "declaration_command")
+          return null
+      } else {
+        return null
+      }
+    }
+    return names
+  }
+  return null
 }
 
 function isProtectedVarAssignment(node: Node): boolean {
@@ -930,7 +997,8 @@ function isProtectedVarAssignment(node: Node): boolean {
 
 function expandScratchWord(
   node: Node,
-  envValues: Readonly<Record<string, string>>,
+  envValues: ReadonlyMap<string, string>,
+  unquotedSplitUnsafe = false,
 ): string | null {
   if (node.type === "word" || node.type === "number") {
     if (
@@ -946,17 +1014,19 @@ function expandScratchWord(
       ? node.text.slice(1, -1)
       : null
   if (node.type === "simple_expansion") {
+    if (unquotedSplitUnsafe) return null
     const variable = node.firstNamedChild
     if (variable?.type !== "variable_name") return null
-    const value = envValues[variable.text]
-    return value !== undefined && !/[\s\0]/u.test(value) ? value : null
+    const value = envValues.get(variable.text)
+    return value !== undefined && !/[\s\0*?[\]\\]/u.test(value) ? value : null
   }
   if (node.type === "expansion") {
+    if (unquotedSplitUnsafe) return null
     if (node.namedChildCount !== 1) return null
     const variable = node.firstNamedChild
     if (variable?.type !== "variable_name") return null
-    const value = envValues[variable.text]
-    return value !== undefined && !/[\s\0]/u.test(value) ? value : null
+    const value = envValues.get(variable.text)
+    return value !== undefined && !/[\s\0*?[\]\\]/u.test(value) ? value : null
   }
   if (node.type === "string") {
     if (!node.text.startsWith('"') || !node.text.endsWith('"')) return null
@@ -975,7 +1045,7 @@ function expandScratchWord(
           (part.type === "expansion" && part.namedChildCount !== 1)
         )
           return null
-        const value = envValues[variable.text]
+        const value = envValues.get(variable.text)
         if (value === undefined || value.includes("\0")) return null
         result += value
         continue
@@ -987,7 +1057,10 @@ function expandScratchWord(
   if (node.type === "concatenation") {
     let result = ""
     for (const part of node.namedChildren) {
-      const expanded = part === null ? null : expandScratchWord(part, envValues)
+      const expanded =
+        part === null
+          ? null
+          : expandScratchWord(part, envValues, unquotedSplitUnsafe)
       if (expanded === null) return null
       result += expanded
     }
@@ -999,7 +1072,8 @@ function expandScratchWord(
 
 function commandExpandedWords(
   node: Node,
-  envValues: Readonly<Record<string, string>>,
+  envValues: ReadonlyMap<string, string>,
+  unquotedSplitUnsafe: boolean,
 ): Array<string | null> {
   const words: Array<string | null> = []
   for (const child of node.namedChildren) {
@@ -1007,12 +1081,77 @@ function commandExpandedWords(
     if (isAdjacentRedirectFd(node, child)) continue
     if (child.type === "command_name") {
       const name = child.namedChild(0)
-      words.push(name === null ? null : expandScratchWord(name, envValues))
+      words.push(
+        name === null
+          ? null
+          : expandScratchWord(name, envValues, unquotedSplitUnsafe),
+      )
       continue
     }
-    words.push(expandScratchWord(child, envValues))
+    words.push(expandScratchWord(child, envValues, unquotedSplitUnsafe))
   }
   return words
+}
+
+function assignmentOperator(
+  node: Node,
+  nameNode: Node,
+  valueNode: Node | null,
+) {
+  for (const child of node.children) {
+    if (child === null || child.isNamed) continue
+    if (
+      child.startIndex >= nameNode.endIndex &&
+      (valueNode === null || child.endIndex <= valueNode.startIndex)
+    )
+      return child.type
+  }
+  return undefined
+}
+
+function mergedScratchEnv(
+  baseEnv: ReadonlyMap<string, string>,
+  userVars: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  if (userVars.size === 0) return baseEnv
+  const merged = new Map(baseEnv)
+  for (const [key, value] of userVars) merged.set(key, value)
+  return merged
+}
+
+function intersectUserEnv(
+  left: ReadonlyMap<string, string>,
+  right: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const out = new Map<string, string>()
+  for (const [key, value] of left) {
+    if (right.get(key) === value) out.set(key, value)
+  }
+  return out
+}
+
+function commandCouldMutateEnv(words: ReadonlyArray<string | null>): boolean {
+  const first = words[0]
+  if (first === null || first === undefined) return true
+  const base = commandBaseName(first)
+  if (ENV_MUTATING_BUILTINS.has(base)) return true
+  if (base === "command" || base === "builtin") {
+    const inner = words[1]
+    if (inner === null || inner === undefined) return true
+    const innerBase = commandBaseName(inner)
+    if (ENV_MUTATING_BUILTINS.has(innerBase)) return true
+    if (
+      innerBase === "printf" &&
+      words.slice(2).some((w) => w === null || w === "-v" || w.startsWith("-v"))
+    )
+      return true
+  }
+  if (
+    base === "printf" &&
+    words.slice(1).some((w) => w === null || w === "-v" || w.startsWith("-v"))
+  )
+    return true
+  return false
 }
 
 function resolveCdTarget(
@@ -1044,6 +1183,7 @@ function collectRmCommandsOf(
   initialCwd: string | null,
   envValues: Readonly<Record<string, string>>,
 ): ShellRmInspection {
+  let unquotedSplitUnsafe = false
   for (const assignment of tree.rootNode.descendantsOfType([
     "variable_assignment",
     "declaration_command",
@@ -1056,6 +1196,11 @@ function collectRmCommandsOf(
         isProtectedVarAssignment(assignment))
     )
       return { disallowedEnvMutation: true, invocations: [] }
+    if (assignment !== null) {
+      const assigned = assignedVariableNamesOf(assignment)
+      if (assigned === null || assigned.includes("IFS"))
+        unquotedSplitUnsafe = true
+    }
   }
   for (const cmd of tree.rootNode.descendantsOfType("command")) {
     if (cmd === null) continue
@@ -1081,43 +1226,256 @@ function collectRmCommandsOf(
     }
   }
 
+  type UserEnv = ReadonlyMap<string, string>
   type WalkOutcome = {
     readonly cwdAfter: string | null
     readonly touchedCwd: boolean
+    readonly envAfter: UserEnv
+    readonly envOnSuccess: UserEnv
   }
 
+  const baseEnv = new Map<string, string>(Object.entries(envValues))
   const invocations: Array<ShellRmInvocation> = []
 
-  const walk = (node: Node, cwd: string | null): WalkOutcome => {
-    if (node.type === "program" || node.type === "compound_statement") {
-      let currentCwd = cwd
-      let anyTouched = false
-      for (const child of node.namedChildren) {
-        if (child === null) continue
-        const res = walk(child, currentCwd)
-        if (res.touchedCwd) {
-          anyTouched = true
-          currentCwd = null
-        } else currentCwd = res.cwdAfter
+  const applyAssignment = (
+    node: Node,
+    userVars: UserEnv,
+  ): Map<string, string> => {
+    const next = new Map(userVars)
+    const nameNode = node.childForFieldName("name")
+    if (nameNode?.type === "subscript") {
+      const base = nameNode.childForFieldName("name")
+      if (base?.type === "variable_name") {
+        next.delete(base.text)
+        return next
       }
-      return { cwdAfter: currentCwd, touchedCwd: anyTouched }
+      next.clear()
+      return next
     }
-    if (node.type === "subshell") {
-      const inner = node.namedChildren.filter(
-        (child): child is Node => child !== null,
-      )
-      let currentCwd = cwd
-      for (const child of inner) {
-        const res = walk(child, currentCwd)
-        currentCwd = res.touchedCwd ? null : res.cwdAfter
+    if (nameNode?.type !== "variable_name") {
+      next.clear()
+      return next
+    }
+    const name = nameNode.text
+    if (RESERVED_TRACKED_VARIABLES.has(name)) {
+      next.delete(name)
+      return next
+    }
+    const valueNode = node.childForFieldName("value")
+    const op = assignmentOperator(node, nameNode, valueNode)
+    if (op !== "=" || valueNode === null) {
+      next.delete(name)
+      return next
+    }
+    const expanded = expandScratchWord(
+      valueNode,
+      mergedScratchEnv(baseEnv, next),
+      unquotedSplitUnsafe,
+    )
+    if (
+      expanded === null ||
+      expanded.length === 0 ||
+      /[\s\0*?[\]\\]/u.test(expanded) ||
+      expanded.startsWith("~") ||
+      expanded.split("/").includes("..")
+    ) {
+      next.delete(name)
+      return next
+    }
+    next.set(name, expanded)
+    return next
+  }
+
+  const applyDeclaration = (node: Node, userVars: UserEnv): UserEnv => {
+    const keyword = node.children.find((c) => c !== null && !c.isNamed)?.type
+    if (keyword !== "export" && keyword !== "readonly") return new Map()
+    let next = new Map(userVars)
+    for (const child of node.namedChildren) {
+      if (child === null) continue
+      if (child.type === "variable_assignment") {
+        next = applyAssignment(child, next)
+        continue
       }
-      return { cwdAfter: cwd, touchedCwd: false }
+      if (child.type === "variable_name") continue
+      return new Map()
+    }
+    return next
+  }
+
+  const applyUnset = (node: Node, userVars: UserEnv): UserEnv => {
+    const next = new Map(userVars)
+    for (const child of node.namedChildren) {
+      if (child === null) continue
+      if (child.type === "variable_name") {
+        next.delete(child.text)
+        continue
+      }
+      if (child.type === "word" && child.text === "-v") continue
+      return new Map()
+    }
+    return next
+  }
+
+  const clearedVarsIn = (node: Node, env: UserEnv): UserEnv => {
+    if (env.size === 0) return env
+    const next = new Map(env)
+    const emptyEnv = new Map<string, string>()
+    for (const desc of node.descendantsOfType([
+      "variable_assignment",
+      "declaration_command",
+      "unset_command",
+      "command",
+    ])) {
+      if (desc === null) continue
+      if (desc.type === "command") {
+        const words = commandExpandedWords(
+          desc,
+          mergedScratchEnv(baseEnv, emptyEnv),
+          unquotedSplitUnsafe,
+        )
+        if (commandCouldMutateEnv(words)) return new Map()
+        continue
+      }
+      const names = assignedVariableNamesOf(desc)
+      if (names === null) return new Map()
+      for (const name of names) next.delete(name)
+    }
+    return next
+  }
+
+  const walkNestedCommands = (node: Node) => {
+    let touched = false
+    for (const desc of node.descendantsOfType("command")) {
+      if (desc === null) continue
+      const res = walk(desc, null, new Map())
+      if (res.touchedCwd) touched = true
+    }
+    return touched
+  }
+
+  const walkSequence = (
+    node: Node,
+    cwd: string | null,
+    env: UserEnv,
+  ): WalkOutcome => {
+    let currentCwd = cwd
+    let anyTouched = false
+    let currentEnv = env
+    let lastEnvOnSuccess = env
+    const named = node.namedChildren.filter((c): c is Node => c !== null)
+    for (let index = 0; index < named.length; index++) {
+      const child = named[index]
+      if (child === undefined) continue
+      const nextChild = named[index + 1]
+      let isBackground = false
+      for (const raw of node.children) {
+        if (
+          raw !== null &&
+          !raw.isNamed &&
+          raw.type === "&" &&
+          raw.startIndex >= child.endIndex &&
+          (nextChild === undefined || raw.endIndex <= nextChild.startIndex)
+        ) {
+          isBackground = true
+          break
+        }
+      }
+      if (isBackground) {
+        walk(child, currentCwd, currentEnv)
+        anyTouched = true
+        currentCwd = null
+        lastEnvOnSuccess = currentEnv
+        continue
+      }
+      const res = walk(child, currentCwd, currentEnv)
+      currentEnv = res.envAfter
+      lastEnvOnSuccess = res.envOnSuccess
+      if (res.touchedCwd) {
+        anyTouched = true
+        currentCwd = null
+      } else currentCwd = res.cwdAfter
+    }
+    return {
+      cwdAfter: currentCwd,
+      touchedCwd: anyTouched,
+      envAfter: currentEnv,
+      envOnSuccess: named.length > 0 ? lastEnvOnSuccess : currentEnv,
+    }
+  }
+
+  const walk = (node: Node, cwd: string | null, env: UserEnv): WalkOutcome => {
+    if (node.type === "program" || node.type === "compound_statement")
+      return walkSequence(node, cwd, env)
+    if (node.type === "subshell") {
+      walkSequence(node, cwd, env)
+      return {
+        cwdAfter: cwd,
+        touchedCwd: false,
+        envAfter: env,
+        envOnSuccess: env,
+      }
     }
     if (node.type === "redirected_statement") {
       const body = node.childForFieldName("body")
+      for (const child of node.namedChildren) {
+        if (child === null || child === body) continue
+        walkNestedCommands(child)
+      }
       return body === null
-        ? { cwdAfter: cwd, touchedCwd: false }
-        : walk(body, cwd)
+        ? {
+            cwdAfter: cwd,
+            touchedCwd: false,
+            envAfter: env,
+            envOnSuccess: env,
+          }
+        : walk(body, cwd, env)
+    }
+    if (node.type === "variable_assignment") {
+      walkNestedCommands(node)
+      const nextEnv = applyAssignment(node, env)
+      return {
+        cwdAfter: cwd,
+        touchedCwd: false,
+        envAfter: nextEnv,
+        envOnSuccess: nextEnv,
+      }
+    }
+    if (node.type === "variable_assignments") {
+      walkNestedCommands(node)
+      let nextEnv: UserEnv = env
+      for (const child of node.namedChildren) {
+        if (child === null) continue
+        nextEnv =
+          child.type === "variable_assignment"
+            ? applyAssignment(child, nextEnv)
+            : new Map()
+      }
+      return {
+        cwdAfter: cwd,
+        touchedCwd: false,
+        envAfter: nextEnv,
+        envOnSuccess: nextEnv,
+      }
+    }
+    if (node.type === "declaration_command") {
+      walkNestedCommands(node)
+      const nextEnv = applyDeclaration(node, env)
+      return {
+        cwdAfter: cwd,
+        touchedCwd: false,
+        envAfter: nextEnv,
+        envOnSuccess: nextEnv,
+      }
+    }
+    if (node.type === "unset_command") {
+      walkNestedCommands(node)
+      const nextEnv = applyUnset(node, env)
+      return {
+        cwdAfter: cwd,
+        touchedCwd: false,
+        envAfter: nextEnv,
+        envOnSuccess: nextEnv,
+      }
     }
     if (node.type === "list") {
       const named = node.namedChildren.filter(
@@ -1126,7 +1484,12 @@ function collectRmCommandsOf(
       const left = named[0]
       const right = named[1]
       if (left === undefined || right === undefined)
-        return { cwdAfter: null, touchedCwd: true }
+        return {
+          cwdAfter: null,
+          touchedCwd: true,
+          envAfter: new Map(),
+          envOnSuccess: new Map(),
+        }
       let op = ""
       for (const child of node.children) {
         if (
@@ -1139,12 +1502,23 @@ function collectRmCommandsOf(
           break
         }
       }
-      const leftRes = walk(left, cwd)
+      const leftRes = walk(left, cwd, env)
       if (op === "&&") {
-        const rightRes = walk(right, leftRes.cwdAfter)
+        const rightRes = walk(right, leftRes.cwdAfter, leftRes.envOnSuccess)
         return {
           cwdAfter: rightRes.cwdAfter,
           touchedCwd: leftRes.touchedCwd || rightRes.touchedCwd,
+          envAfter: intersectUserEnv(leftRes.envAfter, rightRes.envAfter),
+          envOnSuccess: rightRes.envOnSuccess,
+        }
+      }
+      if (op === "&") {
+        const rightRes = walk(right, cwd, env)
+        return {
+          cwdAfter: null,
+          touchedCwd: true,
+          envAfter: rightRes.envAfter,
+          envOnSuccess: rightRes.envOnSuccess,
         }
       }
       const rightStartCwd =
@@ -1153,23 +1527,39 @@ function collectRmCommandsOf(
           : op === ";" && !leftRes.touchedCwd
             ? cwd
             : null
-      const rightRes = walk(right, rightStartCwd)
+      const rightRes = walk(right, rightStartCwd, leftRes.envAfter)
+      const combinedEnv =
+        op === ";"
+          ? rightRes.envAfter
+          : intersectUserEnv(leftRes.envAfter, rightRes.envAfter)
       return {
         cwdAfter: null,
-        touchedCwd: leftRes.touchedCwd || rightRes.touchedCwd || op === "&",
+        touchedCwd: leftRes.touchedCwd || rightRes.touchedCwd,
+        envAfter: combinedEnv,
+        envOnSuccess: op === ";" ? rightRes.envOnSuccess : combinedEnv,
       }
     }
     if (node.type === "command") {
-      const words = commandExpandedWords(node, envValues)
+      for (const child of node.namedChildren) {
+        if (child !== null) walkNestedCommands(child)
+      }
+      const words = commandExpandedWords(
+        node,
+        mergedScratchEnv(baseEnv, env),
+        unquotedSplitUnsafe,
+      )
       const first = words[0]
       const base =
         first === null || first === undefined
           ? undefined
           : commandBaseName(first)
+      const nextEnv = commandCouldMutateEnv(words) ? new Map() : env
       if (base !== undefined && CWD_MUTATING_BUILTINS.has(base)) {
         return {
           cwdAfter: base === "cd" ? resolveCdTarget(words, cwd) : null,
           touchedCwd: true,
+          envAfter: nextEnv,
+          envOnSuccess: nextEnv,
         }
       }
       if (
@@ -1182,6 +1572,8 @@ function collectRmCommandsOf(
           cwdAfter:
             innerBase === "cd" ? resolveCdTarget(words.slice(1), cwd) : null,
           touchedCwd: true,
+          envAfter: nextEnv,
+          envOnSuccess: nextEnv,
         }
       }
       if (base === "rm") {
@@ -1192,18 +1584,29 @@ function collectRmCommandsOf(
           words,
         })
       }
-      return { cwdAfter: cwd, touchedCwd: false }
+      return {
+        cwdAfter: cwd,
+        touchedCwd: false,
+        envAfter: nextEnv,
+        envOnSuccess: nextEnv,
+      }
     }
+    const safeEnv = clearedVarsIn(node, env)
     let touched = false
     for (const desc of node.descendantsOfType("command")) {
       if (desc === null) continue
-      const res = walk(desc, null)
+      const res = walk(desc, null, safeEnv)
       if (res.touchedCwd) touched = true
     }
-    return { cwdAfter: null, touchedCwd: touched }
+    return {
+      cwdAfter: null,
+      touchedCwd: touched,
+      envAfter: safeEnv,
+      envOnSuccess: safeEnv,
+    }
   }
 
-  walk(tree.rootNode, initialCwd)
+  walk(tree.rootNode, initialCwd, new Map())
   return { disallowedEnvMutation: false, invocations }
 }
 

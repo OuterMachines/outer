@@ -776,6 +776,11 @@ export const makeTaskMerges = (asking: {
         const ready: Array<ReadyToLand> = []
         for (const copy of copies) {
           if (
+            request.folderIds !== undefined &&
+            !request.folderIds.includes(copy.folderId)
+          )
+            continue
+          if (
             request.named !== undefined &&
             !request.named.some((entry) => entry.folderId === copy.folderId)
           )

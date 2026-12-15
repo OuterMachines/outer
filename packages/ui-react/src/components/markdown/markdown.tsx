@@ -1224,6 +1224,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
     return (
       <div
         {...stylex.props(s0.staticBlock)}
+        data-markdown-static-block=""
         dangerouslySetInnerHTML={{ __html: staticHtml }}
       />
     )

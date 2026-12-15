@@ -1642,17 +1642,31 @@ export function runnerStreamEventCrossesToHost(event: unknown): boolean {
     case "executor.compacted":
     case "executor.compaction_failed":
       return true
+    case "item.started":
+      return (
+        Predicate.hasProperty(event, "role") &&
+        event.role === "assistant" &&
+        Predicate.hasProperty(event, "itemID") &&
+        Predicate.isString(event.itemID)
+      )
     case "part.started":
       return (
         Predicate.hasProperty(event, "fields") &&
         Predicate.hasProperty(event.fields, "metadata") &&
         Predicate.isString(event.fields.metadata)
       )
+    case "part.block.completed":
+      return (
+        Predicate.hasProperty(event, "partType") &&
+        event.partType === "text" &&
+        Predicate.hasProperty(event, "text") &&
+        Predicate.isString(event.text)
+      )
     case "part.completed":
       return (
         Predicate.hasProperty(event, "final") &&
         Predicate.hasProperty(event.final, "type") &&
-        event.final.type === "tool"
+        (event.final.type === "tool" || event.final.type === "text")
       )
     default:
       return false

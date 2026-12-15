@@ -230,6 +230,7 @@ export const RUNTIME_EVENT_PAYLOAD_SCHEMAS = {
     spaceId: Schema.optional(Text),
     documents: Schema.optional(Schema.Literal(true)),
     places: Schema.optional(Schema.Literal(true)),
+    pluginViews: Schema.optional(Schema.Literal(true)),
   }),
   [RUNTIME_EVENT_SPACE_STARTUP]: SpaceStartupChangedSchema,
   [RUNTIME_EVENT_ACCESS_TOKEN_REVOKED]: Schema.Struct({ tokenId: Text }),

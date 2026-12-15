@@ -11,7 +11,9 @@ import {
 import { recordValue } from "#outer/task/invocation/scheduler-internal/coerce"
 import type { TaskDependencyResult } from "@outer/invocation-kernel/scheduler/internal/task-dependencies"
 import { Effect, Predicate } from "effect"
+import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import type { ConsumedInput } from "#outer/execution-core/ports"
+import { raiseTurnStatuses } from "#outer/task/core/raise-turn-status"
 import {
   forwardedTurnLines,
   turnMessageIdLines,
@@ -23,13 +25,18 @@ type ConsumedTurn = {
   readonly attached: ReadonlyArray<TurnAttachedFile>
 }
 
-export function consumedTurnLine(consumed: ConsumedTurn) {
-  const text = turnText(consumed.turn.submission)
+export function consumedTurnLine(
+  consumed: ConsumedTurn,
+  overrideText?: string,
+) {
+  const text = overrideText ?? turnText(consumed.turn.submission)
   const commandKey = recordValue(
     recordValue(consumed.turn.metadata).steering,
   ).commandKey
   const said =
-    Predicate.isString(commandKey) && commandKey.startsWith("folder-rebase:")
+    overrideText === undefined &&
+    Predicate.isString(commandKey) &&
+    commandKey.startsWith("folder-rebase:")
       ? steeringNote({ commandKey, text, from: consumed.turn.origin.from })
       : text
   return [
@@ -41,6 +48,8 @@ export function consumedTurnLine(consumed: ConsumedTurn) {
 }
 
 export function consumedTurnText<E, E2, E4>(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly taskId: string
   readonly consumed: ReadonlyArray<ConsumedInput>
   readonly readers: DependencyResultReaders
   readonly turn: (turnId: string) => Effect.Effect<ConsumedTurn | undefined, E2>
@@ -58,10 +67,26 @@ export function consumedTurnText<E, E2, E4>(input: {
       ),
       input.turn,
     )
-    const parts: Array<string> = turns
+    const sorted = turns
       .flatMap((consumed) => (consumed === undefined ? [] : [consumed]))
       .sort((left, right) => left.turn.sequence - right.turn.sequence)
-      .map(consumedTurnLine)
+    const statuses = yield* raiseTurnStatuses({
+      database: input.database,
+      taskId: input.taskId,
+      turns: sorted.map((consumed) => consumed.turn),
+    })
+    const staleNotices: Array<string> = []
+    const active = sorted.filter((consumed) => {
+      const status = statuses.get(consumed.turn.turnId)
+      if (status !== undefined && !status.actionable) {
+        staleNotices.push(status.endedNotice)
+        return false
+      }
+      return true
+    })
+    const parts: Array<string> = active.map((consumed) =>
+      consumedTurnLine(consumed),
+    )
     parts.push(
       ...(yield* input.events(
         input.consumed.flatMap((entry) =>
@@ -78,6 +103,8 @@ export function consumedTurnText<E, E2, E4>(input: {
       parts.push(
         dependencyResultSection({ results: settled, readers: input.readers }),
       )
+    if (parts.length === 0 && staleNotices.length > 0)
+      return staleNotices.join("\n\n")
     return parts.length === 0 ? undefined : parts.join("\n\n")
   })
 }

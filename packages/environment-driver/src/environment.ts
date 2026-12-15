@@ -339,6 +339,7 @@ type GatewayInitialization = {
   readonly machineId: string | undefined
   readonly restoreFrom?: string
   readonly copyOf?: { readonly wrap: string; readonly from: string }
+  readonly webSignIn?: { readonly userId: string; readonly password: string }
   readonly bootstrap: (input: {
     readonly origin: string
     readonly bootstrapSecret: string
@@ -1071,10 +1072,14 @@ export function makeEnvironment(
     const passwords = new Map([
       [FIRST_PERSON, { userId: firstSignIn.data.user.id, password }],
     ])
-    if (config.webApp === true && initialization === undefined)
+    const webSignIn =
+      initialization === undefined
+        ? { userId: firstSignIn.data.user.id, password }
+        : initialization.webSignIn
+    if (config.webApp === true && webSignIn !== undefined)
       yield* fs.writeFileString(
         path.join(root, "sign-in.json"),
-        `${JSON.stringify({ url: origin, userId: firstSignIn.data.user.id, password })}\n`,
+        `${JSON.stringify({ url: origin, userId: webSignIn.userId, password: webSignIn.password })}\n`,
         { mode: 0o600 },
       )
     if (tailnet !== undefined)
@@ -1756,7 +1761,7 @@ export function makeEnvironment(
         if (signedIn.status !== 200)
           return yield* driverError(
             "operation_failed",
-            `${label}'s sign-in to the restored Gateway was refused with HTTP ${signedIn.status}.`,
+            `${label}'s new sign-in to the Gateway was refused with HTTP ${signedIn.status}.`,
           )
         const person = yield* signIn(
           yield* Schema.decodeUnknownEffect(LoginSchema)(signedIn.body),
@@ -1767,6 +1772,19 @@ export function makeEnvironment(
       }
       return yield* Effect.void
     })
+    const signInServices =
+      yield* Effect.context<Effect.Services<typeof signInAgain>>()
+    const signInAfterClock = signInAgain.pipe(
+      Effect.provide(signInServices),
+      Effect.mapError((cause) =>
+        cause instanceof DriverError
+          ? cause
+          : driverError(
+              "operation_failed",
+              `The people could not sign in again after the clock moved: ${cause.message}`,
+            ),
+      ),
+    )
     const restoreFromBackup = (timeoutMs?: number) =>
       Effect.gen(function* () {
         if (config.backups === undefined)
@@ -3063,7 +3081,11 @@ export function makeEnvironment(
         root: gatewayRoot,
         recentLogs: recentOutput(16_384),
       }),
-      clockBridge,
+      clockBridge: {
+        ...clockBridge,
+        advance: (byMs: number) =>
+          clockBridge.advance(byMs).pipe(Effect.tap(() => signInAfterClock)),
+      },
       vouch: (name: string, input: Parameters<PairedApp["vouch"]>[0]) =>
         Effect.gen(function* () {
           const app = yield* appOf(name)
@@ -3076,7 +3098,7 @@ export function makeEnvironment(
         token: firstPerson.connection.token,
         user: firstSignIn.data.user,
       }),
-      credentials: () => passwords.get(FIRST_PERSON),
+      credentials: (person?: string) => passwords.get(person ?? FIRST_PERSON),
       pairOverview: () =>
         requestJson({
           url: `${origin}/gateway/v1/computers/pair`,

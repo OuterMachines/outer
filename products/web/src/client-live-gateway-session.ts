@@ -323,13 +323,16 @@ const requestRuntimePersonId = (input: {
   }).pipe(
     Effect.flatMap(refusedResult),
     Effect.flatMap((result) =>
-      result.response.status === 200
+      result.response?.status === 200
         ? Effect.try({
             try: () => decodeCurrentUserResponse(result.data),
             catch: (cause) => sessionError("runtime-readiness-failed", cause),
           })
         : Effect.fail(
-            sessionError("runtime-readiness-failed", result.response.status),
+            sessionError(
+              "runtime-readiness-failed",
+              result.response?.status ?? result.error,
+            ),
           ),
     ),
     Effect.flatMap(({ data }) =>
@@ -370,7 +373,7 @@ const explainRuntimeNotStarted = (
   }).pipe(
     Effect.flatMap(refusedResult),
     Effect.flatMap((result) => {
-      if (result.response.status === 200) return Effect.succeed(true)
+      if (result.response?.status === 200) return Effect.succeed(true)
       const cause = firstLine(
         Option.getOrNull(
           Option.map(

@@ -61,6 +61,11 @@ import {
   TaskShortIdSchema,
 } from "@outer/gate/contracts/task"
 import { RaiseInputSchema } from "@outer/gate/contracts/raise"
+import {
+  TaskBudgetMeterSchema,
+  TaskBudgetPeriodSchema,
+  TaskBudgetUseSchema,
+} from "@outer/gate/contracts/task-execution"
 import { Clock, Effect, Option, Schema, SchemaGetter } from "effect"
 
 export const PlacesToolInputSchema = Schema.Struct({
@@ -188,6 +193,7 @@ export const UpdateTaskActionSchema = Schema.Literals([
   "close_port",
   "add_trigger",
   "remove_trigger",
+  "request_budget",
 ])
 export type UpdateTaskAction = Schema.Schema.Type<typeof UpdateTaskActionSchema>
 
@@ -569,6 +575,16 @@ export const UpdateTaskInputSchema = Schema.Struct({
     description:
       "message: true asks a Task below you whose changes clash with its Folder to pull, with text as the precise note: it pulls the Folder's newer work into its working copy, settles what clashes and merges again; nothing of its work is thrown away.",
   }),
+  budget: Schema.optional(
+    Schema.Struct({
+      meter: TaskBudgetMeterSchema,
+      limit: NonNegativeIntegerSchema,
+      period: Schema.optional(TaskBudgetPeriodSchema),
+    }),
+  ).annotate({
+    description:
+      "request_budget: the limit to ask for (tokens, turns, seconds of time, or usd in millionths of a dollar, period total or month), with reason. The answer reaches you after this turn.",
+  }),
   reason: Schema.optional(NonEmptyStringSchema).annotate({
     description:
       "stop and cancel: why, recorded. In a Space conversation, a person's message lets you stop or cancel any Task in this Space's subtree it asks about (never the Task answering now); otherwise only Tasks your author also authored. Refused while a newer message from the person is waiting unread: read it first.",
@@ -638,22 +654,21 @@ export const TaskFilesCheckoutFoldersSchema = Schema.Union([
 
 export const TaskFilesInputSchema = Schema.Struct({
   action: TaskFilesActionSchema.annotate({
-    description:
-      "What to do with the files, each action as the tool describes it.",
+    description: "File action to run.",
   }),
   path: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "read, list, search, write, edit and remove: the file or folder. A Folder's files are under its name, and .outer/files holds the Task's own files, its skills and the files sent to it, which read, list and search look at with no checkout. read shows an image as an image. list and search take the whole Folder when omitted.",
+      "read, list, search, write, edit, remove: relative to Task root (<folder>/<path> or .outer/files/...); omitted for whole Folder in list/search.",
   }),
   taskId: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "Another Task, by id or short id; yourself when omitted. read, list and search: any Task your person can see; merge and restore: a done Task below you; fetch: the Task whose branch to bring in; checkout: one of your person's Tasks in this Space whose branch to start from, so your files are its unmerged work.",
+      "Another Task by id or short id (omit for self): read/list/search any visible Task; merge/restore a done child; checkout/fetch from its branch.",
   }),
   paths: Schema.optional(
     Schema.Array(NonEmptyStringSchema).check(Schema.isMinLength(1)),
   ).annotate({
     description:
-      'merge: the only files and folders to land, relative to your Task folder, such as ["app/src/one.ts"]; the rest stays on your branch, unmerged. restore: the files and folders to take back, a Folder\'s name for the whole Folder, or ["all"] for every Folder; a whole Folder goes back with its commits of your own and its repository\'s HEAD or @.',
+      'merge: specific relative files/folders to land, e.g. ["app/src/one.ts"] (cannot be combined with folders). restore: paths, Folder name, or ["all"].',
   }),
   to: Schema.optional(
     Schema.Union([
@@ -662,33 +677,32 @@ export const TaskFilesInputSchema = Schema.Struct({
     ]),
   ).annotate({
     description:
-      'restore: where to take the changes back to: "base", the Folder\'s version your branch was made on or last pulled, or one of your branch\'s versions by its name, such as "v3", which versions lists. A whole Folder goes back to that version with its base; a file you name gets your change to it as it was then laid on the Folder as it is now, or the Folder\'s if you had not changed it then. Before it changes anything, restore saves what it replaces as a new version, so it can be undone.',
+      'restore: "base" or a version name like "v3" (from versions). Saves a backup version first.',
   }),
   note: Schema.optional(NonEmptyStringSchema).annotate({
-    description:
-      'save: a few words on what this version holds, such as "tests pass, before refactor".',
+    description: 'save: short note describing this version, e.g. "tests pass".',
   }),
   version: Schema.optional(
     Schema.String.check(Schema.isPattern(/^v[1-9][0-9]{0,8}$/u)),
   ).annotate({
     description:
-      'checkout and fetch, with taskId: one of that Task\'s versions to start from or bring in, such as "v3", which task_files versions with that taskId lists; its branch as it is now when omitted.',
+      'checkout/fetch with taskId: version such as "v3" (current branch head when omitted).',
   }),
   origin: Schema.optional(Schema.Boolean).annotate({
     description:
-      "read, list and search: true looks at the Folder alone, as it is now, without the Task's changes.",
+      "read, list, search: true reads the Folder alone without this Task's changes.",
   }),
   place: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "Use checkout to make a working copy in the named Place or in the Attempt’s selected Place by default. If the Place is off, write with task_files or check out elsewhere.",
+      "checkout: Place name for the working copy (Attempt's selected Place when omitted).",
   }),
   directory: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "checkout: a new or empty directory in that place, absolute or relative to the folder your tools start in, where your files also appear: a second way in to the same working copy, not a second copy.",
+      "checkout: new or empty directory in that Place exposing the same working copy.",
   }),
   folders: Schema.optional(TaskFilesCheckoutFoldersSchema).annotate({
     description:
-      'checkout: what to check out, which every checkout says: your Folders by name and folders inside one, relative to your Task folder, such as ["folder", "app/products/web"], or "all" for every Folder. A folder inside a Folder comes with the files directly in the folders above it, and the rest of that Folder is left out. [] brings only .outer/files. A later checkout brings more and never removes any. save and versions: the Folders, by name, whose branch to save or list; every Folder you have a branch of when omitted. drop: the Folders, by name, whose branch of yours to delete for good, its changes, versions and working copies in every place; restore to "base" instead keeps a version to come back to.',
+      'checkout: Folder names/subfolders to materialize, e.g. ["folder", "app/web"], "all", or [] (.outer/files only); cumulative. pull, merge, save, versions, drop: Folder names to act on (e.g. ["folder"]) or "all" (omitted means all for pull/merge/save/versions; required for checkout/drop).',
   }),
   leaveOut: Schema.optional(
     Schema.Array(NonEmptyStringSchema).check(
@@ -696,47 +710,44 @@ export const TaskFilesInputSchema = Schema.Struct({
     ),
   ).annotate({
     description:
-      "checkout: folders to leave out of what folders names, relative to your Task folder, such as [\"app/products/mobile\"]; the Space's folder keeps them. What is left out is what is there at that checkout: a folder the Space's folder gains later comes in with task_files pull.",
+      'checkout: subfolders inside folders to exclude from the working copy, e.g. ["app/mobile"].',
   }),
   checkout: Schema.optional(TaskFilesCheckoutFoldersSchema).annotate({
     description:
-      "For write, check out these Folders in the Attempt’s selected Place before writing, as with checkout. Omit this field to write to the branch without a checkout.",
+      "write: check out these Folders in the Attempt's Place first (omit to write without checkout).",
   }),
   pattern: Schema.optional(NonEmptyStringSchema).annotate({
-    description:
-      "search: a regular expression matched against each line of the folder's text files.",
+    description: "search: regular expression matched per line.",
   }),
   glob: Schema.optional(NonEmptyStringSchema).annotate({
-    description:
-      'list and search: only paths matching this pattern, as a .gitignore line matches them, such as "*.ts" or "src/**/*.md". list with glob lists every folder below path.',
+    description: 'list, search: .gitignore-style path filter such as "*.ts".',
   }),
   offset: Schema.optional(PositiveIntegerSchema).annotate({
-    description: "read: the first line to read, from 1.",
+    description: "read: 1-based start line.",
   }),
   limit: Schema.optional(PositiveIntegerSchema).annotate({
-    description: `read: how many lines to read, up to ${TASK_FILES_READ_LINES_MAX}.`,
+    description: `read: max lines to return (up to ${TASK_FILES_READ_LINES_MAX}).`,
   }),
   preview: Schema.optional(Schema.Boolean).annotate({
     description:
-      "merge: true merges nothing: it tries a done Task's merge, or returns each file yours would land now with its diff, also written to a .diff file under .outer/files/. It takes paths and options too.",
+      "merge: true previews changes and writes .diff files under .outer/files/ without landing.",
   }),
   resolve: Schema.optional(FolderResolutionsSchema).annotate({
     description:
-      'merge a Task that is done: settle clashing paths, relative to your Task folder, by taking its file ("task") or the folder\'s ("folder"). pull: the same for paths changed in your copy and in the folder; name every one pull told you, since it writes nothing until all are settled.',
+      'pull, merge (done child taskId): conflict resolutions taking "task" or "folder" per path.',
   }),
   from: Schema.optional(NonEmptyStringSchema).annotate({
     description:
-      "Use sync to import changes from a named Place or from the Attempt’s selected Place by default. Command changes return automatically on exit. Use sync for a process that is still running. It lists paths changed in both locations and keeps your working copy of each.",
+      "sync: Place name to import edits from (Attempt's selected Place when omitted).",
   }),
   text: Schema.optional(Schema.String).annotate({
-    description: `write: the file's whole new text, up to ${TASK_FILES_WRITE_BYTES_MAX / 1_048_576} MiB. Folders it needs are made.`,
+    description: `write: full file text (up to ${TASK_FILES_WRITE_BYTES_MAX / 1_048_576} MiB).`,
   }),
   old: Schema.optional(Schema.NonEmptyString).annotate({
-    description:
-      "edit: the exact text to replace, matching once in the file unless all is true; whitespace counts.",
+    description: "edit: exact text to replace.",
   }),
   new: Schema.optional(Schema.String).annotate({
-    description: "edit: the text to put in its place.",
+    description: "edit: replacement text.",
   }),
   all: Schema.optional(Schema.Boolean).annotate({
     description: "edit: true replaces every match of old.",
@@ -745,7 +756,7 @@ export const TaskFilesInputSchema = Schema.Struct({
     Schema.Record(Schema.String, NonEmptyStringSchema),
   ).annotate({
     description:
-      'checkout: {"branch": <name>}, a Git branch or a Jujutsu bookmark, starts your own branch from that line\'s latest commit, and your merge goes back there; pull and fetch take that line instead of the folder\'s own; drop deletes it. merge: {"to": "folder"} lands on the Folder instead of where your checkout started; {"message"} is the commit message, a Jujutsu change\'s description, and a managed folder does not keep it; {"branch"} puts the changes on that line and leaves the folder\'s own as it is, and the result names the commit, so you can push it and open a pull request with bash; {"rebased": "true"} lands a copy that rewrote the folder\'s commits. Options go only to the folders that take them.',
+      'checkout/pull/fetch/drop: {"branch"|"bookmark": name}. merge: {"to": "folder"}, {"message": text}, {"branch": name}, {"rebased": "true"}.',
   }),
 }).annotate({ identifier: "TaskFilesInput" })
 export type TaskFilesInput = Schema.Schema.Type<typeof TaskFilesInputSchema>
@@ -894,6 +905,53 @@ export const ReadTaskRunningToolCallSchema = Schema.Struct({
   input: Schema.NullOr(Schema.String),
 })
 
+export const ReadTaskRecentToolCallSchema = Schema.Struct({
+  name: NonEmptyStringSchema,
+  status: Schema.Union([Schema.Literal("completed"), Schema.Literal("error")]),
+  startedAt: NonEmptyStringSchema,
+  completedAt: NonEmptyStringSchema,
+  durationMs: NonNegativeIntegerSchema,
+  input: Schema.NullOr(Schema.String).annotate({
+    description:
+      "Bounded summary of the tool input without raw outputs or diffs.",
+  }),
+})
+export type ReadTaskRecentToolCall = Schema.Schema.Type<
+  typeof ReadTaskRecentToolCallSchema
+>
+
+export const ReadTaskAssistantTextUpdateSchema = Schema.Struct({
+  text: NonEmptyStringSchema,
+  at: NonEmptyStringSchema,
+})
+export type ReadTaskAssistantTextUpdate = Schema.Schema.Type<
+  typeof ReadTaskAssistantTextUpdateSchema
+>
+
+export const ReadTaskSavedVersionSchema = Schema.Struct({
+  version: NonEmptyStringSchema,
+  note: Schema.optional(NonEmptyStringSchema),
+  madeAt: NonEmptyStringSchema,
+  folders: Schema.Array(NonEmptyStringSchema),
+})
+export type ReadTaskSavedVersion = Schema.Schema.Type<
+  typeof ReadTaskSavedVersionSchema
+>
+
+export const ReadTaskProgressSchema = Schema.Struct({
+  attemptId: Schema.optional(NonEmptyStringSchema),
+  attemptStatus: Schema.optional(NonEmptyStringSchema),
+  startedAt: Schema.optional(NonEmptyStringSchema),
+  running: Schema.Array(ReadTaskRunningToolCallSchema),
+  recentTools: Schema.Array(ReadTaskRecentToolCallSchema),
+  latestAssistantText: Schema.optional(ReadTaskAssistantTextUpdateSchema),
+  latestSavedVersion: Schema.optional(ReadTaskSavedVersionSchema),
+}).annotate({
+  description:
+    "Bounded recent-activity summary for the active or latest Attempt: in-flight tool calls, recent completed tool operations (newest first, excluding outputs and diffs), latest short assistant text update, and latest saved branch version note.",
+})
+export type ReadTaskProgress = Schema.Schema.Type<typeof ReadTaskProgressSchema>
+
 export const ReadTaskOutputSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("task"),
@@ -908,8 +966,13 @@ export const ReadTaskOutputSchema = Schema.Union([
     }),
     goal: GoalContentSchema,
     goalRevision: NonNegativeIntegerSchema,
+    progress: Schema.optional(ReadTaskProgressSchema),
     entries: Schema.Array(ReadTaskEntrySchema),
     handles: Schema.optional(Schema.Array(TaskHandleSummarySchema)),
+    budgets: Schema.optional(Schema.Array(TaskBudgetUseSchema)).annotate({
+      description:
+        "Every limit over this task, its own and those of the Tasks above it, with what each tree has spent and has left; the task can spend no more than the smallest left of each meter.",
+    }),
     page: ReadTaskPageSchema,
   }),
   Schema.Struct({

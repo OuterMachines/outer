@@ -2,6 +2,7 @@ import type { TaskRecord } from "@outer/gate/contracts/task"
 import { Option, Schema } from "effect"
 
 export const HELD_BY_METADATA_KEY = "heldBy"
+export const PERSON_ONLY_ASK_KEY = "personOnly"
 export const ASK_SHOWN_REASON = "Shown to the person."
 const SHOWN_BY_METADATA_KEY = "shownBy"
 

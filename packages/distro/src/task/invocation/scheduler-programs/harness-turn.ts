@@ -18,10 +18,11 @@ import type { HostStopping } from "@outer/invocation-kernel/scheduler/programs/r
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { AttemptProviderResultSchema } from "@outer/invocation-kernel/scheduler/ports/admission"
 import { ProcessorAttemptOutputSchema } from "@outer/gate/contracts/invocation"
-import type {
-  TaskAttemptMetrics,
-  TaskEvidenceRef,
-  TaskView,
+import {
+  PROGRAM_FAILED_DIAGNOSTIC,
+  type TaskAttemptMetrics,
+  type TaskEvidenceRef,
+  type TaskView,
 } from "@outer/gate/contracts/task"
 import {
   CUT_OFF_REPLY_ANSWERED_INPUTS,
@@ -81,6 +82,7 @@ import {
   credentialLostMidTurnSummary,
   SIGN_IN_UNREADABLE,
 } from "#outer/model-egress/credential-unreadable"
+import { BUDGET_USED_UP } from "#outer/model-egress/budget-refusal"
 import {
   EXECUTOR_MCP_TOOLS_LEARNED,
   failedTransiently,
@@ -115,6 +117,8 @@ const GAVE_UP_TRANSIENTLY = classifySchedulerFailure({
   kind: "provider_failure",
   retryable: true,
 })
+
+const PROGRAM_FAILED = classifySchedulerFailure({ kind: "program_failure" })
 
 type HarnessTurnInput = {
   readonly task: TaskView
@@ -620,6 +624,10 @@ export const harnessTurnsLayer = Layer.effect(
           (proposal) => settlementDiagnostic("runner_stop", proposal.summary),
         )
         const signInUnreadable = input.session.signInUnreadableInTurn()
+        const budgetRefused =
+          signInUnreadable === undefined
+            ? input.session.budgetRefusedInTurn()
+            : undefined
         if (output.processorResult !== undefined) {
           const result = yield* Schema.decodeUnknownEffect(
             ProcessorAttemptOutputSchema,
@@ -695,29 +703,45 @@ export const harnessTurnsLayer = Layer.effect(
             settlement.terminalOutcome === "failed"
               ? signInUnreadable
               : undefined
+          const refusedBudget =
+            settlement.terminalOutcome === "failed" ? budgetRefused : undefined
+          const programDiagnostics =
+            settlement.terminalOutcome === "failed"
+              ? failedProgramDiagnostics(result.metadata)
+              : []
+          const programFailed = programDiagnostics.some(
+            (diagnostic) => diagnostic.code === PROGRAM_FAILED_DIAGNOSTIC,
+          )
           const claimed = {
             ...settlement,
             executorClass: input.session.executorClass,
             summary:
               lostSignIn !== undefined
                 ? credentialLostMidTurnSummary(lostSignIn)
-                : limitResetsAt === undefined || !waitsForLimit
-                  ? result.summary
-                  : usageLimitWaitSummary(limitResetsAt),
+                : refusedBudget !== undefined
+                  ? refusedBudget.message
+                  : limitResetsAt === undefined || !waitsForLimit
+                    ? result.summary
+                    : usageLimitWaitSummary(limitResetsAt),
             deliverables: result.deliverables,
             metadata: { ...result.metadata, ...publicMetadata },
             evidenceRefs,
             diagnostics:
-              lostSignIn === undefined
+              lostSignIn === undefined && refusedBudget === undefined
                 ? settlement.terminalOutcome === "failed"
-                  ? [
-                      ...stopDiagnostics,
-                      ...failedProgramDiagnostics(result.metadata),
-                    ]
+                  ? [...stopDiagnostics, ...programDiagnostics]
                   : stopDiagnostics
                 : [
                     ...stopDiagnostics,
                     settlementDiagnostic("runtime_failed", result.summary),
+                    ...(refusedBudget === undefined
+                      ? []
+                      : [
+                          settlementDiagnostic(
+                            refusedBudget.code,
+                            refusedBudget.message,
+                          ),
+                        ]),
                   ],
             metrics: turnMetrics,
           }
@@ -731,10 +755,14 @@ export const harnessTurnsLayer = Layer.effect(
           )(
             lostSignIn !== undefined
               ? { ...withBody, failureClass: SIGN_IN_UNREADABLE }
-              : settlement.terminalOutcome === "failed" &&
-                  failedTransiently(result.metadata)
-                ? { ...withBody, failureClass: GAVE_UP_TRANSIENTLY }
-                : withBody,
+              : refusedBudget !== undefined
+                ? { ...withBody, failureClass: BUDGET_USED_UP }
+                : settlement.terminalOutcome === "failed" &&
+                    failedTransiently(result.metadata)
+                  ? { ...withBody, failureClass: GAVE_UP_TRANSIENTLY }
+                  : programFailed
+                    ? { ...withBody, failureClass: PROGRAM_FAILED }
+                    : withBody,
           ).pipe(Effect.mapError(runnerErrorFromUnknown))
         }
         const termination = output.termination
@@ -784,13 +812,24 @@ export const harnessTurnsLayer = Layer.effect(
           } satisfies AttemptProviderResult
         const lostSignIn =
           stopReason?.kind === "start_refused" ? undefined : signInUnreadable
+        const refusedBudget =
+          stopReason?.kind === "start_refused" ? undefined : budgetRefused
         return {
           summary:
-            lostSignIn === undefined
-              ? summary
-              : credentialLostMidTurnSummary(lostSignIn),
+            lostSignIn !== undefined
+              ? credentialLostMidTurnSummary(lostSignIn)
+              : (refusedBudget?.message ?? summary),
           evidenceRefs: collectedEvidenceRefs,
-          diagnostics,
+          diagnostics:
+            refusedBudget === undefined
+              ? diagnostics
+              : [
+                  ...diagnostics,
+                  settlementDiagnostic(
+                    refusedBudget.code,
+                    refusedBudget.message,
+                  ),
+                ],
           metrics: turnMetrics,
           lifecycle: "terminal",
           terminalOutcome: "failed",
@@ -799,9 +838,11 @@ export const harnessTurnsLayer = Layer.effect(
               ? START_FAILED
               : lostSignIn !== undefined
                 ? SIGN_IN_UNREADABLE
-                : output.status === "retry"
-                  ? "provider_transient"
-                  : "provider_permanent",
+                : refusedBudget !== undefined
+                  ? BUDGET_USED_UP
+                  : output.status === "retry"
+                    ? "provider_transient"
+                    : "provider_permanent",
           continuation: null,
         } satisfies AttemptProviderResult
       }).pipe(

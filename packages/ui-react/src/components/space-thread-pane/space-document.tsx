@@ -42,6 +42,45 @@ const outlineOf = (body: string) =>
 
 const OUTLINE_DEPTH = [s0.outlineDepth1, s0.outlineDepth2, s0.outlineDepth3]
 
+const scrollerOf = (element: HTMLElement) => {
+  for (
+    let parent = element.parentElement;
+    parent !== null;
+    parent = parent.parentElement
+  ) {
+    const { overflowY } = getComputedStyle(parent)
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      parent.scrollHeight > parent.clientHeight
+    )
+      return parent
+  }
+  return undefined
+}
+
+const jumpBelowHeader = (element: Element | null | undefined) => {
+  if (!(element instanceof HTMLElement)) return
+  const scroller = scrollerOf(element)
+  if (scroller === undefined) {
+    element.scrollIntoView({ block: "start", behavior: "smooth" })
+    return
+  }
+  const clearance = Number.parseFloat(getComputedStyle(scroller).paddingTop)
+  scroller.scrollTo({
+    top:
+      scroller.scrollTop +
+      element.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      (Number.isFinite(clearance) ? clearance : 0),
+    behavior: "smooth",
+  })
+}
+
+export type SpacePluginViewHeading = {
+  readonly nodeId: string
+  readonly text: string
+}
+
 const MOUSE_BACK_BUTTON = 3
 const MOUSE_FORWARD_BUTTON = 4
 
@@ -112,16 +151,14 @@ export function SpaceDocumentPage({
   readonly onQuote?: (text: string) => void
   readonly quoteActions?: ReadonlyArray<SpaceDocumentQuoteAction>
 }) {
-  const [page, setPage] = useState<HTMLElement | null>(null)
-  const [article, setArticle] = useState<HTMLDivElement | null>(null)
-  const [quote, setQuote] = useState<HeldQuote>()
   const resolvedQuoteActions: ReadonlyArray<SpaceDocumentQuoteAction> =
     quoteActions !== undefined
       ? quoteActions
       : onQuote === undefined
         ? []
         : [{ id: "quote", label: quoteLabel, onQuote }]
-  const canQuote = resolvedQuoteActions.length > 0
+  const held = useHeldQuote(resolvedQuoteActions)
+  const article = held.body
   const outline = outlineOf(body)
   const travelled = onBack !== undefined || onForward !== undefined
   const listenForHistoryKeys = useHistoryKeys(onBack, onForward)
@@ -136,51 +173,20 @@ export function SpaceDocumentPage({
     event.preventDefault()
     go()
   }
-  const holdSelection = useCallback(() => {
-    if (page === null || article === null || !canQuote) return
-    const selection = window.getSelection()
-    if (selection === null || selection.isCollapsed) {
-      setQuote(undefined)
-      return
-    }
-    const range = selection.getRangeAt(0)
-    const text = selection.toString().trim()
-    if (text.length === 0 || !article.contains(range.commonAncestorContainer)) {
-      setQuote(undefined)
-      return
-    }
-    const rect = range.getBoundingClientRect()
-    const box = page.getBoundingClientRect()
-    setQuote({
-      text,
-      top: Math.max(0, rect.top - box.top - 40),
-      left: Math.min(
-        Math.max(140, rect.left - box.left + rect.width / 2),
-        Math.max(140, box.width - 140),
-      ),
-    })
-  }, [page, article, canQuote])
-  const watchSelection = useCallback((element: HTMLElement | null) => {
-    setPage(element)
-    if (element === null) return undefined
-    const owner = element.ownerDocument
-    const clearCollapsed = () => {
-      const selection = owner.getSelection()
-      if (selection === null || selection.isCollapsed) setQuote(undefined)
-    }
-    owner.addEventListener("selectionchange", clearCollapsed)
-    return () => owner.removeEventListener("selectionchange", clearCollapsed)
-  }, [])
   const jumpTo = (index: number) => {
     const headings = article?.firstElementChild?.querySelectorAll(
-      ":scope > h1, :scope > h2, :scope > h3",
+      [":scope >", ":scope > [data-markdown-static-block] >"]
+        .flatMap((parent) =>
+          ["h1", "h2", "h3"].map((tag) => `${parent} ${tag}`),
+        )
+        .join(", "),
     )
-    headings?.[index]?.scrollIntoView({ block: "start", behavior: "smooth" })
+    jumpBelowHeader(headings?.[index])
   }
   return (
     <article
       {...stylex.props(s0.documentPage)}
-      ref={watchSelection}
+      ref={held.watchSelection}
       aria-label={title}
       onMouseUp={stepWithMouse}
     >
@@ -252,10 +258,10 @@ export function SpaceDocumentPage({
         <div {...stylex.props(s0.documentMeta)}>{meta}</div>
       )}
       <div
-        ref={setArticle}
+        ref={held.setBody}
         {...stylex.props(s0.documentBody)}
-        onPointerUp={holdSelection}
-        onKeyUp={holdSelection}
+        onPointerUp={held.holdSelection}
+        onKeyUp={held.holdSelection}
       >
         <Markdown
           source={body}
@@ -282,69 +288,212 @@ export function SpaceDocumentPage({
           ))}
         </nav>
       )}
-      {quote === undefined ||
-      resolvedQuoteActions.length === 0 ? null : resolvedQuoteActions.length ===
-        1 ? (
-        <button
-          type="button"
-          {...stylex.props(
-            p0.button,
-            p0.glass,
-            p0.glassFloating,
-            p0.glassPressable,
-            s0.composerPill,
-            s0.quoteButton,
-            s0.quoteAt(quote.top, quote.left),
-          )}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            window.getSelection()?.removeAllRanges()
-            setQuote(undefined)
-            resolvedQuoteActions[0]?.onQuote(quote.text)
-          }}
-        >
-          <Icon name="reply" size={14} tone="inherit" />
-          {resolvedQuoteActions[0]?.label}
-        </button>
-      ) : (
-        <div
-          role="group"
-          aria-label="Quote selection"
-          {...stylex.props(
-            p0.glass,
-            p0.glassFloating,
-            s0.quoteGroup,
-            s0.quoteAt(quote.top, quote.left),
-          )}
-        >
-          {resolvedQuoteActions.map((action, index) => (
-            <span
-              key={action.id}
-              style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
-            >
-              {index === 0 ? null : (
-                <span
-                  aria-hidden="true"
-                  {...stylex.props(s0.quoteGroupDivider)}
-                />
-              )}
-              <button
-                type="button"
-                {...stylex.props(s0.quoteGroupButton)}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  window.getSelection()?.removeAllRanges()
-                  setQuote(undefined)
-                  action.onQuote(quote.text)
-                }}
-              >
-                <Icon name="reply" size={14} tone="inherit" />
-                {action.label}
-              </button>
-            </span>
-          ))}
-        </div>
+      {held.actions}
+    </article>
+  )
+}
+
+function useHeldQuote(actions: ReadonlyArray<SpaceDocumentQuoteAction>) {
+  const [page, setPage] = useState<HTMLElement | null>(null)
+  const [body, setBody] = useState<HTMLDivElement | null>(null)
+  const [quote, setQuote] = useState<HeldQuote>()
+  const canQuote = actions.length > 0
+  const holdSelection = useCallback(() => {
+    if (page === null || body === null || !canQuote) return
+    const selection = window.getSelection()
+    if (selection === null || selection.isCollapsed) {
+      setQuote(undefined)
+      return
+    }
+    const range = selection.getRangeAt(0)
+    const text = selection.toString().trim()
+    if (text.length === 0 || !body.contains(range.commonAncestorContainer)) {
+      setQuote(undefined)
+      return
+    }
+    const rect = range.getBoundingClientRect()
+    const box = page.getBoundingClientRect()
+    setQuote({
+      text,
+      top: Math.max(0, rect.top - box.top - 40),
+      left: Math.min(
+        Math.max(140, rect.left - box.left + rect.width / 2),
+        Math.max(140, box.width - 140),
+      ),
+    })
+  }, [page, body, canQuote])
+  const watchSelection = useCallback((element: HTMLElement | null) => {
+    setPage(element)
+    if (element === null) return undefined
+    const owner = element.ownerDocument
+    const clearCollapsed = () => {
+      const selection = owner.getSelection()
+      if (selection === null || selection.isCollapsed) setQuote(undefined)
+    }
+    owner.addEventListener("selectionchange", clearCollapsed)
+    return () => owner.removeEventListener("selectionchange", clearCollapsed)
+  }, [])
+  return {
+    body,
+    setBody,
+    watchSelection,
+    holdSelection,
+    actions:
+      quote === undefined ? null : (
+        <HeldQuoteActions
+          quote={quote}
+          actions={actions}
+          onDone={() => setQuote(undefined)}
+        />
+      ),
+  }
+}
+
+function HeldQuoteActions({
+  quote,
+  actions,
+  onDone,
+}: {
+  readonly quote: HeldQuote
+  readonly actions: ReadonlyArray<SpaceDocumentQuoteAction>
+  readonly onDone: () => void
+}) {
+  if (actions.length === 0) return null
+  if (actions.length === 1)
+    return (
+      <button
+        type="button"
+        {...stylex.props(
+          p0.button,
+          p0.glass,
+          p0.glassFloating,
+          p0.glassPressable,
+          s0.composerPill,
+          s0.quoteButton,
+          s0.quoteAt(quote.top, quote.left),
+        )}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => {
+          window.getSelection()?.removeAllRanges()
+          onDone()
+          actions[0]?.onQuote(quote.text)
+        }}
+      >
+        <Icon name="reply" size={14} tone="inherit" />
+        {actions[0]?.label}
+      </button>
+    )
+  return (
+    <div
+      role="group"
+      aria-label="Quote selection"
+      {...stylex.props(
+        p0.glass,
+        p0.glassFloating,
+        s0.quoteGroup,
+        s0.quoteAt(quote.top, quote.left),
       )}
+    >
+      {actions.map((action, index) => (
+        <span
+          key={action.id}
+          style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+        >
+          {index === 0 ? null : (
+            <span aria-hidden="true" {...stylex.props(s0.quoteGroupDivider)} />
+          )}
+          <button
+            type="button"
+            {...stylex.props(s0.quoteGroupButton)}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              window.getSelection()?.removeAllRanges()
+              onDone()
+              action.onQuote(quote.text)
+            }}
+          >
+            <Icon name="reply" size={14} tone="inherit" />
+            {action.label}
+          </button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+export function SpacePluginViewPage({
+  label,
+  description,
+  headings = [],
+  above,
+  quoteActions = [],
+  children,
+}: {
+  readonly label: string
+  readonly description?: string
+  readonly headings?: ReadonlyArray<SpacePluginViewHeading>
+  readonly above?: { readonly label: string; readonly onOpen: () => void }
+  readonly quoteActions?: ReadonlyArray<SpaceDocumentQuoteAction>
+  readonly children: ReactNode
+}) {
+  const held = useHeldQuote(quoteActions)
+  const body = held.body
+  const jumpTo = (nodeId: string) =>
+    jumpBelowHeader(
+      Array.from(body?.querySelectorAll("[data-ui-document-node]") ?? []).find(
+        (element) => element.getAttribute("data-ui-document-node") === nodeId,
+      ),
+    )
+  return (
+    <article
+      {...stylex.props(s0.documentPage, s0.pluginViewPage)}
+      ref={held.watchSelection}
+      aria-label={label}
+    >
+      {headings.length > 1 ? (
+        <nav {...stylex.props(s0.outline)} aria-label={`${label} outline`}>
+          <div {...stylex.props(s0.outlineColumn)}>
+            {headings.map((heading) => (
+              <button
+                key={heading.nodeId}
+                type="button"
+                {...stylex.props(s0.outlineEntry, s0.outlineDepth1)}
+                aria-label={heading.text}
+                title={heading.text}
+                onClick={() => jumpTo(heading.nodeId)}
+              />
+            ))}
+          </div>
+        </nav>
+      ) : null}
+      {above === undefined ? null : (
+        <nav
+          {...stylex.props(s0.documentTrail, s0.pluginViewTrail)}
+          aria-label="Pages above"
+        >
+          <button
+            type="button"
+            {...stylex.props(s0.documentTrailLink, s0.pluginViewBack)}
+            onClick={above.onOpen}
+          >
+            <Icon name="back" size={14} tone="inherit" />
+            {above.label}
+          </button>
+        </nav>
+      )}
+      <h1 {...stylex.props(s0.pluginViewTitle)}>{label}</h1>
+      {description === undefined ? null : (
+        <p {...stylex.props(s0.pluginViewDescription)}>{description}</p>
+      )}
+      <div
+        ref={held.setBody}
+        {...stylex.props(s0.pluginViewBody)}
+        onPointerUp={held.holdSelection}
+        onKeyUp={held.holdSelection}
+      >
+        {children}
+      </div>
+      {held.actions}
     </article>
   )
 }

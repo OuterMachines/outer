@@ -3094,6 +3094,7 @@ function preparedContributions(input: {
       spaceDeclarations: input.spaceDeclarations,
       presentations: nonEmptyArray(presentations),
       spaceDocuments: input.plugin.spaceDocuments,
+      spaceView: input.plugin.spaceView,
       remoteMcpServers: nonEmptyArray(input.plugin.remoteMcpServers ?? []),
       accounts: input.plugin.accounts,
       setup: input.plugin.setup && {
@@ -4406,7 +4407,34 @@ export function preparePluginPackage(
   })
 }
 
-const program = preparePluginPackage(process.argv[2] ?? process.cwd())
+class PluginOutsideWorkspaceError extends Schema.TaggedError<PluginOutsideWorkspaceError>()(
+  "PluginOutsideWorkspaceError",
+  { message: Schema.String },
+) {}
+
+function refuseFolderOutsideWorkspace(packageRootInput: string) {
+  return Effect.gen(function* () {
+    const path = yield* Path
+    const fileSystem = yield* FileSystem
+    const workspaceRoot = yield* fileSystem.realPath(
+      yield* findWorkspaceRoot(import.meta.dir),
+    )
+    const packageRoot = path.resolve(packageRootInput)
+    const canonicalRoot = yield* fileSystem
+      .realPath(packageRoot)
+      .pipe(Effect.orElseSucceed(() => packageRoot))
+    const relative = path.relative(workspaceRoot, canonicalRoot)
+    if (!relative.startsWith("..") && !path.isAbsolute(relative))
+      return packageRoot
+    return yield* new PluginOutsideWorkspaceError({
+      message: `${packageRoot} is outside this Outer checkout (${workspaceRoot}), and prepare-plugin.ts prepares only a plugin inside it, such as capabilities/plugins/<plugin-name>. A plugin in its own folder needs no preparing: add the folder that holds it in Outer's plugin settings with Add local plugin (productPlugins.folders.change), which loads it from source. To prepare it here, move it under capabilities/plugins/.`,
+    })
+  })
+}
+
+const program = refuseFolderOutsideWorkspace(
+  process.argv[2] ?? process.cwd(),
+).pipe(Effect.flatMap((packageRoot) => preparePluginPackage(packageRoot)))
 
 function isCliEntryPoint() {
   const scriptPath = process.argv[1]

@@ -110,6 +110,7 @@ const UpdateTaskOutputSchema = Schema.Union([
   Schema.Struct({ taskId: Schema.String, added: Schema.String }),
   Schema.Struct({ taskId: Schema.String, removed: Schema.String }),
   Schema.Struct({ requestId: Schema.String, added: Schema.Literal(false) }),
+  Schema.Struct({ taskId: Schema.String, budgetRequestId: Schema.String }),
   SpaceSubtreeCommandReceiptSchema,
   HelpSchema,
 ])

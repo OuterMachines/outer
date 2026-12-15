@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "6ce8654c-6f76-471f-98a2-84d234089e09",
+  "id": "e2a91834-3618-4244-812b-6a0cc7a6cbb6",
   "prevIds": [
-    "2ae2ad72-3875-4964-87b8-da2dffa6b11a"
+    "6ce8654c-6f76-471f-98a2-84d234089e09"
   ],
   "ddl": [
     {
@@ -896,6 +896,42 @@
     },
     {
       "name": "outer_content_collections",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_ancestry",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_own_spend",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_tree_spend",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_budget_owners",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_budget_links",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_budget_watch",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_budget_paused",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_budget_gone",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_task_budget_spent",
       "entityType": "tables"
     },
     {
@@ -21999,6 +22035,186 @@
       "table": "outer_content_collections"
     },
     {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_ancestry"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "ancestor_id",
+      "entityType": "columns",
+      "table": "outer_task_ancestry"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "depth",
+      "entityType": "columns",
+      "table": "outer_task_ancestry"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_own_spend"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "meter",
+      "entityType": "columns",
+      "table": "outer_task_own_spend"
+    },
+    {
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "used",
+      "entityType": "columns",
+      "table": "outer_task_own_spend"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_tree_spend"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "meter",
+      "entityType": "columns",
+      "table": "outer_task_tree_spend"
+    },
+    {
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "used",
+      "entityType": "columns",
+      "table": "outer_task_tree_spend"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_owners"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "timed",
+      "entityType": "columns",
+      "table": "outer_task_budget_owners"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_links"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "above_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_links"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_watch"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_paused"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "attempt_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_paused"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_gone"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_task_budget_spent"
+    },
+    {
       "columns": [
         "local_auth_user_id"
       ],
@@ -24237,6 +24453,46 @@
     },
     {
       "columns": [
+        "task_id",
+        "ancestor_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_ancestry_pk",
+      "entityType": "pks",
+      "table": "outer_task_ancestry"
+    },
+    {
+      "columns": [
+        "task_id",
+        "meter"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_own_spend_pk",
+      "entityType": "pks",
+      "table": "outer_task_own_spend"
+    },
+    {
+      "columns": [
+        "task_id",
+        "meter"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_tree_spend_pk",
+      "entityType": "pks",
+      "table": "outer_task_tree_spend"
+    },
+    {
+      "columns": [
+        "task_id",
+        "above_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_budget_links_pk",
+      "entityType": "pks",
+      "table": "outer_task_budget_links"
+    },
+    {
+      "columns": [
         "id"
       ],
       "nameExplicit": false,
@@ -25664,6 +25920,51 @@
       "nameExplicit": false,
       "name": "outer_content_collections_pk",
       "table": "outer_content_collections",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_budget_owners_pk",
+      "table": "outer_task_budget_owners",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_budget_watch_pk",
+      "table": "outer_task_budget_watch",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_budget_paused_pk",
+      "table": "outer_task_budget_paused",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_budget_gone_pk",
+      "table": "outer_task_budget_gone",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "task_id"
+      ],
+      "nameExplicit": false,
+      "name": "outer_task_budget_spent_pk",
+      "table": "outer_task_budget_spent",
       "entityType": "pks"
     },
     {
@@ -30451,6 +30752,32 @@
     {
       "columns": [
         {
+          "value": "task_id",
+          "isExpression": false
+        },
+        {
+          "value": "meter",
+          "isExpression": false
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "amount",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "idx_outer_user_budget_ledger_task_created",
+      "entityType": "indexes",
+      "table": "outer_user_budget_ledger"
+    },
+    {
+      "columns": [
+        {
           "value": "person_id",
           "isExpression": false
         },
@@ -31879,6 +32206,56 @@
       "name": "outer_content_mention_changes_holder_uidx",
       "entityType": "indexes",
       "table": "outer_content_mention_changes"
+    },
+    {
+      "columns": [
+        {
+          "value": "ancestor_id",
+          "isExpression": false
+        },
+        {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_task_ancestry_ancestor_idx",
+      "entityType": "indexes",
+      "table": "outer_task_ancestry"
+    },
+    {
+      "columns": [
+        {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "\"outer_task_budget_owners\".\"timed\" = 1",
+      "origin": "manual",
+      "name": "outer_task_budget_owners_timed_idx",
+      "entityType": "indexes",
+      "table": "outer_task_budget_owners"
+    },
+    {
+      "columns": [
+        {
+          "value": "above_id",
+          "isExpression": false
+        },
+        {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_task_budget_links_above_idx",
+      "entityType": "indexes",
+      "table": "outer_task_budget_links"
     },
     {
       "columns": [

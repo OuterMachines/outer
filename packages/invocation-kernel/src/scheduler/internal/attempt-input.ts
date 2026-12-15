@@ -426,12 +426,15 @@ export function preserveAttemptEnvelope(input: {
   readonly start: AttemptSelectionStartInput
   readonly previous: TaskAttemptRef
 }): AttemptSelectionStartInput {
+  const { deadlineAt: _fresh, ...start } = input.start
   return {
-    ...input.start,
+    ...start,
     parentAttemptRef: input.previous.execution.parentAttemptRef,
     childTaskAdmissionRef: input.previous.execution.childTaskAdmissionRef,
     idempotencyKey: input.previous.execution.idempotencyKey,
-    deadlineAt: input.previous.execution.deadlineAt,
+    ...(input.previous.execution.attemptGrant.deadlineFromTaskTimeLimit === true
+      ? {}
+      : { deadlineAt: input.previous.execution.deadlineAt }),
     cancellationRef: input.previous.execution.cancellationRef,
     authorityRefs: input.previous.execution.authorityRefs,
     capabilityCeiling: input.previous.execution.attemptGrant.capabilityCeiling,

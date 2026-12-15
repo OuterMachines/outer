@@ -69,6 +69,7 @@ export type UiIconName =
   | "eye"
   | "eye-off"
   | "activity"
+  | "goal"
   | "bolt"
   | "filter"
   | "send"

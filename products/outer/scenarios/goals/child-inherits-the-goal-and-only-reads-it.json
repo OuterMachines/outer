@@ -1,0 +1,461 @@
+{
+  "id": "child-inherits-the-goal-and-only-reads-it",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "goal-owner-tracks-its-goal has left the goal's Task with an open goal and its next request held"
+  ],
+  "artifacts": {
+    "suite": "goals",
+    "shows": "Goals, child-inherits: the goal's Task starts a child Task; the child is handed the goal at its start, reads it, and is refused a reading because only the owner records them; the readings stay two, the plugin's data links the child to the goal and the view references it as a linked Task; the child ran in the sandbox and ended done"
+  },
+  "requires": [
+    "space",
+    "harness",
+    "gt-owner",
+    "gt-owner-reported",
+    "gt-notes",
+    "gt-index",
+    "gt-goal"
+  ],
+  "steps": [
+    {
+      "id": "gc-start-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gt-owner-reported"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create({ nodes: [{ key: 'gc-child', goal: { statement: 'Check where the flaky-test goal stands. [gc-child]', details: null }, executionSelection: input.selection, place: 'local-computer-sandboxed' }] }) }",
+              "input": {
+                "selection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                }
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gc-owner-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gt-owner]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gc-child",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "retain": "/dependencies/taskIds/0",
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "gc-owner-waits",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gc-owner-told"
+        },
+        "actions": [
+          {
+            "say": "Started a child to check the goal."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gc-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gc-child]",
+            "Goal ",
+            "Cut flaky test failures to five a week",
+            "only its owner records readings"
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gc-child"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gc-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "gc-child"
+        }
+      },
+      "retain": "/attempt/placeId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/rootTaskId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gc-child-calls",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gc-child-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const text = (value) => typeof value === 'string' ? value : JSON.stringify(value); const goalOf = (value) => { const found = text(value).match(/goal-[0-9a-f]{12}/); return found === null ? 'none' : found[0] }; const out = []; let id = 'none'; try { id = goalOf(await tools.goals.goal_list({})); out.push('gc-listed ' + id) } catch (error) { out.push('gc-list-refused ' + String(error && error.message)) } try { const read = text(await tools.goals.goal_read({ goal: id })); out.push(read.includes('Cut flaky test failures to five a week') ? 'gc-read-ok' : 'gc-read-wrong') } catch (error) { out.push('gc-read-refused ' + String(error && error.message)) } try { await tools.goals.goal_measure({ goal: id, value: 1 }); out.push('gc-measure-accepted') } catch (error) { out.push('gc-measure-refused ' + String(error && error.message)) } return 'gc-report ' + out.join(' | ') }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gc-child-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gc-child]",
+            "gc-report",
+            "gc-listed goal-",
+            "gc-read-ok",
+            "gc-measure-refused",
+            "may record readings"
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gc-child"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gc-readings",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "readings/",
+            {
+              "$binding": "gt-index"
+            },
+            "/",
+            {
+              "$binding": "gt-goal"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/1/by",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        }
+      ],
+      "retain": "/1/value"
+    },
+    {
+      "id": "gc-goal",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "goals/",
+            {
+              "$binding": "gt-index"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/readings/count",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/links/count",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ],
+      "retain": "/links/months/0"
+    },
+    {
+      "id": "gc-links",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "links/",
+            {
+              "$binding": "gt-index"
+            },
+            "/",
+            {
+              "$binding": "gc-goal"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gc-child"
+            }
+          }
+        },
+        {
+          "pointer": "/0/parentTaskId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        }
+      ],
+      "retain": "/0/taskId"
+    },
+    {
+      "id": "gc-view",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.pluginViews.pages.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "pluginId": "goals",
+            "pageId": {
+              "$binding": "gt-index"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/document/root/main/2/children/1/kind",
+          "expect": {
+            "equals": "task_reference"
+          }
+        },
+        {
+          "pointer": "/document/root/main/2/children/1/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gc-child"
+            }
+          }
+        },
+        {
+          "pointer": "/document/root/main/1/points",
+          "expect": {
+            "length": 2
+          }
+        }
+      ],
+      "retain": "/document/revision"
+    },
+    {
+      "id": "gc-child-finish",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gc-child-reported"
+        },
+        "actions": [
+          {
+            "say": "gc-child-done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gc-child-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "gc-child"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/task/lifecycle",
+          "expect": {
+            "equals": "done"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    }
+  ]
+}

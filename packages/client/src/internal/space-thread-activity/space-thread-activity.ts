@@ -168,6 +168,7 @@ export const spaceThreadWaitLabel = (
     return `Waiting on ${only.kind === "task" ? only.title : only.name}`
   }
   const others = waits.filter((wait) => wait.kind !== "person").length
+  if (others === 0) return "Waiting on you"
   if (others < waits.length) return `Waiting on you and ${others} more`
   return waits.every((wait) => wait.kind === "task")
     ? `Waiting on ${waits.length} Tasks`

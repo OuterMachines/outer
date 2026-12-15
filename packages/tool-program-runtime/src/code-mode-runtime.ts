@@ -521,6 +521,7 @@ const BASE64_PAYLOAD_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 const JSON_TEXT_FIELD_NAME_PATTERN = /^(?:content|response|result|text)$/i
 const TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE =
   "Tool Program bridge failed. See the controller trace for details."
+const UNKNOWN_TOOL_PREFIX = "unknown tool: "
 const OUTPUT_TRUNCATION_SUFFIX =
   " [output truncated: reduce the returned value or logs]"
 
@@ -829,7 +830,9 @@ function executionPublicDiagnostic(input: {
     ...(llmCode && llmCode !== "llm_executor_not_allowed"
       ? { declaredCode: llmCode }
       : undefined),
-    ...(source === "tool_refusal"
+    ...(source === "tool_refusal" ||
+    source === "typescript_parse" ||
+    source === "quickjs_parse"
       ? { declaredMessage: rawError }
       : source === "script_error"
         ? { declaredMessage: input.guestHeadline }
@@ -1990,7 +1993,13 @@ function toBridgeErrorMessage(cause: unknown): string {
   if (toolCallLimitMessage) {
     return toolCallLimitMessage
   }
+  if (message.startsWith(UNKNOWN_TOOL_PREFIX)) return message
   return TOOL_PROGRAM_BRIDGE_ERROR_MESSAGE
+}
+
+function unknownToolMessage(path: string): string {
+  const named = path.startsWith("tools.") ? path : `tools.${path}`
+  return `${UNKNOWN_TOOL_PREFIX}${named} is not a tool this program can call. await tools.search() lists the namespaces it can call.`
 }
 
 function serializeJson(
@@ -3744,7 +3753,7 @@ async function runQuickJsProgramExecution(input: {
     }
     const entry = resolveTool(path)
     bindings.check(path, entry)
-    if (!entry) throw new Error("Operation unavailable.")
+    if (!entry) throw new Error(unknownToolMessage(path))
     operation.sdk = { name: path }
     const started = () => {
       if (entry && entry.tool.effects !== "read_only")

@@ -14,6 +14,7 @@ export type SchedulerFailureSource =
   | { readonly kind: "gate_failure" }
   | { readonly kind: "unsafe" }
   | { readonly kind: "start_failure" }
+  | { readonly kind: "program_failure" }
 
 export function classifySchedulerFailure(
   source: SchedulerFailureSource,
@@ -33,6 +34,8 @@ export function classifySchedulerFailure(
       return "unsafe"
     case "start_failure":
       return "start_failed"
+    case "program_failure":
+      return "program_failed"
   }
   return source satisfies never
 }

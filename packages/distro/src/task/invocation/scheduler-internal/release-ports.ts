@@ -238,12 +238,17 @@ export function makeReleasePorts(deps: {
         open: true,
       })
       const closedAs = closedAsOf(task.status)
+      const refused = hostGateRefusal({
+        task: { dependsOn: gates.map((gate) => gate.dependency) },
+        upstream,
+      })
+      const under = closedAs === null ? yield* deps.heldBy(taskId) : null
       const held =
         closedAs === null &&
         (task.status === "stopped" ||
           task.status === "crashed" ||
           (yield* startingAgain(task)) ||
-          (yield* deps.heldBy(taskId)) !== null)
+          (under !== null && (under.budget !== true || refused === undefined)))
       const hostHolds = gates.some((gate) => {
         const source = upstream.get(gate.dependency.taskId)
         return (
@@ -263,10 +268,7 @@ export function makeReleasePorts(deps: {
           task.external === undefined &&
           !hostHolds &&
           (closedAs !== null || (yield* refusedAsFirst(task)) === null) &&
-          hostGateRefusal({
-            task: { dependsOn: gates.map((gate) => gate.dependency) },
-            upstream,
-          }) === undefined,
+          refused === undefined,
         gates: coreGates(
           gates,
           yield* untriedOutboxSources(deps.sqlite, {

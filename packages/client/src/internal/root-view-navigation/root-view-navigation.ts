@@ -15,7 +15,11 @@ export interface OuterRootViewNavigationCatalog {
     options?: { readonly replace: boolean },
   ) => void
   /** Opens a canonical Web/Desktop address as a new history entry. */
-  readonly open: (pathname: string, search: string) => void
+  readonly open: (
+    pathname: string,
+    search: string,
+    options?: { readonly replace: boolean },
+  ) => void
 }
 
 export type OuterRootViewNavigationEvent =
@@ -30,6 +34,7 @@ export type OuterRootViewNavigationEvent =
       readonly _tag: "route-open"
       readonly pathname: string
       readonly search: string
+      readonly replace?: boolean
     }
 
 export interface OuterRootViewNavigationOwner {
@@ -68,10 +73,19 @@ export const makeOuterRootViewNavigationOwner =
           replace: options?.replace,
         })
       },
-      open(pathname: string, search: string) {
+      open(
+        pathname: string,
+        search: string,
+        options?: { readonly replace: boolean },
+      ) {
         const queue = installedQueue
         if (invalidated || queue === undefined) return
-        Queue.offerUnsafe(queue, { _tag: "route-open", pathname, search })
+        Queue.offerUnsafe(queue, {
+          _tag: "route-open",
+          pathname,
+          search,
+          replace: options?.replace,
+        })
       },
     } as const)
 

@@ -18,6 +18,10 @@ import {
   WebGatewayPhysicalSessionService,
 } from "#outer/gateway/http/web-gateway-physical-session-service"
 import { readJsonBody } from "#outer/gateway/http/responses"
+import {
+  PasswordOnOtherComputers,
+  passwordOnOtherComputers,
+} from "#outer/fleet/password-on-other-computers"
 import { PairingCodeRefused } from "#outer/pairing/device-pairings"
 import type {
   GatewayNonApiHandlers,
@@ -252,7 +256,14 @@ export const webGatewayPhysicalSessionNonApiRoutes = {
       const body = yield* decodeRequest(AuthLoginInputSchema)(
         yield* readJsonBody(input.request),
       )
-      const token = yield* service.login(sessionId, body)
+      const token = yield* service
+        .login(sessionId, body)
+        .pipe(
+          Effect.provideServiceEffect(
+            PasswordOnOtherComputers,
+            passwordOnOtherComputers,
+          ),
+        )
       return yield* rememberSignIn(input.request, token)
     }),
   ),

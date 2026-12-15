@@ -12,6 +12,7 @@ import {
 import type { CommittedExecutionSelection } from "@outer/gate/contracts/execution-selection"
 import { compareCanonicalText } from "@outer/utils/canonical-json"
 import type { FleetFactRef } from "@outer/gate/contracts/fleet-fact"
+import type { TaskBudgets } from "@outer/gate/contracts/task-execution"
 import { typedByPerson } from "#outer/conversation/typed-by-person"
 import type { MessageFile } from "#outer/conversation/turn-attachments"
 import { storeJournalContent } from "#outer/journal/content"
@@ -348,6 +349,12 @@ export type TaskCommandServiceApi = {
     readonly change: (
       metadata: NonNullable<TaskRecord["metadata"]>,
     ) => NonNullable<TaskRecord["metadata"]>
+  }) => TaskCommandEffect<TaskRecord>
+  readonly setBudgets: (input: {
+    readonly taskId: string
+    readonly personId: string
+    readonly spaceId: string
+    readonly budgets: TaskBudgets | undefined
   }) => TaskCommandEffect<TaskRecord>
   readonly restoreRewoundTask: (input: {
     readonly task: TaskRecord
@@ -3413,6 +3420,33 @@ export const taskCommandServiceLayer = Layer.effectContext(
         )
       })
 
+    const setBudgets: TaskCommandServiceApi["setBudgets"] = (input) =>
+      Effect.gen(function* () {
+        const task = yield* getRequiredStoredTask(input.taskId)
+        if (
+          task.identity.personId !== input.personId ||
+          task.identity.spaceId !== input.spaceId
+        )
+          return yield* new TaskCommandPolicyError({
+            taskId: input.taskId,
+            operation: "setBudgets",
+            reason: `Task ${input.taskId} belongs to another person or Space, so its budget was not changed.`,
+          })
+        if (
+          canonicalJson(task.budgets ?? {}) ===
+          canonicalJson(input.budgets ?? {})
+        )
+          return task
+        const { budgets: _budgets, ...rest } = task
+        return yield* recordTask(
+          decodeTaskRecord({
+            ...rest,
+            ...(input.budgets === undefined ? {} : { budgets: input.budgets }),
+            updatedAt: nowIso(),
+          }),
+        )
+      })
+
     const stopWaitingAttempt: TaskCommandServiceApi["stopWaitingAttempt"] = (
       input,
     ) =>
@@ -3871,6 +3905,7 @@ export const taskCommandServiceLayer = Layer.effectContext(
       followSettledTask,
       replaceTriggers,
       replaceMetadata,
+      setBudgets,
       stopWaitingAttempt,
       restoreRewoundTask,
       recordAttempt: (attempt) =>
@@ -4381,6 +4416,8 @@ export const taskCommandServiceLayer = Layer.effectContext(
         commandCommit([input.taskId], commands.replaceTriggers(input)),
       replaceMetadata: (input) =>
         commandCommit([input.taskId], commands.replaceMetadata(input)),
+      setBudgets: (input) =>
+        commandCommit([input.taskId], commands.setBudgets(input)),
       stopWaitingAttempt: (input) =>
         commandCommit([input.taskId], commands.stopWaitingAttempt(input)),
       restoreRewoundTask: (input) =>

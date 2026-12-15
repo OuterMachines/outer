@@ -16,7 +16,7 @@ import {
 } from "#outer/conversation/conversation-reader"
 import type { JournalHistoryReader } from "#outer/journal/read"
 
-const TOOL_TARGET_SUMMARY_KEYS = [
+export const TOOL_TARGET_SUMMARY_KEYS: ReadonlyArray<string> = [
   "path",
   "file_path",
   "filePath",
@@ -28,7 +28,7 @@ const TOOL_TARGET_SUMMARY_KEYS = [
   "command",
   "name",
   "id",
-] as const
+]
 
 function toolTargetText(value: ModelJsonValue | undefined): string | null {
   if (Schema.is(Schema.String)(value))
@@ -38,8 +38,11 @@ function toolTargetText(value: ModelJsonValue | undefined): string | null {
   return null
 }
 
-function boundedToolTargetSummary(input: ModelJsonObject): string {
-  const named = TOOL_TARGET_SUMMARY_KEYS.flatMap((key) => {
+export function boundedToolTargetSummary(
+  input: ModelJsonObject,
+  summaryKeys: ReadonlyArray<string> = TOOL_TARGET_SUMMARY_KEYS,
+): string {
+  const named = summaryKeys.flatMap((key) => {
     const text = toolTargetText(input[key])
     return text === null ? [] : [`${key}=${text}`]
   })

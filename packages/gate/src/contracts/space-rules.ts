@@ -212,6 +212,197 @@ export const SpaceDocumentsSchema = Schema.Struct({
 })
 export type SpaceDocuments = Schema.Schema.Type<typeof SpaceDocumentsSchema>
 
+export const SPACE_VIEW_ICONS = [
+  "location",
+  "bot",
+  "edit",
+  "person",
+  "sidebar",
+  "sidebar-right",
+  "plus",
+  "minus",
+  "moon",
+  "bell",
+  "keyboard",
+  "code",
+  "store",
+  "grid",
+  "laptop",
+  "tablet",
+  "cloud",
+  "chip",
+  "search",
+  "settings",
+  "plugins",
+  "spaces",
+  "roots",
+  "root-list",
+  "close",
+  "back",
+  "chevron",
+  "chevron-down",
+  "chevron-up",
+  "external",
+  "check",
+  "check-circle",
+  "check-circle-filled",
+  "stop-circle",
+  "stop-circle-filled",
+  "copy",
+  "clock",
+  "alert",
+  "running",
+  "microphone",
+  "phone",
+  "phone-end",
+  "phone-end-outline",
+  "voice",
+  "microphone-off",
+  "file",
+  "folder",
+  "folder-filled",
+  "image",
+  "link",
+  "terminal",
+  "branch",
+  "publish",
+  "archive",
+  "reply",
+  "quote",
+  "forward",
+  "react",
+  "lock",
+  "eye",
+  "eye-off",
+  "activity",
+  "goal",
+  "bolt",
+  "filter",
+  "send",
+  "more",
+  "return",
+  "computers",
+  "arrow-down",
+  "arrow-right",
+  "download",
+  "camera",
+  "inspect",
+  "refresh",
+  "select",
+  "trash",
+] as const
+
+export const SpaceViewIconSchema = Schema.Literals(SPACE_VIEW_ICONS).annotate({
+  description: "An icon from the app's icon set, shown on the view's pill.",
+})
+export type SpaceViewIcon = Schema.Schema.Type<typeof SpaceViewIconSchema>
+
+const insidePluginData = (path: string) =>
+  !path.startsWith("/") &&
+  path
+    .split("/")
+    .every(
+      (part) =>
+        part.length > 0 &&
+        part !== "." &&
+        part !== ".." &&
+        !part.includes("\\") &&
+        !part.includes("\0"),
+    )
+
+export const SPACE_VIEW_PAGE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u
+
+export const SpaceViewPageIdSchema = GatewayNonEmptyStringSchema.check(
+  Schema.isPattern(SPACE_VIEW_PAGE_ID_PATTERN),
+).annotate({
+  description:
+    "A page of a plugin's Space view: 1 to 64 lowercase letters, digits and hyphens, starting with a letter or digit. The page is the file <pageId>.json in the view's pages folder.",
+})
+
+export const SpaceViewContributionSchema = Schema.Struct({
+  path: GatewayNonEmptyStringSchema.check(
+    Schema.makeFilter((path) =>
+      path.endsWith(".json") && insidePluginData(path)
+        ? undefined
+        : "A Space view's file is a relative .json path inside the plugin's own data.",
+    ),
+  ),
+  pages: Schema.optional(
+    GatewayNonEmptyStringSchema.check(
+      Schema.makeFilter((path) =>
+        insidePluginData(path)
+          ? undefined
+          : "A Space view's pages folder is a relative path inside the plugin's own data.",
+      ),
+    ),
+  ),
+  label: GatewayNonEmptyStringSchema.check(Schema.isMaxLength(60)),
+  icon: SpaceViewIconSchema,
+  description: Schema.optional(
+    GatewayNonEmptyStringSchema.check(Schema.isMaxLength(120)),
+  ),
+}).annotate({
+  description:
+    "A plugin's live view in a Space: one file in the plugin's own data in that Space, holding an outer.ui-document, opened from a pill in the Space's header with this label and icon. description, when given, says in a line what the view shows, under its title. pages, when given, is a folder in the plugin's own data whose files <pageId>.json are the view's pages, each an outer.ui-document the view's page links open.",
+})
+export type SpaceViewContribution = Schema.Schema.Type<
+  typeof SpaceViewContributionSchema
+>
+
+export const SpacePluginViewSummarySchema = Schema.Struct({
+  pluginId: GatewayNonEmptyStringSchema,
+  label: GatewayNonEmptyStringSchema,
+  icon: SpaceViewIconSchema,
+  description: Schema.optional(GatewayNonEmptyStringSchema),
+  digest: GatewayNonEmptyStringSchema,
+}).annotate({
+  description:
+    "One plugin's view in the Space whose file holds a document with content now. digest names the file's content, so a reader reads the document again only when it changes.",
+})
+export type SpacePluginViewSummary = Schema.Schema.Type<
+  typeof SpacePluginViewSummarySchema
+>
+
+export const SpacePluginViewsSchema = Schema.Struct({
+  spaceSlug: GatewayNonEmptyStringSchema,
+  views: Schema.Array(SpacePluginViewSummarySchema),
+}).annotate({
+  description:
+    "The views of the plugins on in the Space whose file holds a document with content. A view whose file is missing, empty or holds no document it can show is not listed.",
+})
+export type SpacePluginViews = Schema.Schema.Type<typeof SpacePluginViewsSchema>
+
+export const SpacePluginViewSchema = Schema.Struct({
+  ...SpacePluginViewSummarySchema.fields,
+  spaceSlug: GatewayNonEmptyStringSchema,
+  document: Schema.Json.annotate({
+    description:
+      "The view's outer.ui-document as the plugin wrote it, checked to show only: it names no plugin action.",
+  }),
+}).annotate({
+  description: "One plugin's view in the Space with its document.",
+})
+export type SpacePluginView = Schema.Schema.Type<typeof SpacePluginViewSchema>
+
+export const SpacePluginViewPageSchema = Schema.Struct({
+  pluginId: GatewayNonEmptyStringSchema,
+  label: GatewayNonEmptyStringSchema,
+  icon: SpaceViewIconSchema,
+  spaceSlug: GatewayNonEmptyStringSchema,
+  pageId: SpaceViewPageIdSchema,
+  digest: GatewayNonEmptyStringSchema,
+  document: Schema.Json.annotate({
+    description:
+      "The page's outer.ui-document as the plugin wrote it, checked to show only: it names no plugin action.",
+  }),
+}).annotate({
+  description:
+    "One page of a plugin's view in the Space with its document. label and icon are the view's; digest names the page file's content.",
+})
+export type SpacePluginViewPage = Schema.Schema.Type<
+  typeof SpacePluginViewPageSchema
+>
+
 export const SpaceInstructionsUpdateInputSchema = Schema.Struct({
   instructions: Schema.NullOr(Schema.String),
   baseRulesVersionId: Schema.optional(GatewayNonEmptyStringSchema),

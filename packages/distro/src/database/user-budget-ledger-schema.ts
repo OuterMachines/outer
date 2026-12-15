@@ -24,5 +24,11 @@ export const outerUserBudgetLedger = sqliteTable(
       table.createdAt,
       table.amount,
     ),
+    index("idx_outer_user_budget_ledger_task_created").on(
+      table.taskId,
+      table.meter,
+      table.createdAt,
+      table.amount,
+    ),
   ],
 )

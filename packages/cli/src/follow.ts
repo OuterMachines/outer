@@ -1,4 +1,5 @@
 import { inspectionEvents } from "@outer/api-client/inspector/transport"
+import { TaskBudgetUseSchema } from "@outer/gate/contracts/task-execution"
 import {
   TaskTranscriptSchema,
   type TaskTranscriptItem,
@@ -19,6 +20,7 @@ const TaskStatusSchema = Schema.Struct({
   task: Schema.Struct({
     status: Schema.optional(Schema.String),
     title: Schema.optional(Schema.String),
+    budgetUse: Schema.optional(Schema.Array(TaskBudgetUseSchema)),
     settlement: Schema.optional(
       Schema.NullOr(
         Schema.Struct({

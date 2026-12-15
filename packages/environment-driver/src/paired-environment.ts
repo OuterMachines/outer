@@ -227,6 +227,7 @@ export function makePairedEnvironment(
               name: value.name,
               shared: first.shared,
               machineId: sameMachine?.machineId,
+              webSignIn: first.credentials(value.person),
               bootstrap: ({ origin, bootstrapSecret }) =>
                 Effect.gen(function* () {
                   const approverLink = approver.link

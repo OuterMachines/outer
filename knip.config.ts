@@ -157,6 +157,9 @@ const config: KnipConfig = {
     "capabilities/plugins/documents": {
       entry: ["src/mcp-server.ts"],
     },
+    "capabilities/plugins/goals": {
+      entry: ["src/mcp-server.ts"],
+    },
     "capabilities/plugins/images": {
       entry: ["src/mcp-server.ts"],
     },
@@ -306,6 +309,7 @@ const config: KnipConfig = {
         "@outer/plugin-fleet-computer-exe",
         "@outer/plugin-git",
         "@outer/plugin-github",
+        "@outer/plugin-goals",
         "@outer/plugin-helpers",
         "@outer/plugin-images",
         "@outer/plugin-imessage",

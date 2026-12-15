@@ -30,6 +30,17 @@ export class RequestAnswerRefused extends Data.TaggedError(
   readonly cause?: unknown
 }> {}
 
+export class PersonReadableAnswerRefusal extends RequestAnswerRefused {}
+
+export function personReadableRefusalOf(cause: unknown) {
+  let current: unknown = cause
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    if (current instanceof PersonReadableAnswerRefusal) return current.message
+    current = current.cause
+  }
+  return undefined
+}
+
 const OptionEntrySchema = Schema.Union([
   Schema.NonEmptyString,
   Schema.Struct({ id: Schema.NonEmptyString }),

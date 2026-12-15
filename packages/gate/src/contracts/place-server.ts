@@ -236,13 +236,14 @@ export const PLUGIN_COMMAND_MCP_METHOD = "outer/command"
 export const PluginCommandAskSchema = Schema.Struct({
   argv: Schema.Array(Schema.String),
   person: Text,
+  call: Schema.optional(Text),
   stream: Schema.optional(Text),
   cols: Schema.optional(Count),
   rows: Schema.optional(Count),
 }).annotate({
   identifier: "PluginCommandAsk",
   description:
-    "A person's command, from the outer command through the Gateway, to one running instance of a plugin's server: its words after the command's name, who runs it, and, when the person's terminal can stream, the stream's id and size.",
+    "A person's command, from the outer command through the Gateway, to one running instance of a plugin's server: its words after the command's name, who runs it, and, when the person's terminal can stream, the stream's id and size. A server the Gateway runs itself is also given call, the id under which it may ask for its plugin's data in the command's Space, as that person, until it answers.",
 })
 export type PluginCommandAsk = Schema.Schema.Type<typeof PluginCommandAskSchema>
 

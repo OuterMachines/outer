@@ -120,15 +120,23 @@ const __jobFiles=(files,outputs)=>Object.fromEntries(Object.entries(__record(fil
   __record(value,outputs?["alias","path","mode","expected"]:["alias","path","mode"]);
   return [path,value];
 }));
+const __isPlainObject=value=>{
+  if(typeof value!=="object"||value===null||Array.isArray(value)) return false;
+  const proto=Object.getPrototypeOf(value);
+  return proto===Object.prototype||proto===null;
+};
 const __handle=handle=>{
-  const {receiptId,taskId}=__record(handle);
+  if(!__isPlainObject(handle))
+    throw new TypeError("Expected a job receipt or child Task handle.");
+  const {receiptId,taskId}=handle;
   const id=receiptId??taskId;
   if(typeof id!=="string"||!id.trim()||(receiptId!==undefined&&taskId!==undefined))
     throw new TypeError("Expected a job receipt or child Task handle.");
   return receiptId!==undefined?{receiptId}:{taskId};
 };
 const __wait=async (handle,options={})=>{
-  const id=__handle(handle);
+  const resolved=((typeof handle==="object"&&handle!==null)||typeof handle==="function")&&typeof handle.then==="function"?await handle:handle;
+  const id=__handle(resolved);
   const {timeoutMs}=__record(options,["timeoutMs"]);
   if(timeoutMs!==undefined && timeoutMs!==0)
     throw new TypeError("Use wait(handle) to wait or wait(job, {timeoutMs:0}) to check its receipt.");
@@ -143,9 +151,18 @@ const __wait=async (handle,options={})=>{
     if(["completed","failed","needs_review","canceled","unconfirmed"].includes(receipt.state)) return receipt;
   }
 };
-const __cancel=handle=>{
-  const id=__handle(handle);
+const __dispatchCancel=resolved=>{
+  const id=__handle(resolved);
   return "receiptId" in id?__jobs("cancel",id):__jobs("cancel_child",id);
+};
+const __cancel=handle=>{
+  try{
+    if(((typeof handle==="object"&&handle!==null)||typeof handle==="function")&&typeof handle.then==="function")
+      return Promise.resolve(handle).then(__dispatchCancel);
+    return __dispatchCancel(handle);
+  }catch(error){
+    return Promise.reject(error);
+  }
 };
 const __work=(input={})=>__jobs("list",__record(input,["cursor","limit"])).then(({ok,...page})=>page);
 const __selector=value=>{

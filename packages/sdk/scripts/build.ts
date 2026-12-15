@@ -42,7 +42,7 @@ await createClient({
 
 const clientGenPath = path.join(dir, "src/gate/gen/client/client.gen.ts")
 const clientGenText = await Bun.file(clientGenPath).text()
-const followedRedirect = /^ {6}redirect: ['"]follow['"],$/mu
+const followedRedirect = /^( +)redirect: ['"]follow['"],$/mu
 await Effect.runPromise(
   Effect.gen(function* () {
     if (!followedRedirect.test(clientGenText))
@@ -54,20 +54,15 @@ await Effect.runPromise(
 )
 await Bun.write(
   clientGenPath,
-  clientGenText
-    .replace(
-      "    // @ts-expect-error\n",
-      "    // @ts-ignore openapi-ts generic mismatch\n",
-    )
-    .replace(followedRedirect, '      redirect: "error",'),
+  clientGenText.replace(followedRedirect, '$1redirect: "error",'),
 )
 
 const paramsGenPath = path.join(dir, "src/gate/gen/core/params.gen.ts")
 const paramsGenText = await Bun.file(paramsGenPath).text()
 const paramsBodySlotPatch =
-  'const isEmptyPlainRecord = (value: unknown) =>\n  value !== null &&\n  typeof value === "object" &&\n  Object.getPrototypeOf(value) === Object.prototype &&\n  !Object.keys(value).length\n\nconst stripEmptySlots = (params: Params) => {\n  for (const [slot, value] of Object.entries(params)) {\n    if (isEmptyPlainRecord(value)) {\n      delete params[slot as Slot]\n    }\n  }\n}'
+  'const isEmptyPlainRecord = (value: unknown) => {\n  if (value === null || typeof value !== "object") return false\n  const prototype = Object.getPrototypeOf(value)\n  return (\n    (prototype === Object.prototype || prototype === null) &&\n    !Object.keys(value).length\n  )\n}\n\nconst stripEmptySlots = (params: Params) => {\n  for (const [slot, value] of Object.entries(params)) {\n    if (isEmptyPlainRecord(value)) {\n      delete params[slot as Slot]\n    }\n  }\n}'
 const patchedParamsGenText = paramsGenText.replace(
-  /const stripEmptySlots = \(params: Params\) => \{\n {2}for \(const \[slot, value\] of Object\.entries\(params\)\) \{\n {4}if \(value && typeof value === ['"]object['"] && !Object\.keys\(value\)\.length\) \{\n {6}delete params\[slot as Slot\];?\n {4}\}\n {2}\}\n\};?/,
+  /const stripEmptySlots = \(params: Params\) => \{\n {2}for \(const \[slot, value\] of Object\.entries\(params\)\) \{\n {4}if \(value && typeof value === ['"]object['"] && !Array\.isArray\(value\) && !Object\.keys\(value\)\.length\) \{\n {6}delete params\[slot as Slot\];?\n {4}\}\n {2}\}\n\};?/,
   paramsBodySlotPatch,
 )
 await Effect.runPromise(

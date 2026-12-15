@@ -80,7 +80,10 @@ From the repository root:
   from `packages/authoring`, so give an absolute path.
 - `bun --conditions=development packages/authoring/scripts/prepare-plugin.ts capabilities/plugins/<plugin-name>`
   prepares a plugin in the workspace and prints the folder it wrote under
-  `.cache/outer/prepared-plugins/`.
+  `.cache/outer/prepared-plugins/`. It refuses a folder outside the checkout,
+  saying so: a plugin in its own folder needs no preparing, and installs from
+  that folder with **Add local plugin** in Outer's plugin settings
+  (`productPlugins.folders.change`), which loads it from source.
 
 ## Providers
 

@@ -1,4 +1,8 @@
 import { TaskJobCancelRequestSchema } from "@outer/gate/contracts/space-resources/job-peer"
+import {
+  publicBudgetUse,
+  taskBudgetFigures,
+} from "#outer/task/resources/task-budgets"
 import { cancelTaskJob } from "#outer/execution-host/task-job-control"
 import {
   OfflineTaskOwner,
@@ -912,14 +916,26 @@ function readTask(input: GatewayRouteInput, scope: TaskRouteScope) {
       window: PERSON_TASK_WINDOW,
     })
     if (Option.isNone(maybeTask)) return notFound(request, options)
+    const response = yield* taskResponse({
+      personId: scope.personId,
+      task: maybeTask.value,
+      reader: taskReaderOf(input.auth),
+    })
+    const budgetUse =
+      maybeTask.value.budgets === undefined
+        ? []
+        : yield* taskBudgetFigures(maybeTask.value.taskId).pipe(
+            Effect.map((figures) =>
+              publicBudgetUse(figures, maybeTask.value.taskId),
+            ),
+            Effect.orElseSucceed(() => []),
+          )
     return ok(
       request,
       options,
-      yield* taskResponse({
-        personId: scope.personId,
-        task: maybeTask.value,
-        reader: taskReaderOf(input.auth),
-      }),
+      budgetUse.length === 0
+        ? response
+        : { ...response, task: { ...response.task, budgetUse } },
     )
   })
 }

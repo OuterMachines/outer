@@ -128,6 +128,7 @@ import { serviceOperations } from "#outer/gateway/http/routes/workspace/services
 import { spaceCapabilityOperations } from "#outer/gateway/http/routes/workspace/spaces/capabilities"
 import { spaceCompositionOperations } from "#outer/gateway/http/routes/workspace/spaces/composition"
 import { spaceDocumentsOperations } from "#outer/gateway/http/routes/workspace/spaces/documents"
+import { spacePluginViewsOperations } from "#outer/gateway/http/routes/workspace/spaces/plugin-views"
 import { spaceEnvironmentOperations } from "#outer/gateway/http/routes/workspace/spaces/environment"
 import { spaceEvidenceSearchOperations } from "#outer/gateway/http/routes/workspace/spaces/evidence-search"
 import { spaceInstructionsOperations } from "#outer/gateway/http/routes/workspace/spaces/instructions"
@@ -241,6 +242,7 @@ const GATEWAY_OPERATION_HANDLER_MODULES = [
   spaceCapabilityOperations,
   spaceCompositionOperations,
   spaceDocumentsOperations,
+  spacePluginViewsOperations,
   spaceEnvironmentOperations,
   spaceEvidenceSearchOperations,
   spaceInstructionsOperations,

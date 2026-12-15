@@ -50,7 +50,44 @@ import {
 } from "#outer/task/core/question-rise"
 import { receiverCouldNotReceive } from "#outer/task/core/channel-receiver"
 import { startedFromTaskIdOf } from "#outer/task/core/started-from"
+import { executionInputs } from "#outer/execution-core/schema"
+import { withdrawStaleTaskRaiseInputs } from "#outer/task/core/raise-turn-status"
 import type * as Crypto from "@outer/utils/crypto"
+
+const withdrawQueuedRaiseTurns = Effect.gen(function* () {
+  const conversations = yield* Effect.serviceOption(ConversationReader)
+  if (Option.isNone(conversations)) return
+  const database = yield* SqliteGatewayDatabase
+  const queued = yield* database.db
+    .select({ taskId: executionInputs.taskId, ref: executionInputs.ref })
+    .from(executionInputs)
+    .where(
+      and(
+        eq(executionInputs.kind, "turn"),
+        eq(executionInputs.state, "queued"),
+      ),
+    )
+    .all()
+  if (queued.length === 0) return
+  const byTask = new Map<string, Array<string>>()
+  for (const row of queued) {
+    const existing = byTask.get(row.taskId)
+    if (existing === undefined) byTask.set(row.taskId, [row.ref])
+    else existing.push(row.ref)
+  }
+  for (const [taskId, turnIds] of byTask) {
+    const turns = yield* conversations.value.turns({ taskId, turnIds }).pipe(
+      Effect.map((items) =>
+        [...items.values()].flatMap((item) =>
+          item.turn === null ? [] : [item.turn],
+        ),
+      ),
+      Effect.orElseSucceed(() => []),
+    )
+    if (turns.length === 0) continue
+    yield* withdrawStaleTaskRaiseInputs({ database, taskId, turns })
+  }
+}).pipe(Effect.orDie)
 
 type RaiseRow = typeof outerTaskRaises.$inferSelect
 
@@ -371,14 +408,16 @@ export function closeReceiverCannotReceive(input: {
       )
       .all()
       .pipe(Effect.orDie)
-    for (const row of rows.filter((candidate) =>
+    const closing = rows.filter((candidate) =>
       candidate.summary.startsWith(NO_COMPUTER_CAN_RECEIVE),
-    ))
+    )
+    for (const row of closing)
       yield* closeRaise({
         record: yield* raiseRecordOf(row),
         reason: "recovered",
         at: input.at,
       })
+    if (closing.length > 0) yield* withdrawQueuedRaiseTurns
   })
 }
 
@@ -539,6 +578,7 @@ function closeRaises(input: {
         reason: input.reason,
         at: input.at,
       })
+    if (rows.length > 0) yield* withdrawQueuedRaiseTurns
   })
 }
 
@@ -674,6 +714,7 @@ export function decideRaise(input: {
           ),
         )
       : recordSteps
+    yield* withdrawQueuedRaiseTurns
     return {
       record: Option.getOrElse(
         yield* readRaise(raiseId).pipe(Effect.orDie),
@@ -783,6 +824,7 @@ function advanceRaise<E, R>(input: {
         at,
         key: [String(index)],
       })
+      yield* withdrawQueuedRaiseTurns
       record = {
         ...record,
         route: [
@@ -1012,6 +1054,7 @@ export function routeRaises<E, R>(input: {
       ) {
         yield* closeRaise({ record, reason: "dismissed", at })
         yield* stepRaise({ record, step: { kind: "card_closed" }, at, key: [] })
+        yield* withdrawQueuedRaiseTurns
       }
     }
     const settled = yield* keptRaises(database)

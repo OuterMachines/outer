@@ -45,6 +45,7 @@ export const SpaceThreadLiveSignalSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("catalog") }),
   Schema.Struct({ kind: Schema.Literal("settings") }),
   Schema.Struct({ kind: Schema.Literal("documents") }),
+  Schema.Struct({ kind: Schema.Literal("plugin-views") }),
   Schema.Struct({ kind: Schema.Literal("places") }),
   Schema.Struct({ kind: Schema.Literal("folders") }),
   Schema.Struct({
@@ -119,6 +120,8 @@ const catalogChanged = (event: {
     Predicate.isObject(event.properties) &&
     ((Predicate.hasProperty(event.properties, "documents") &&
       event.properties.documents === true) ||
+      (Predicate.hasProperty(event.properties, "pluginViews") &&
+        event.properties.pluginViews === true) ||
       (Predicate.hasProperty(event.properties, "places") &&
         event.properties.places === true))
   )
@@ -196,6 +199,13 @@ export const makeRuntimeSocketSpaceThreadLive = (
         event.properties.documents === true
       )
         onSignal({ kind: "documents" })
+      if (
+        event.type === RUNTIME_EVENT_SPACE_CHANGED &&
+        Predicate.isObject(event.properties) &&
+        Predicate.hasProperty(event.properties, "pluginViews") &&
+        event.properties.pluginViews === true
+      )
+        onSignal({ kind: "plugin-views" })
       if (
         event.type === RUNTIME_EVENT_SPACE_CHANGED &&
         Predicate.isObject(event.properties) &&

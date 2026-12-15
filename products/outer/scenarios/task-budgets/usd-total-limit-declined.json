@@ -1,0 +1,384 @@
+{
+  "id": "usd-total-limit-declined",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-budgets",
+    "shows": "A Task with a $0.10 total dollar limit spends past it on one costly turn; its next model call is refused and the Attempt ends without failing the Task; the Task waits on a card offering $0.20 or to decline; its view shows the dollar limit used up; the card names the Task by its title and the limit and spend in dollars; declining ends the Task canceled with the budget as its reason"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "usd-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "usd-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "usd-task",
+                "goal": {
+                  "statement": "Answer once with the costly model.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "budgets": {
+                  "usd": {
+                    "usdMicros": 100000,
+                    "period": "total"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "usd-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "usd-task"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-spends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "usd-request"
+        },
+        "actions": [
+          {
+            "model": {
+              "$binding": "harness",
+              "pointer": "/pricing/costlyModel"
+            }
+          },
+          {
+            "usage": {
+              "input": 100000,
+              "output": 10000
+            }
+          },
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { return 1 }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-paused",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "usd-task"
+        },
+        "attemptId": {
+          "$binding": "usd-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "usd-task"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions/0/label",
+          "expect": {
+            "matches": "^Raise to \\$[0-9]+\\.[0-9]{2}$"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/1/label",
+          "expect": {
+            "equals": "Decline and end it"
+          }
+        },
+        {
+          "pointer": "/items/0/ask",
+          "expect": {
+            "matches": "^“Answer once with the costly model\\.” has used up its budget of \\$0\\.10 \\(\\$[0-9]+\\.[0-9]{2} spent\\)\\. It and the Tasks under it are paused\\. Raise the budget to carry on, or decline to end it and the Tasks under it\\.$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-waiting",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "usd-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/meter",
+          "expect": {
+            "equals": "usd"
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/period",
+          "expect": {
+            "equals": "total"
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 100000
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/left",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "usd-no-new-run",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "usd-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-decline",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "usd-task"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "usd-card"
+            },
+            "response": {
+              "optionId": "deny"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "usd-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "usd-task"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "canceled"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/settlement/terminalOutcome/kind",
+          "expect": {
+            "equals": "canceled"
+          }
+        }
+      ],
+      "retain": "/settlement/terminalOutcome/summary"
+    },
+    {
+      "id": "usd-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "usd-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 3000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    }
+  ]
+}

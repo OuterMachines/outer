@@ -1,6 +1,10 @@
 import * as stylex from "@stylexjs/stylex"
 import { themeVars as t } from "#theme-vars.stylex"
 
+const FLOATING_TIME_HEIGHT = 20
+const THREAD_BOTTOM_FADE = 16
+const META_CLEARANCE = 10
+
 const overlayScrollbar = {
   "::-webkit-scrollbar": { width: 5, height: 5 },
   "::-webkit-scrollbar-track": { backgroundColor: "transparent" },
@@ -290,9 +294,10 @@ export const styles = stylex.create({
     overflowY: "auto",
     overflowX: "hidden",
     overscrollBehavior: "contain",
-    padding: "14px 12px 16px",
-    maskImage:
-      "linear-gradient(transparent 0px, black 20px, black calc(100% - 16px), transparent 100%)",
+    paddingTop: 14,
+    paddingInline: 12,
+    paddingBottom: THREAD_BOTTOM_FADE + FLOATING_TIME_HEIGHT + META_CLEARANCE,
+    maskImage: `linear-gradient(transparent 0px, black 20px, black calc(100% - ${THREAD_BOTTOM_FADE}px), transparent 100%)`,
     ...overlayScrollbar,
   },
   threadReading: {

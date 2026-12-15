@@ -360,6 +360,7 @@ function listNamespaceAddresses(
 }
 
 const STALE_STAGING_AGE_MILLIS = 6 * 60 * 60 * 1_000
+const STAGED_AT = /^at-(\d+)-/
 
 export function makeFileObjectStore(
   options: ObjectStoreFileOptions,
@@ -450,12 +451,15 @@ export function makeFileObjectStore(
           (name) =>
             Effect.gen(function* () {
               const stagedPath = path.join(stagingRoot, name)
-              const info = yield* fileSystem.stat(stagedPath)
-              const modifiedAt = Option.match(info.mtime, {
-                onNone: () => 0,
-                onSome: (mtime) => mtime.getTime(),
-              })
-              if (openedAt - modifiedAt >= STALE_STAGING_AGE_MILLIS)
+              const stamped = STAGED_AT.exec(name)?.[1]
+              const stagedAt =
+                stamped === undefined
+                  ? Option.match((yield* fileSystem.stat(stagedPath)).mtime, {
+                      onNone: () => 0,
+                      onSome: (mtime) => mtime.getTime(),
+                    })
+                  : Number(stamped)
+              if (openedAt - stagedAt >= STALE_STAGING_AGE_MILLIS)
                 yield* fileSystem.remove(stagedPath, { force: true })
             }).pipe(Effect.ignore),
           { discard: true },
@@ -482,16 +486,23 @@ export function makeFileObjectStore(
         ),
         Effect.orElseSucceed(() => Number.POSITIVE_INFINITY),
       )
+    const stagingPathOf = (name: string) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) =>
+          path.join(stagingRoot, `at-${now}-${name}.partial`),
+        ),
+      )
     const stagingFile = Effect.gen(function* () {
       const name = yield* crypto.randomUUIDv4.pipe(
         Effect.mapError(io("Unable to name object store staging.")),
       )
-      return path.join(stagingRoot, `${name}.partial`)
+      return yield* stagingPathOf(name)
     })
     const discardStaged = (stagingPath: string) =>
       fileSystem.remove(stagingPath, { force: true }).pipe(Effect.ignore)
     const published = (stagingPath: string, filePath: string) =>
-      fileSystem.link(stagingPath, filePath).pipe(
+      refreshed(stagingPath).pipe(
+        Effect.andThen(fileSystem.link(stagingPath, filePath)),
         Effect.andThen(discardStaged(stagingPath)),
         Effect.catch(() => fileSystem.rename(stagingPath, filePath)),
         Effect.mapError(io("Unable to publish object store object.")),
@@ -746,21 +757,20 @@ export function makeFileObjectStore(
         )
         return yield* Effect.forEach(
           [...unique],
-          ([contentAddress, content], index) => {
-            const stagingPath = path.join(
-              stagingRoot,
-              `${batch}-${index}.partial`,
-            )
-            return stageWhole(stagingPath, content).pipe(
-              Effect.andThen(
-                publishWhole(
-                  stagingPath,
-                  objectFilePath(state, request.namespace, contentAddress),
+          ([contentAddress, content], index) =>
+            stagingPathOf(`${batch}-${index}`).pipe(
+              Effect.flatMap((stagingPath) =>
+                stageWhole(stagingPath, content).pipe(
+                  Effect.andThen(
+                    publishWhole(
+                      stagingPath,
+                      objectFilePath(state, request.namespace, contentAddress),
+                    ),
+                  ),
+                  Effect.onError(() => discardStaged(stagingPath)),
                 ),
               ),
-              Effect.onError(() => discardStaged(stagingPath)),
-            )
-          },
+            ),
           { concurrency: PUT_ALL_CONCURRENCY, discard: true },
         )
       })

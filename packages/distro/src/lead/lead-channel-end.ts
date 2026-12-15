@@ -2131,10 +2131,6 @@ const makeLeadChannelEndpoint = Effect.gen(function* () {
           `Update Outer on the older computer: ${input.peer} seals channels with ${said.suite} and this computer with ${LEAD_CHANNEL_SUITE}.`,
         )
       const protocol = Math.min(said.protocol.newest, PEER_PROTOCOL_VERSION)
-      if (input.offline && protocol < 105)
-        return yield* lostNo(
-          "Update both computers to use offline permissions.",
-        )
       if (protocol < Math.max(said.protocol.oldest, PEER_PROTOCOL_OLDEST)) {
         yield* noteChannelGap(database, input.peer, said.protocol)
         return yield* new LeadChannelLost({

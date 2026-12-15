@@ -105,6 +105,7 @@ export function SpaceThreadPane({
   onCallOperation,
   onCallPress,
   spaceDocument,
+  pluginViews = [],
   header,
   leading,
   actions,
@@ -143,6 +144,7 @@ export function SpaceThreadPane({
   ) => void
   readonly onCallPress?: () => void
   readonly spaceDocument?: SpaceDocumentToggle
+  readonly pluginViews?: ReadonlyArray<SpacePluginViewToggle>
   readonly header: ReactNode
   readonly leading?: ReactNode
   readonly actions?: ReactNode
@@ -223,8 +225,16 @@ export function SpaceThreadPane({
   )
   const leavingCall = call === undefined ? callView.leaving : undefined
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
-  const documentOpen = spaceDocument?.open === true
-  const popoutOpen = documentOpen && spaceDocument?.popout?.open === true
+  const openView = pluginViews.find((view) => view.open)
+  const reading =
+    openView === undefined
+      ? spaceDocument
+      : { open: true, onToggle: openView.onToggle, view: openView.view }
+  const documentOpen = reading?.open === true
+  const popoutOpen =
+    documentOpen &&
+    openView === undefined &&
+    spaceDocument?.popout?.open === true
   const [atBottom, setAtBottom] = useState(true)
   const lastScrollTop = useRef(0)
   const historyAutoLoadState = useRef(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE)
@@ -770,7 +780,7 @@ export function SpaceThreadPane({
               </div>
             </div>
           )}
-          {documentOpen && spaceDocument !== undefined ? (
+          {documentOpen && reading !== undefined ? (
             <div
               {...stylex.props(
                 s0.documentScroll,
@@ -779,7 +789,7 @@ export function SpaceThreadPane({
               inert={thread !== undefined || undefined}
               aria-hidden={thread !== undefined || undefined}
             >
-              {spaceDocument.view}
+              {reading.view}
             </div>
           ) : null}
           {popoutOpen && spaceDocument?.popout !== undefined ? (
@@ -802,22 +812,24 @@ export function SpaceThreadPane({
               </span>
             </div>
           ) : null}
-          {spaceDocument !== undefined || actions !== undefined ? (
+          {spaceDocument !== undefined ||
+          pluginViews.length > 0 ||
+          actions !== undefined ? (
             <div ref={observeActions} {...stylex.props(s0.headerActions)}>
-              {spaceDocument === undefined ? null : (
+              {spaceDocument === undefined &&
+              pluginViews.length === 0 ? null : (
                 <div {...stylex.props(p0.glass, s0.pill)} role="group">
-                  <SpaceDocumentButton toggle={spaceDocument} />
-                  {spaceDocument.open && spaceDocument.sidebar !== undefined ? (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        {...stylex.props(s0.pillDivider)}
-                      />
-                      <SpaceDocumentSidebarButton
-                        sidebar={spaceDocument.sidebar}
-                      />
-                    </>
+                  {spaceDocument === undefined ? null : (
+                    <SpaceDocumentButton toggle={spaceDocument} />
+                  )}
+                  {pluginViews.map((view) => (
+                    <SpacePluginViewButton key={view.id} view={view} />
+                  ))}
+                  {spaceDocument?.open === true &&
+                  spaceDocument.sidebar !== undefined ? (
+                    <SpacePillSidebarToggle sidebar={spaceDocument.sidebar} />
                   ) : null}
+                  {openView?.accessory}
                 </div>
               )}
               {actions}
@@ -864,7 +876,7 @@ export function SpaceThreadPane({
             {documentOpen &&
             !popoutOpen &&
             thread === undefined &&
-            spaceDocument !== undefined ? (
+            reading !== undefined ? (
               <button
                 {...stylex.props(
                   p0.button,
@@ -873,7 +885,7 @@ export function SpaceThreadPane({
                   s0.composerPill,
                 )}
                 type="button"
-                onClick={spaceDocument.onToggle}
+                onClick={reading.onToggle}
               >
                 <SpaceComposerPillMark>
                   <Icon name="back" size={14} tone="inherit" />
@@ -934,6 +946,19 @@ export type SpaceDocumentToggle = {
   }
 }
 
+export function SpacePillSidebarToggle({
+  sidebar,
+}: {
+  readonly sidebar: SpaceDocumentSidebarToggle
+}) {
+  return (
+    <>
+      <span aria-hidden="true" {...stylex.props(s0.pillDivider)} />
+      <SpaceDocumentSidebarButton sidebar={sidebar} />
+    </>
+  )
+}
+
 function SpaceDocumentSidebarButton({
   sidebar,
 }: {
@@ -977,6 +1002,38 @@ function SpaceDocumentButton({
         onClick={toggle.onToggle}
       >
         <Icon name="file" size={20} tone="inherit" />
+      </button>
+    </Tooltip>
+  )
+}
+
+export type SpacePluginViewToggle = {
+  readonly id: string
+  readonly label: string
+  readonly icon: UiIconName
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly view: ReactNode
+  readonly accessory?: ReactNode
+}
+
+function SpacePluginViewButton({
+  view,
+}: {
+  readonly view: SpacePluginViewToggle
+}) {
+  const label = view.open ? "Back to the conversation" : `Open ${view.label}`
+  return (
+    <Tooltip content={label}>
+      <button
+        {...stylex.props(s0.callButton, view.open && s0.pillButtonPressed)}
+        type="button"
+        aria-label={label}
+        aria-pressed={view.open}
+        data-outer-plugin-view={view.id}
+        onClick={view.onToggle}
+      >
+        <Icon name={view.icon} size={20} tone="inherit" />
       </button>
     </Tooltip>
   )

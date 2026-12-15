@@ -1,4 +1,5 @@
 import { RAISE_TURN_SOURCE, type TaskView } from "@outer/gate/contracts/task"
+import type { TaskWhenBusy } from "@outer/gate/contracts/task-intake"
 import {
   reviewerApproval,
   reviewerRefusal,
@@ -147,6 +148,7 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
     readonly task: TaskView
     readonly commandKey: string
     readonly guidance: string
+    readonly whenBusy?: TaskWhenBusy
     readonly here: Effect.Effect<unknown, E>
   }) =>
     Effect.gen(function* () {
@@ -167,6 +169,7 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
           taskId: input.task.taskId,
           kind: "task.turn",
           text: input.guidance,
+          ...(input.whenBusy === undefined ? {} : { whenBusy: input.whenBusy }),
         },
         holderComputerId: route.computer.computerId,
       })
@@ -765,6 +768,7 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
         task: input.task,
         commandKey,
         guidance: input.guidance,
+        whenBusy: "followUp",
         here: scheduler
           .accept({
             actorTaskId: input.task.taskId,
@@ -779,6 +783,7 @@ export const startRequestTaskLifecycle = Effect.gen(function* () {
                 raise: { raiseId: input.raise.raiseId, step: input.step },
               },
             },
+            whenBusy: "followUp",
             commandKey,
             requestedAt: at,
           })

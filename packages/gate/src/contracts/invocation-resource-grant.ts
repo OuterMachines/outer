@@ -142,6 +142,7 @@ const AttemptResourceGrantFields = {
   timing: InvocationRuntimeTimingPolicySchema,
   issuedAt: Timestamp,
   deadlineAt: Schema.NullOr(Timestamp),
+  deadlineFromTaskTimeLimit: Schema.optional(Schema.Literal(true)),
   cancellationRef: AttemptResourceCancellationRefSchema,
   parentCancellationRef: Schema.optional(AttemptResourceCancellationRefSchema),
   reservationRefs: Schema.Array(AttemptResourceReservationRefSchema).check(

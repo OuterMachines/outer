@@ -84,20 +84,68 @@ const BudgetLimitSchema = Schema.Number.check(
   ),
 )
 
+export const TaskBudgetPeriodSchema = Schema.Literals(["total", "month"])
+export type TaskBudgetPeriod = Schema.Schema.Type<typeof TaskBudgetPeriodSchema>
+
+export const TaskUsdBudgetSchema = Schema.Struct({
+  usdMicros: BudgetLimitSchema.annotate({
+    description: "Dollars in millionths of a dollar.",
+  }),
+  period: TaskBudgetPeriodSchema.annotate({
+    description:
+      "total counts every dollar the tree ever spent; month counts the calendar month in the person's time zone and starts again at the next.",
+  }),
+}).annotate({
+  identifier: "TaskUsdBudget",
+  description:
+    "A dollar limit on model and VM spending by this Task and every Task below it.",
+})
+export type TaskUsdBudget = Schema.Schema.Type<typeof TaskUsdBudgetSchema>
+
 export const TaskBudgetsSchema = Schema.Struct({
   tokens: Schema.optional(BudgetLimitSchema),
   turns: Schema.optional(BudgetLimitSchema),
   time: Schema.optional(
     BudgetLimitSchema.annotate({
-      description: "Seconds of execution across this Task's Attempts.",
+      description: "Seconds of execution across the tree's Attempts.",
     }),
   ),
+  usd: Schema.optional(TaskUsdBudgetSchema),
 }).annotate({
   identifier: "TaskBudgets",
   description:
-    "Optional Task limits. Children inherit their creator's remaining limits and can narrow them. Unset limits are uncapped except for the person's configured daily budgets.",
+    "Optional Task limits. Each covers this Task and every Task below it, to any depth and on any of the person's computers. A child's own limit is a narrower cap inside its creator's, never wider than what the creator's tree has left. When a limit is used up the tree pauses and the person is asked to add budget. Unset limits are uncapped except for the person's configured daily budgets.",
 })
 export type TaskBudgets = Schema.Schema.Type<typeof TaskBudgetsSchema>
+
+export const TaskBudgetMeterSchema = Schema.Literals([
+  "tokens",
+  "turns",
+  "time",
+  "usd",
+])
+export type TaskBudgetMeter = Schema.Schema.Type<typeof TaskBudgetMeterSchema>
+
+export const TaskBudgetUseSchema = Schema.Struct({
+  taskId: Schema.String.annotate({
+    description: "The Task whose limit this is.",
+  }),
+  meter: TaskBudgetMeterSchema,
+  period: TaskBudgetPeriodSchema,
+  limit: BudgetLimitSchema,
+  spent: BudgetLimitSchema.annotate({
+    description:
+      "What the Task and every Task below it have spent against the limit, in the meter's unit: tokens, turns, seconds or millionths of a dollar.",
+  }),
+  left: BudgetLimitSchema,
+  month: Schema.optional(Schema.String).annotate({
+    description: "For a month limit, the month counted, as YYYY-MM.",
+  }),
+}).annotate({
+  identifier: "TaskBudgetUse",
+  description: "One limit and what its Task's tree has spent and has left.",
+})
+export type TaskBudgetUse = Schema.Schema.Type<typeof TaskBudgetUseSchema>
 
 export const TaskInstructionsSchema = Schema.String.check(
   Schema.isPattern(/\S/u),

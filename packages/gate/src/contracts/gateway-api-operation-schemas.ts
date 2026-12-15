@@ -251,6 +251,9 @@ import {
 import {
   SpaceDocumentAssetContentSchema,
   SpaceDocumentsSchema,
+  SpacePluginViewPageSchema,
+  SpacePluginViewSchema,
+  SpacePluginViewsSchema,
   SpaceInstructionsSchema,
 } from "@outer/gate/contracts/space-rules"
 import {
@@ -846,6 +849,15 @@ export const GATEWAY_API_ENVELOPE_RESPONSE_COMPONENT_SCHEMAS =
       gatewayApiDataEnvelope(SpaceDocumentsSchema),
     InternalSpaceDocumentAssetResponse: gatewayApiDataEnvelope(
       SpaceDocumentAssetContentSchema,
+    ),
+    InternalSpacePluginViewsResponse: gatewayApiDataEnvelope(
+      SpacePluginViewsSchema,
+    ),
+    InternalSpacePluginViewResponse: gatewayApiDataEnvelope(
+      SpacePluginViewSchema,
+    ),
+    InternalSpacePluginViewPageResponse: gatewayApiDataEnvelope(
+      SpacePluginViewPageSchema,
     ),
     InternalPersonalRootTreeProjectionResponse: gatewayApiDataEnvelope(
       PersonalRootTreeProjectionSchema,

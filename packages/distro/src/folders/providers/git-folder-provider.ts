@@ -3884,7 +3884,23 @@ function makeGitFolderProvider(options: {
           otherwise: original.commitSha,
         })
         const straight = canonical.commitSha === start
-        const merge: TreeMerge = straight
+        const carriesHead =
+          seal.carried && details["head"] === proposal.commitSha
+        const descendsFromCanonical =
+          straight ||
+          (seal.carried &&
+            details["parent"] === start &&
+            (yield* isAncestor({
+              git: ["--git-dir", mirror],
+              ancestor: start,
+              descendant: canonical.commitSha,
+            })) &&
+            (yield* isAncestor({
+              git: ["--git-dir", mirror],
+              ancestor: canonical.commitSha,
+              descendant: proposal.commitSha,
+            })))
+        const merge: TreeMerge = descendsFromCanonical
           ? {
               tree: `${proposal.commitSha}^{tree}`,
               clean: true,
@@ -3960,28 +3976,63 @@ function makeGitFolderProvider(options: {
         const plain =
           conflicted.length === 0 &&
           options.value.message === undefined &&
-          branch === undefined
+          (branch === undefined ||
+            ("folder" in descriptor && descriptor.folder.branch === branch))
         const alreadyHolds =
           !straight &&
           combinedTree === (yield* treeOfCommit(mirror, canonical.commitSha))
         const landsRewritten =
           options.value.rebased !== undefined && rewritten !== undefined
+        const committedHistoryOnly =
+          !landsRewritten &&
+          !alreadyHolds &&
+          conflicted.length === 0 &&
+          descendsFromCanonical &&
+          carriesHead &&
+          details["parent"] === start
+        const carriedTip = isCommitSha(details["head"])
+          ? details["head"]
+          : undefined
+        const replaceSealCommit =
+          !landsRewritten &&
+          !alreadyHolds &&
+          !committedHistoryOnly &&
+          options.value.message !== undefined &&
+          conflicted.length === 0 &&
+          descendsFromCanonical &&
+          seal.carried &&
+          carriedTip !== undefined &&
+          (yield* singleCommitOn(mirror, proposal.commitSha, carriedTip)) &&
+          (yield* isAncestor({
+            git: ["--git-dir", mirror],
+            ancestor: canonical.commitSha,
+            descendant: carriedTip,
+          }))
+        const fastForward =
+          committedHistoryOnly ||
+          (plain &&
+            descendsFromCanonical &&
+            details["parent"] === start &&
+            (seal.carried ||
+              (asSealed &&
+                (yield* singleCommitOn(mirror, proposal.commitSha, start)))))
         const note =
           landsRewritten && options.value.message !== undefined
             ? "The rebased commits landed as they were made, so the message was not used."
             : alreadyHolds && !landsRewritten
               ? `Nothing landed: the folder already holds everything these changes hold.${options.value.message === undefined ? "" : " The message was not used."}`
-              : undefined
+              : committedHistoryOnly && options.value.message !== undefined
+                ? "The commits landed as they were made, so the message was not used."
+                : undefined
+        const parentCommit =
+          replaceSealCommit && carriedTip !== undefined
+            ? carriedTip
+            : canonical.commitSha
         const commitSha = landsRewritten
           ? rewritten
           : alreadyHolds
             ? canonical.commitSha
-            : plain &&
-                straight &&
-                details["parent"] === start &&
-                (seal.carried ||
-                  (asSealed &&
-                    (yield* singleCommitOn(mirror, proposal.commitSha, start))))
+            : fastForward
               ? proposal.commitSha
               : yield* textCommand({
                   cwd: mirror,
@@ -3990,8 +4041,10 @@ function makeGitFolderProvider(options: {
                     "commit-tree",
                     combinedTree,
                     "-p",
-                    canonical.commitSha,
-                    ...(seal.carried ? ["-p", proposal.commitSha] : []),
+                    parentCommit,
+                    ...(!replaceSealCommit && seal.carried
+                      ? ["-p", proposal.commitSha]
+                      : []),
                     "-m",
                     options.value.message ??
                       ((straight && !asSealed) ||
@@ -4052,7 +4105,9 @@ function makeGitFolderProvider(options: {
                 ...landing,
                 ...mergedHistoryDetails({
                   proposal: details,
-                  proposalCommit: proposal.commitSha,
+                  proposalCommit: replaceSealCommit
+                    ? commitSha
+                    : proposal.commitSha,
                   landed: commitSha,
                   rebased: options.value.rebased !== undefined,
                 }),

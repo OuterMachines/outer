@@ -2126,6 +2126,45 @@
       "receipt": "none"
     },
     {
+      "operationId": "spaces.pluginViews.list",
+      "method": "GET",
+      "path": "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views",
+      "family": "spaces",
+      "openApiTag": "spaces",
+      "requestSchema": null,
+      "requestSchemaKind": "none",
+      "responseSchema": "InternalSpacePluginViewsResponse",
+      "responseSchemaKind": "component",
+      "consequenceClass": "read",
+      "receipt": "none"
+    },
+    {
+      "operationId": "spaces.pluginViews.get",
+      "method": "GET",
+      "path": "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}",
+      "family": "spaces",
+      "openApiTag": "spaces",
+      "requestSchema": null,
+      "requestSchemaKind": "none",
+      "responseSchema": "InternalSpacePluginViewResponse",
+      "responseSchemaKind": "component",
+      "consequenceClass": "read",
+      "receipt": "none"
+    },
+    {
+      "operationId": "spaces.pluginViews.pages.get",
+      "method": "GET",
+      "path": "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}/pages/{pageId}",
+      "family": "spaces",
+      "openApiTag": "spaces",
+      "requestSchema": null,
+      "requestSchemaKind": "none",
+      "responseSchema": "InternalSpacePluginViewPageResponse",
+      "responseSchemaKind": "component",
+      "consequenceClass": "read",
+      "receipt": "none"
+    },
+    {
       "operationId": "spaces.documents.asset",
       "method": "GET",
       "path": "/gateway/v1/internal/users/me/spaces/{spaceSlug}/documents/assets/{assetPath}",

@@ -21427,6 +21427,336 @@
         }
       }
     },
+    "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "operationId": "spaces.pluginViews.list",
+        "summary": "List the views of the Space's plugins whose file holds a document with content",
+        "parameters": [
+          {
+            "name": "spaceSlug",
+            "in": "path",
+            "required": true,
+            "description": "Space slug.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Each shown plugin view's plugin, label, icon and file digest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalSpacePluginViewsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "operationId": "spaces.pluginViews.get",
+        "summary": "Read one plugin's view in the Space with its document",
+        "parameters": [
+          {
+            "name": "spaceSlug",
+            "in": "path",
+            "required": true,
+            "description": "Space slug.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pluginId",
+            "in": "path",
+            "required": true,
+            "description": "The plugin whose view to read.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plugin's view and its outer.ui-document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalSpacePluginViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}/pages/{pageId}": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "operationId": "spaces.pluginViews.pages.get",
+        "summary": "Read one page of a plugin's view in the Space with its document",
+        "parameters": [
+          {
+            "name": "spaceSlug",
+            "in": "path",
+            "required": true,
+            "description": "Space slug.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pluginId",
+            "in": "path",
+            "required": true,
+            "description": "The plugin whose view the page belongs to.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pageId",
+            "in": "path",
+            "required": true,
+            "description": "The page to read.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The view's page and its outer.ui-document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalSpacePluginViewPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterUnauthorizedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OuterForbiddenError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterRefusedResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OuterCodedRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterConflictError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "OuterContractRevisionRefused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OuterContractRevisionRefused"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
     "/gateway/v1/internal/users/me/spaces/{spaceSlug}/instructions": {
       "get": {
         "tags": [
@@ -107552,6 +107882,412 @@
         ],
         "additionalProperties": true
       },
+      "InternalSpacePluginViewsResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "spaceSlug": {
+                "type": "string"
+              },
+              "views": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pluginId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "icon": {
+                      "type": "string",
+                      "enum": [
+                        "location",
+                        "bot",
+                        "edit",
+                        "person",
+                        "sidebar",
+                        "sidebar-right",
+                        "plus",
+                        "minus",
+                        "moon",
+                        "bell",
+                        "keyboard",
+                        "code",
+                        "store",
+                        "grid",
+                        "laptop",
+                        "tablet",
+                        "cloud",
+                        "chip",
+                        "search",
+                        "settings",
+                        "plugins",
+                        "spaces",
+                        "roots",
+                        "root-list",
+                        "close",
+                        "back",
+                        "chevron",
+                        "chevron-down",
+                        "chevron-up",
+                        "external",
+                        "check",
+                        "check-circle",
+                        "check-circle-filled",
+                        "stop-circle",
+                        "stop-circle-filled",
+                        "copy",
+                        "clock",
+                        "alert",
+                        "running",
+                        "microphone",
+                        "phone",
+                        "phone-end",
+                        "phone-end-outline",
+                        "voice",
+                        "microphone-off",
+                        "file",
+                        "folder",
+                        "folder-filled",
+                        "image",
+                        "link",
+                        "terminal",
+                        "branch",
+                        "publish",
+                        "archive",
+                        "reply",
+                        "quote",
+                        "forward",
+                        "react",
+                        "lock",
+                        "eye",
+                        "eye-off",
+                        "activity",
+                        "goal",
+                        "bolt",
+                        "filter",
+                        "send",
+                        "more",
+                        "return",
+                        "computers",
+                        "arrow-down",
+                        "arrow-right",
+                        "download",
+                        "camera",
+                        "inspect",
+                        "refresh",
+                        "select",
+                        "trash"
+                      ],
+                      "description": "An icon from the app's icon set, shown on the view's pill."
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pluginId",
+                    "label",
+                    "icon",
+                    "digest"
+                  ],
+                  "additionalProperties": true,
+                  "description": "One plugin's view in the Space whose file holds a document with content now. digest names the file's content, so a reader reads the document again only when it changes."
+                }
+              }
+            },
+            "required": [
+              "spaceSlug",
+              "views"
+            ],
+            "additionalProperties": true,
+            "description": "The views of the plugins on in the Space whose file holds a document with content. A view whose file is missing, empty or holds no document it can show is not listed."
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalSpacePluginViewResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "pluginId": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "string",
+                "enum": [
+                  "location",
+                  "bot",
+                  "edit",
+                  "person",
+                  "sidebar",
+                  "sidebar-right",
+                  "plus",
+                  "minus",
+                  "moon",
+                  "bell",
+                  "keyboard",
+                  "code",
+                  "store",
+                  "grid",
+                  "laptop",
+                  "tablet",
+                  "cloud",
+                  "chip",
+                  "search",
+                  "settings",
+                  "plugins",
+                  "spaces",
+                  "roots",
+                  "root-list",
+                  "close",
+                  "back",
+                  "chevron",
+                  "chevron-down",
+                  "chevron-up",
+                  "external",
+                  "check",
+                  "check-circle",
+                  "check-circle-filled",
+                  "stop-circle",
+                  "stop-circle-filled",
+                  "copy",
+                  "clock",
+                  "alert",
+                  "running",
+                  "microphone",
+                  "phone",
+                  "phone-end",
+                  "phone-end-outline",
+                  "voice",
+                  "microphone-off",
+                  "file",
+                  "folder",
+                  "folder-filled",
+                  "image",
+                  "link",
+                  "terminal",
+                  "branch",
+                  "publish",
+                  "archive",
+                  "reply",
+                  "quote",
+                  "forward",
+                  "react",
+                  "lock",
+                  "eye",
+                  "eye-off",
+                  "activity",
+                  "goal",
+                  "bolt",
+                  "filter",
+                  "send",
+                  "more",
+                  "return",
+                  "computers",
+                  "arrow-down",
+                  "arrow-right",
+                  "download",
+                  "camera",
+                  "inspect",
+                  "refresh",
+                  "select",
+                  "trash"
+                ],
+                "description": "An icon from the app's icon set, shown on the view's pill."
+              },
+              "description": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              },
+              "spaceSlug": {
+                "type": "string"
+              },
+              "document": {
+                "description": "The view's outer.ui-document as the plugin wrote it, checked to show only: it names no plugin action."
+              }
+            },
+            "required": [
+              "pluginId",
+              "label",
+              "icon",
+              "digest",
+              "spaceSlug",
+              "document"
+            ],
+            "additionalProperties": true,
+            "description": "One plugin's view in the Space with its document."
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
+      "InternalSpacePluginViewPageResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "pluginId": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "string",
+                "enum": [
+                  "location",
+                  "bot",
+                  "edit",
+                  "person",
+                  "sidebar",
+                  "sidebar-right",
+                  "plus",
+                  "minus",
+                  "moon",
+                  "bell",
+                  "keyboard",
+                  "code",
+                  "store",
+                  "grid",
+                  "laptop",
+                  "tablet",
+                  "cloud",
+                  "chip",
+                  "search",
+                  "settings",
+                  "plugins",
+                  "spaces",
+                  "roots",
+                  "root-list",
+                  "close",
+                  "back",
+                  "chevron",
+                  "chevron-down",
+                  "chevron-up",
+                  "external",
+                  "check",
+                  "check-circle",
+                  "check-circle-filled",
+                  "stop-circle",
+                  "stop-circle-filled",
+                  "copy",
+                  "clock",
+                  "alert",
+                  "running",
+                  "microphone",
+                  "phone",
+                  "phone-end",
+                  "phone-end-outline",
+                  "voice",
+                  "microphone-off",
+                  "file",
+                  "folder",
+                  "folder-filled",
+                  "image",
+                  "link",
+                  "terminal",
+                  "branch",
+                  "publish",
+                  "archive",
+                  "reply",
+                  "quote",
+                  "forward",
+                  "react",
+                  "lock",
+                  "eye",
+                  "eye-off",
+                  "activity",
+                  "goal",
+                  "bolt",
+                  "filter",
+                  "send",
+                  "more",
+                  "return",
+                  "computers",
+                  "arrow-down",
+                  "arrow-right",
+                  "download",
+                  "camera",
+                  "inspect",
+                  "refresh",
+                  "select",
+                  "trash"
+                ],
+                "description": "An icon from the app's icon set, shown on the view's pill."
+              },
+              "spaceSlug": {
+                "type": "string"
+              },
+              "pageId": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              },
+              "document": {
+                "description": "The page's outer.ui-document as the plugin wrote it, checked to show only: it names no plugin action."
+              }
+            },
+            "required": [
+              "pluginId",
+              "label",
+              "icon",
+              "spaceSlug",
+              "pageId",
+              "digest",
+              "document"
+            ],
+            "additionalProperties": true,
+            "description": "One page of a plugin's view in the Space with its document. label and icon are the view's; digest names the page file's content."
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "additionalProperties": true
+      },
       "InternalPersonalRootTreeProjectionResponse": {
         "type": "object",
         "properties": {
@@ -135075,6 +135811,30 @@
         "pattern": "\\S",
         "description": "The role and the job beyond the goal, such as \"You are a security reviewer; look for…\". Given as harness instructions after the shared Space instructions, separately from the Task's goal and conversation messages. A change refreshes the Task's session. They grant nothing, and a child does not inherit them."
       },
+      "TaskUsdBudget": {
+        "type": "object",
+        "properties": {
+          "usdMicros": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "total",
+              "month"
+            ],
+            "description": "total counts every dollar the tree ever spent; month counts the calendar month in the person's time zone and starts again at the next."
+          }
+        },
+        "required": [
+          "usdMicros",
+          "period"
+        ],
+        "additionalProperties": true,
+        "description": "A dollar limit on model and VM spending by this Task and every Task below it."
+      },
       "TaskBudgets": {
         "type": "object",
         "properties": {
@@ -135092,10 +135852,13 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "usd": {
+            "$ref": "#/components/schemas/TaskUsdBudget"
           }
         },
         "additionalProperties": true,
-        "description": "Optional Task limits. Children inherit their creator's remaining limits and can narrow them. Unset limits are uncapped except for the person's configured daily budgets."
+        "description": "Optional Task limits. Each covers this Task and every Task below it, to any depth and on any of the person's computers. A child's own limit is a narrower cap inside its creator's, never wider than what the creator's tree has left. When a limit is used up the tree pauses and the person is asked to add budget. Unset limits are uncapped except for the person's configured daily budgets."
       },
       "TaskWake": {
         "type": "string",
@@ -135420,7 +136183,8 @@
               "infrastructure_failure",
               "gate_failed",
               "start_failed",
-              "unsafe"
+              "unsafe",
+              "program_failed"
             ]
           },
           "executorClass": {
@@ -138277,6 +139041,12 @@
                       }
                     ]
                   },
+                  "deadlineFromTaskTimeLimit": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
                   "cancellationRef": {
                     "type": "string"
                   },
@@ -138776,7 +139546,8 @@
                       "infrastructure_failure",
                       "gate_failed",
                       "start_failed",
-                      "unsafe"
+                      "unsafe",
+                      "program_failed"
                     ]
                   },
                   "evidenceRefs": {
@@ -138862,7 +139633,8 @@
                       "infrastructure_failure",
                       "gate_failed",
                       "start_failed",
-                      "unsafe"
+                      "unsafe",
+                      "program_failed"
                     ]
                   },
                   "evidenceRefs": {
@@ -138990,7 +139762,8 @@
                       "infrastructure_failure",
                       "gate_failed",
                       "start_failed",
-                      "unsafe"
+                      "unsafe",
+                      "program_failed"
                     ]
                   },
                   "executorClass": {
@@ -146854,7 +147627,8 @@
               "infrastructure_failure",
               "gate_failed",
               "start_failed",
-              "unsafe"
+              "unsafe",
+              "program_failed"
             ]
           },
           "executorClass": {
@@ -147388,7 +148162,8 @@
               "infrastructure_failure",
               "gate_failed",
               "start_failed",
-              "unsafe"
+              "unsafe",
+              "program_failed"
             ]
           },
           "executorClass": {
@@ -147802,6 +148577,60 @@
         ],
         "additionalProperties": true,
         "description": "The Folders a Task binds, as a person's client reads them: each binding's Folder, kind and status, a workspace binding's access and folder name, and the primary Folder. The registration and base version each binding holds stay on the Gateway."
+      },
+      "TaskBudgetUse": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "The Task whose limit this is."
+          },
+          "meter": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "turns",
+              "time",
+              "usd"
+            ]
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "total",
+              "month"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "spent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "left": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "month": {
+            "type": "string",
+            "description": "For a month limit, the month counted, as YYYY-MM."
+          }
+        },
+        "required": [
+          "taskId",
+          "meter",
+          "period",
+          "limit",
+          "spent",
+          "left"
+        ],
+        "additionalProperties": true,
+        "description": "One limit and what its Task's tree has spent and has left."
       },
       "PersonTaskView": {
         "type": "object",
@@ -148508,6 +149337,13 @@
           },
           "folderBindings": {
             "$ref": "#/components/schemas/PersonTaskFolderBindingSet"
+          },
+          "budgetUse": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskBudgetUse"
+            },
+            "description": "Each limit set on this Task, with what the Task and every Task below it have spent against it and what is left."
           }
         },
         "required": [

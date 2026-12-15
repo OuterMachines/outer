@@ -1,4 +1,7 @@
-import { TaskBudgetsSchema } from "@outer/gate/contracts/task-execution"
+import {
+  TaskBudgetsSchema,
+  TaskBudgetUseSchema,
+} from "@outer/gate/contracts/task-execution"
 import { ContextIdentityIdSchema } from "@outer/gate/contracts/context-identity"
 import { ComputerReadinessStateSchema } from "@outer/gate/contracts/computer-pairing"
 import { TurnFromSchema } from "@outer/gate/contracts/turn-from"
@@ -2120,6 +2123,10 @@ export const PersonTaskViewSchema = Schema.Struct({
   settlement: Schema.NullOr(PersonTaskSettlementSchema),
   currentRevision: Schema.optional(PersonTaskResultRevisionSchema),
   folderBindings: PersonTaskFolderBindingSetSchema,
+  budgetUse: Schema.optional(Schema.Array(TaskBudgetUseSchema)).annotate({
+    description:
+      "Each limit set on this Task, with what the Task and every Task below it have spent against it and what is left.",
+  }),
 })
   .check(Schema.makeFilter(boundToTask))
   .annotate({
@@ -2158,11 +2165,13 @@ type TaskViewContent = TaskView["content"]
 export const PROGRAM_FAILED_DIAGNOSTIC = "program_failed"
 export const PROGRAM_REFUSED_DIAGNOSTIC = "program_refused"
 export const PROGRAM_SAID_DIAGNOSTIC = "program_said"
+export const PROGRAM_ERROR_DIAGNOSTIC = "program_error"
 
 const PROGRAM_DIAGNOSTICS: ReadonlySet<string> = new Set([
   PROGRAM_FAILED_DIAGNOSTIC,
   PROGRAM_REFUSED_DIAGNOSTIC,
   PROGRAM_SAID_DIAGNOSTIC,
+  PROGRAM_ERROR_DIAGNOSTIC,
 ])
 
 export const DEPENDENCY_HAND_IN_COMMAND_PREFIX = "task-dependency-hand-in:"
@@ -2210,8 +2219,11 @@ export function programOutcomeForPerson(
   )
     return undefined
   const said = summaryOf(PROGRAM_SAID_DIAGNOSTIC)
+  const error =
+    refused === undefined ? summaryOf(PROGRAM_ERROR_DIAGNOSTIC) : undefined
   return [
     refused ?? "This script stopped with an error.",
+    ...(error === undefined ? [] : [error]),
     ...(said === undefined ? [] : [said]),
   ].join("\n\n")
 }

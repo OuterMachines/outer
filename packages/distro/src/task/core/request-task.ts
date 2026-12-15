@@ -23,6 +23,7 @@ import {
   heldByOf,
   metadataHeldBy,
   metadataShownBy,
+  PERSON_ONLY_ASK_KEY,
   shownByOf,
 } from "#outer/task/core/held-asks"
 import { taskSteeringTurnId } from "#outer/task/core/task-steering-turn"
@@ -200,7 +201,7 @@ function requestTitle(payload: RuntimeInteractionRecord["payload"]) {
     (Option.isSome(shown) ? shown.value.presentation.title : "")
   ).trim()
   if (title !== "") return { title }
-  const prompt = taskTitleLineOf(question?.prompt ?? "")
+  const prompt = taskTitleLineOf(requestGoal(payload).details ?? "")
   return prompt === "" ? {} : { title: prompt }
 }
 
@@ -499,6 +500,7 @@ export const requestTaskServiceLayer = Layer.effect(
       Effect.gen(function* () {
         if (input.addressedTo !== input.asking.identity.personId)
           return undefined
+        if (input.payload[PERSON_ONLY_ASK_KEY] === true) return undefined
         if (questionAskOfPayload(input.payload)?.to === "parent") {
           const taker = yield* questionTakerAbove({
             task: input.asking,

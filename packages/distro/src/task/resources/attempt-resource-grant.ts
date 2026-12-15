@@ -1,7 +1,12 @@
-import { remainingTaskBudgets } from "#outer/task/resources/task-budgets"
+import {
+  remainingOf,
+  type TaskBudgetFigure,
+  taskBudgetFigures,
+} from "#outer/task/resources/task-budgets"
 import {
   ATTEMPT_RESOURCE_GRANT_SCHEMA_VERSION,
   type AttemptResourceCeilings,
+  type AttemptResourceGrant,
   decodeAttemptResourceGrant,
 } from "@outer/gate/contracts/invocation-resource-grant"
 import type { TaskRecord } from "@outer/gate/contracts/task"
@@ -31,10 +36,11 @@ function grantFailure(message: string, cause?: unknown) {
 }
 
 function ceilingsOf(
-  task: Pick<TaskRecord, "taskId" | "budgets" | "resources">,
+  task: Pick<TaskRecord, "taskId" | "resources">,
+  figures: ReadonlyArray<TaskBudgetFigure>,
 ) {
   return Effect.gen(function* () {
-    const remaining = yield* remainingTaskBudgets(task)
+    const remaining = remainingOf(figures)
     const ceilings: MutableCeilings = {}
     if (remaining.tokens !== undefined) ceilings.modelTokens = remaining.tokens
     if (remaining.turns !== undefined) ceilings.modelTurns = remaining.turns
@@ -73,7 +79,18 @@ function sortedOnce(values: ReadonlyArray<string>) {
   return [...new Set(values)].sort()
 }
 
-export function attemptResourceGrantOf(input: {
+type IssuedAttemptGrant = {
+  readonly grant: AttemptResourceGrant
+  readonly budgetFigures: ReadonlyArray<TaskBudgetFigure>
+}
+
+export function attemptResourceGrantOf(
+  input: Parameters<typeof issueAttemptGrant>[0],
+) {
+  return issueAttemptGrant(input).pipe(Effect.map((issued) => issued.grant))
+}
+
+export function issueAttemptGrant(input: {
   readonly task: Pick<
     TaskRecord,
     "taskId" | "budgets" | "resources" | "authority" | "identity" | "rootRef"
@@ -91,7 +108,8 @@ export function attemptResourceGrantOf(input: {
   }
 }) {
   return Effect.gen(function* () {
-    const bounded = yield* ceilingsOf(input.task)
+    const budgetFigures = yield* taskBudgetFigures(input.task.taskId)
+    const bounded = yield* ceilingsOf(input.task, budgetFigures)
     const ceilings: MutableCeilings = { ...bounded }
     if (input.requestedCeilings?.modelTokens !== undefined)
       ceilings.modelTokens = Math.min(
@@ -104,13 +122,30 @@ export function attemptResourceGrantOf(input: {
         input.requestedCeilings.wallClockMs,
       )
     const authorityRefs = sortedOnce(input.authorityRefs)
-    const deadlines =
-      ceilings.wallClockMs === undefined
-        ? []
-        : [Date.parse(input.issuedAt) + ceilings.wallClockMs]
+    const issuedAt = Date.parse(input.issuedAt)
+    const timeLeftSeconds = remainingOf(budgetFigures).time
+    const deadlines: Array<{ readonly at: number; readonly marked: boolean }> =
+      []
+    if (ceilings.wallClockMs !== undefined)
+      deadlines.push({
+        at: issuedAt + ceilings.wallClockMs,
+        marked:
+          timeLeftSeconds !== undefined &&
+          Math.floor(timeLeftSeconds * 1000) === ceilings.wallClockMs,
+      })
     if (input.requestedDeadlineAt !== null)
-      deadlines.push(Date.parse(input.requestedDeadlineAt))
-    return yield* Effect.try({
+      deadlines.push({
+        at: Date.parse(input.requestedDeadlineAt),
+        marked: false,
+      })
+    const deadlineAt =
+      deadlines.length === 0
+        ? undefined
+        : Math.min(...deadlines.map((deadline) => deadline.at))
+    const deadlineFromTaskTimeLimit = deadlines.some(
+      (deadline) => deadline.marked && deadline.at === deadlineAt,
+    )
+    const grant = yield* Effect.try({
       try: () =>
         decodeAttemptResourceGrant({
           schemaVersion: ATTEMPT_RESOURCE_GRANT_SCHEMA_VERSION,
@@ -153,9 +188,12 @@ export function attemptResourceGrantOf(input: {
           },
           issuedAt: input.issuedAt,
           deadlineAt:
-            deadlines.length === 0
+            deadlineAt === undefined
               ? null
-              : new Date(Math.min(...deadlines)).toISOString(),
+              : new Date(deadlineAt).toISOString(),
+          ...(deadlineFromTaskTimeLimit
+            ? { deadlineFromTaskTimeLimit: true }
+            : {}),
           cancellationRef: input.cancellationRef,
           reservationRefs: [],
           debitRefs: [],
@@ -163,5 +201,9 @@ export function attemptResourceGrantOf(input: {
       catch: (cause) =>
         grantFailure("The Attempt's grant could not be issued.", cause),
     })
+    return {
+      grant,
+      budgetFigures,
+    } satisfies IssuedAttemptGrant
   })
 }

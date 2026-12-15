@@ -14,6 +14,7 @@ import { attachedFileLines } from "#outer/conversation/turn-attachments"
 import { turnText } from "#outer/conversation/turn-text"
 import type { JournalHistoryReader } from "#outer/journal/read"
 import { callEndOf } from "#outer/task/core/call-end"
+import { turnRaiseRef } from "#outer/task/core/raise-turn-status"
 import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 
 type CopiedTurn = {
@@ -28,6 +29,7 @@ function copiedTurns(
   return items.flatMap((item): ReadonlyArray<CopiedTurn> => {
     if (item.kind === "turn") {
       if (item.turn !== null && callEndOf(item.turn) !== undefined) return []
+      if (item.turn !== null && turnRaiseRef(item.turn) !== undefined) return []
       const text = redactCredentialTextForModel(
         [
           item.turn === null ? item.summary : turnText(item.turn.submission),

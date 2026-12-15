@@ -213,6 +213,10 @@ export const HandleAttachedAskSchema = Schema.Struct({
   goal: Schema.optional(Text),
   role: HandleRoleSchema,
   inherited: Schema.Boolean,
+  call: Schema.optional(Text).annotate({
+    description:
+      "The id under which a server the Gateway runs itself may ask for its plugin's data, as this Task in its Space, until it answers.",
+  }),
 })
 export type HandleAttachedAsk = Schema.Schema.Type<
   typeof HandleAttachedAskSchema
@@ -235,6 +239,10 @@ export const HandleDetachedAskSchema = Schema.Struct({
   taskId: Text,
   reason: HandleDetachedReasonSchema,
   remainingHolders: Count,
+  call: Schema.optional(Text).annotate({
+    description:
+      "The id under which a server the Gateway runs itself may ask for its plugin's data, as this Task in its Space, until it answers.",
+  }),
 })
 export type HandleDetachedAsk = Schema.Schema.Type<
   typeof HandleDetachedAskSchema
@@ -245,6 +253,10 @@ export const HANDLE_CLOSED_MCP_METHOD = "outer/handle_closed" as const
 export const HandleClosedAskSchema = Schema.Struct({
   handleId: Text,
   reason: Text,
+  call: Schema.optional(Text).annotate({
+    description:
+      "The id under which a server the Gateway runs itself may ask for its plugin's data, as the Task that made the handle, in its Space, until it answers.",
+  }),
 })
 export type HandleClosedAsk = Schema.Schema.Type<typeof HandleClosedAskSchema>
 

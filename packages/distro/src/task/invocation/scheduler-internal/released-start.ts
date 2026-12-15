@@ -37,7 +37,9 @@ import type { ConsumedInput } from "#outer/execution-core/ports"
 import type { TaskDependencyResult } from "@outer/invocation-kernel/scheduler/internal/task-dependencies"
 import { releasedResultsOf } from "#outer/task/core/dependency-gates"
 import { forkedTurnsPrompt } from "#outer/task/composition/forked-turns"
+import { raiseTurnStatuses } from "#outer/task/core/raise-turn-status"
 import { initialTaskTurn } from "#outer/task/projections/submission"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { redactCredentialTextForModel } from "@outer/utils/credential-text"
 
 type AttachedByTurn = ReadonlyMap<string, ReadonlyArray<TurnAttachedFile>>
@@ -137,6 +139,7 @@ export function afterGoalPrompt(said: string, task: TaskView) {
 
 function recoveryMessages(
   conversations: Pick<ConversationReaderApi, "turns">,
+  database: SqliteGatewayDatabaseService,
   taskId: string,
   turnIds: ReadonlyArray<string>,
 ) {
@@ -144,6 +147,14 @@ function recoveryMessages(
     const recorded = yield* conversations.turns({
       taskId,
       turnIds,
+    })
+    const loadedTurns = [...recorded.values()].flatMap((item) =>
+      item.turn === null ? [] : [item.turn],
+    )
+    const statuses = yield* raiseTurnStatuses({
+      database,
+      taskId,
+      turns: loadedTurns,
     })
     const found = []
     for (const turnId of turnIds) {
@@ -158,12 +169,20 @@ function recoveryMessages(
         turnText(item.turn.submission).trim().length === 0
       )
         continue
+      const raiseStatus = statuses.get(turnId)
+      const overrideText =
+        raiseStatus !== undefined && !raiseStatus.actionable
+          ? raiseStatus.endedNotice
+          : undefined
       found.push({
         turnId,
         sequence: item.turn.sequence,
-        text: turnText(item.turn.submission),
+        text: overrideText ?? turnText(item.turn.submission),
         attached: item.attached,
-        line: consumedTurnLine({ turn: item.turn, attached: item.attached }),
+        line: consumedTurnLine(
+          { turn: item.turn, attached: item.attached },
+          overrideText,
+        ),
       })
     }
     return found.sort((left, right) => left.sequence - right.sequence)
@@ -192,11 +211,16 @@ export function recoveryPrompt(input: {
       if (row.state === "consumed" && row.attemptId === input.attemptId)
         interrupted.add(row.ref)
     }
-    const messages = yield* recoveryMessages(input.conversations, task.taskId, [
-      ...(opening === undefined ? [] : [opening.turnId]),
-      ...interrupted,
-      ...waiting,
-    ])
+    const messages = yield* recoveryMessages(
+      input.conversations,
+      yield* SqliteGatewayDatabase,
+      task.taskId,
+      [
+        ...(opening === undefined ? [] : [opening.turnId]),
+        ...interrupted,
+        ...waiting,
+      ],
+    )
     const first = messages.find(({ turnId }) => turnId === opening?.turnId)
     const earlier = messages.filter(({ turnId }) => interrupted.has(turnId))
     const carried = messages.filter(({ turnId }) => waiting.has(turnId))
@@ -302,13 +326,24 @@ export function releasedStartText<E2, E3, E4>(input: {
       input.inputs.some(
         (entry) => entry.kind === "turn" && entry.ref === opening.turnId,
       )
+    const unreadTurns = input.task.content.turns.filter(
+      (turn) => !input.readBefore.has(turn.turnId),
+    )
+    const raiseStatuses = yield* raiseTurnStatuses({
+      database: input.database,
+      taskId: input.task.taskId,
+      turns: unreadTurns,
+    })
+    const staleTurnIds = new Set(
+      [...raiseStatuses.entries()].flatMap(([turnId, status]) =>
+        status.actionable ? [] : [turnId],
+      ),
+    )
     const told: TaskView = {
       ...input.task,
       content: {
         ...input.task.content,
-        turns: input.task.content.turns.filter(
-          (turn) => !input.readBefore.has(turn.turnId),
-        ),
+        turns: unreadTurns.filter((turn) => !staleTurnIds.has(turn.turnId)),
       },
     }
     const dependsOnOrder = new Map(
@@ -337,7 +372,9 @@ export function releasedStartText<E2, E3, E4>(input: {
         carried: [
           ...new Set([
             ...input.inputs.flatMap((entry) =>
-              entry.kind === "turn" ? [entry.ref] : [],
+              entry.kind === "turn" && !staleTurnIds.has(entry.ref)
+                ? [entry.ref]
+                : [],
             ),
             ...taskSteeredTurns(told).map((turn) => turn.turnId),
           ]),
@@ -349,28 +386,36 @@ export function releasedStartText<E2, E3, E4>(input: {
     const attached = yield* input.attachedOf(
       taskSteeredTurns(told).map((turn) => turn.turnId),
     )
+    const body = [
+      goallessEventOnly
+        ? toldOnMove(input.task).join("\n\n")
+        : givesOpening
+          ? [
+              ...handedFileLines(handedFilesOf(told)),
+              ...steeredLines(told, attached),
+            ].join("\n\n")
+          : goalPrompt(told, attached),
+      ...heard,
+      released.length === 0
+        ? ""
+        : dependencyResultSection({
+            results: released,
+            readers: input.readers,
+          }),
+    ]
+      .filter((part) => part.trim().length > 0)
+      .join("\n\n")
+    const fallbackNotice =
+      body.trim().length === 0 && staleTurnIds.size > 0
+        ? [...staleTurnIds]
+            .flatMap((turnId) => {
+              const status = raiseStatuses.get(turnId)
+              return status === undefined ? [] : [status.endedNotice]
+            })
+            .join("\n\n")
+        : body
     const text: ReleasedStartText = {
-      prompt: redactCredentialTextForModel(
-        [
-          goallessEventOnly
-            ? toldOnMove(input.task).join("\n\n")
-            : givesOpening
-              ? [
-                  ...handedFileLines(handedFilesOf(told)),
-                  ...steeredLines(told, attached),
-                ].join("\n\n")
-              : goalPrompt(told, attached),
-          ...heard,
-          released.length === 0
-            ? ""
-            : dependencyResultSection({
-                results: released,
-                readers: input.readers,
-              }),
-        ]
-          .filter((part) => part.trim().length > 0)
-          .join("\n\n"),
-      ),
+      prompt: redactCredentialTextForModel(fallbackNotice),
       fields,
     }
     yield* channelTurnsStarted(input.task, fields)

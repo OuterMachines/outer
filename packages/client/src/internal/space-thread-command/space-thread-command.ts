@@ -43,6 +43,8 @@ import {
 import {
   SpaceThreadAppSchema,
   SpaceThreadDocumentsSchema,
+  SpaceThreadPluginViewPageSchema,
+  SpaceThreadPluginViewsSchema,
   SpaceThreadHistoryPageSchema,
   SpaceThreadMessageTargetSchema,
   SpaceThreadParticipantSchema,
@@ -136,6 +138,16 @@ export const SpaceThreadCommandSchema = Schema.Union([
     taskId: Schema.NonEmptyString,
   }),
   Schema.Struct({ kind: Schema.Literal("documents"), space: OuterNameSchema }),
+  Schema.Struct({
+    kind: Schema.Literal("plugin_views"),
+    space: OuterNameSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("plugin_view_page"),
+    space: OuterNameSchema,
+    pluginId: Schema.NonEmptyString,
+    pageId: Schema.NonEmptyString,
+  }),
   Schema.Struct({ kind: Schema.Literal("apps"), space: OuterNameSchema }),
   Schema.Struct({
     kind: Schema.Literal("set_app_enabled"),
@@ -403,6 +415,14 @@ export const SpaceThreadResultSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("documents"),
     documents: SpaceThreadDocumentsSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("plugin_views"),
+    views: SpaceThreadPluginViewsSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("plugin_view_page"),
+    page: SpaceThreadPluginViewPageSchema,
   }),
   Schema.Struct({
     kind: Schema.Literal("apps"),

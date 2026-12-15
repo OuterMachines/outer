@@ -1255,6 +1255,64 @@ const targetPaths = {
         },
       },
     },
+  "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views": {
+    get: {
+      tags: ["spaces"],
+      operationId: "spaces.pluginViews.list",
+      summary:
+        "List the views of the Space's plugins whose file holds a document with content",
+      parameters: [pathParameter("spaceSlug", "Space slug.")],
+      responses: {
+        "200": requiredJsonResponse(
+          "Each shown plugin view's plugin, label, icon and file digest",
+          schemaRef("InternalSpacePluginViewsResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}": {
+    get: {
+      tags: ["spaces"],
+      operationId: "spaces.pluginViews.get",
+      summary: "Read one plugin's view in the Space with its document",
+      parameters: [
+        pathParameter("spaceSlug", "Space slug."),
+        pathParameter("pluginId", "The plugin whose view to read."),
+      ],
+      responses: {
+        "200": requiredJsonResponse(
+          "The plugin's view and its outer.ui-document",
+          schemaRef("InternalSpacePluginViewResponse"),
+        ),
+        ...errorResponses,
+      },
+    },
+  },
+  "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}/pages/{pageId}":
+    {
+      get: {
+        tags: ["spaces"],
+        operationId: "spaces.pluginViews.pages.get",
+        summary:
+          "Read one page of a plugin's view in the Space with its document",
+        parameters: [
+          pathParameter("spaceSlug", "Space slug."),
+          pathParameter(
+            "pluginId",
+            "The plugin whose view the page belongs to.",
+          ),
+          pathParameter("pageId", "The page to read."),
+        ],
+        responses: {
+          "200": requiredJsonResponse(
+            "The view's page and its outer.ui-document",
+            schemaRef("InternalSpacePluginViewPageResponse"),
+          ),
+          ...errorResponses,
+        },
+      },
+    },
   "/gateway/v1/internal/users/me/spaces/{spaceSlug}/instructions": {
     get: {
       tags: ["spaces"],

@@ -1,10 +1,20 @@
-Outer 0.10.5 fixes dark-theme copy styling, makes Memory maintenance reliable under large histories, and keeps host hook endpoints alive across sleep.
+Outer 0.10.6 introduces the Goals plugin with tree-wide Task budgets, improves Git Space Folder merges and Task progress summaries, tightens Code Mode and raise handling, and fixes image sizing and side-thread spacing in conversations.
 
-## App and clipboard
+> **Update note for paired computers:** Paired computers move to protocol 106 in this release and must update together.
 
-- **Clean text copying in dark mode.** Copying selected text from the workspace now writes plain text and semantic HTML stripped of theme colors, classes, styles, and non-shareable URLs so dark-theme selections no longer paste as white text in other apps.
+## Goals and Task budgets
 
-## Memory and reliability
+- **Goals plugin and tree-wide budgets.** Added the Goals plugin and updated Task budgets to be counted across a Task's entire subtree, with settlement resource measurements aggregated deterministically across Attempts.
 
-- **Reliable Memory maintenance.** Memory maintenance now batches inputs under the 64 KiB MCP inline limit, accepts fenced model plans, and surfaces tool errors cleanly instead of failing with a JSON parse error.
-- **Sleep-resilient host hook endpoints.** Host hook endpoints now stay alive across computer sleep and cleanly retire dead sessions.
+## Tasks, Code Mode, and Folders
+
+- **Compact Task progress on `read_task`.** Default `read_task` output now includes a bounded progress summary covering active calls, recent completed operations, the latest assistant text update, and the latest saved branch note so parent Tasks do not need to scan raw transcripts.
+- **Direct `create_task` on live-call harnesses.** Kept `create_task` exposed directly on live-call harnesses instead of hiding it behind Code Mode.
+- **Cleaner Git Space Folder merges.** Merging a Git Space Folder with clean committed history now fast-forwards directly when possible instead of synthesizing a merge commit, and `task_files` `merge` now accepts `folders` consistently with `checkout` and `save`.
+- **Code Mode and shell ergonomics.** Tool Program `wait()` and `cancel()` now unwrap thenables cleanly, `program_run` starts commands at the session folder without mutating the shared working directory, resource listing descriptions are clearer, and constant temporary shell variables are resolved safely in temporary-directory cleanup checks.
+- **Cleaner raise lifecycle.** Ended raises are now withdrawn from queued inputs and filtered or rewritten across turns, recoveries, forks, and fresh sessions so stale raises do not leak across restarts.
+
+## Conversations and dependencies
+
+- **Attachment sizing and side-thread layout.** Sent image attachments now size to their real aspect ratio before animating in, and the timestamp under the last message in a side thread now stays clear of the bottom fade.
+- **Security and tooling updates.** Updated `insomniacslk/dhcp` past GO-2026-6237 and bumped `@hey-api/openapi-ts` to `0.97.3`.

@@ -40,6 +40,7 @@ import { spaceCurrentSchemaModule } from "#outer/database/space-schema"
 import { sharedSpaceTables } from "#outer/database/shared-space-schema"
 import { spaceFolderCurrentSchemaModule } from "#outer/database/space-folder-schema"
 import { taskCurrentSchemaModules } from "#outer/database/task-current-schema"
+import { taskTreeBudgetCurrentSchemaModule } from "#outer/database/task-tree-budget-schema"
 import { taskAuthorityCurrentSchemaModule } from "#outer/database/task-authority-schema"
 import { executionCoreCurrentSchemaModule } from "#outer/execution-core/schema"
 import { taskRowCurrentSchemaModule } from "#outer/execution-core/task-row-schema"
@@ -202,6 +203,7 @@ export const distroDeclarativeCurrentSchemaModules: ReadonlyArray<CurrentSchemaM
     accountDataRevisionCurrentSchemaModule,
     contentMentionCurrentSchemaModule,
     rootRetentionStaleCurrentSchemaModule,
+    taskTreeBudgetCurrentSchemaModule,
   ]
 
 export const DISTRO_BOOTSTRAP_SCHEMA_MODULE_ID = "gateway-adapter.state-store"

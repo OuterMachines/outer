@@ -42,6 +42,7 @@ import { OuterPluginsSidebar } from "#plugins"
 import {
   OuterSpaceThreadResource,
   SpaceDocumentsResource,
+  SpacePluginViewsResource,
   rememberSpaceThreadTranscript,
   rememberedSpaceThreadTranscript,
 } from "#internal/space-thread"
@@ -121,6 +122,7 @@ const SpacePreload = ({ space }: { readonly space: string }) => {
     rememberSpaceThreadTranscript(space, spaceThread.value)
   }
   useResource(SpaceDocumentsResource, { space })
+  useResource(SpacePluginViewsResource, { space })
   return null
 }
 

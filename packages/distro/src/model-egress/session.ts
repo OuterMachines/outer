@@ -103,9 +103,11 @@ import type {
   CredentialPricing,
   CredentialPricingLookup,
 } from "#outer/model-egress/credential-pricing"
+import type { ModelBudgetRefusalCode } from "#outer/model-egress/budget-refusal"
 import {
   type ModelSpendingBudget,
   spendingBudgetUsedUp,
+  treeBudgetUsedUp,
 } from "#outer/model-egress/spending-budget"
 import type {
   ProviderCredentialFreshnessApi,
@@ -1484,7 +1486,7 @@ export function createAuthorizedModelEgressSession(
         ) {
           return Effect.fail(
             transportError({
-              code: "model_egress_turn_budget_exhausted",
+              code: "model_egress_turn_budget_exhausted" satisfies ModelBudgetRefusalCode,
               message: "The semantic model-turn budget is exhausted.",
             }),
           )
@@ -1589,7 +1591,7 @@ export function createAuthorizedModelEgressSession(
       )
         return Effect.fail(
           transportError({
-            code: "model_egress_token_budget_exhausted",
+            code: "model_egress_token_budget_exhausted" satisfies ModelBudgetRefusalCode,
             message: "The host-observed model token budget is exhausted.",
           }),
         )
@@ -1628,7 +1630,7 @@ export function createAuthorizedModelEgressSession(
     ) {
       budgetState.tokenBudgetExhausted = true
       return transportError({
-        code: "model_egress_token_budget_exhausted",
+        code: "model_egress_token_budget_exhausted" satisfies ModelBudgetRefusalCode,
         message: "The host-observed model token budget is exhausted.",
       })
     }
@@ -2181,7 +2183,7 @@ export function createAuthorizedModelEgressSession(
     ) {
       return yield* Effect.fail(
         transportError({
-          code: "model_egress_deadline_exceeded",
+          code: "model_egress_deadline_exceeded" satisfies ModelBudgetRefusalCode,
           message: "The model-egress attempt deadline has elapsed.",
         }),
       )
@@ -2215,7 +2217,7 @@ export function createAuthorizedModelEgressSession(
         ) {
           return yield* Effect.fail(
             transportError({
-              code: "model_egress_attempt_budget_exhausted",
+              code: "model_egress_attempt_budget_exhausted" satisfies ModelBudgetRefusalCode,
               message:
                 "The invocation model provider-attempt budget is exhausted.",
             }),
@@ -2327,7 +2329,7 @@ export function createAuthorizedModelEgressSession(
       ) {
         return yield* Effect.fail(
           transportError({
-            code: "model_egress_attempt_budget_exhausted",
+            code: "model_egress_attempt_budget_exhausted" satisfies ModelBudgetRefusalCode,
             message: "The model provider-attempt budget is exhausted.",
           }),
         )
@@ -2340,7 +2342,7 @@ export function createAuthorizedModelEgressSession(
       ) {
         return yield* Effect.fail(
           transportError({
-            code: "model_egress_attempt_budget_exhausted",
+            code: "model_egress_attempt_budget_exhausted" satisfies ModelBudgetRefusalCode,
             message:
               "The invocation model provider-attempt budget is exhausted.",
           }),
@@ -2895,8 +2897,33 @@ export function createAuthorizedModelEgressSession(
           ? Effect.void
           : Effect.fail(
               transportError({
-                code: "model_egress_spending_budget_exhausted",
+                code: "model_egress_spending_budget_exhausted" satisfies ModelBudgetRefusalCode,
                 message: spendingBudgetUsedUp(limit),
+              }),
+            ),
+      ),
+    )
+  }
+
+  const refuseWhenTreeBudgetIsUsedUp = (): Effect.Effect<void, RunnerError> => {
+    const budget = input.spendingBudget
+    if (budget === undefined || taskCaller === undefined) return Effect.void
+    return budget.treeUsedUp(taskCaller.taskId).pipe(
+      Effect.mapError((cause) =>
+        transportError({
+          code: "model_egress_tree_budget_unavailable",
+          message: "The Task tree's budgets could not be read.",
+          retryable: true,
+          cause,
+        }),
+      ),
+      Effect.flatMap((figure) =>
+        figure === undefined
+          ? Effect.void
+          : Effect.fail(
+              transportError({
+                code: "model_egress_tree_budget_exhausted" satisfies ModelBudgetRefusalCode,
+                message: treeBudgetUsedUp(figure),
               }),
             ),
       ),
@@ -3878,6 +3905,7 @@ export function createAuthorizedModelEgressSession(
             }
           : undefined
       yield* refuseWhenSpendingBudgetIsUsedUp(route)
+      yield* refuseWhenTreeBudgetIsUsedUp()
       const authority = yield* ticketFor(
         route,
         payload,
@@ -4144,7 +4172,7 @@ export function createAuthorizedModelEgressSession(
       if (budgetState.tokenBudgetExhausted) {
         return yield* Effect.fail(
           transportError({
-            code: "model_egress_token_budget_exhausted",
+            code: "model_egress_token_budget_exhausted" satisfies ModelBudgetRefusalCode,
             message: "The host-observed model token budget is exhausted.",
           }),
         )

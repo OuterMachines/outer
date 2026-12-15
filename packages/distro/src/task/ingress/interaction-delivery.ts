@@ -16,6 +16,12 @@ import {
 } from "#outer/spaces/space-rules-request"
 import { applyAccountAuthorityAnswer } from "#outer/users/account-authority-request"
 import { ACCOUNT_AUTHORITY_CHANGE_PAYLOAD_KEY } from "#outer/users/account-authority"
+import {
+  applyTaskBudgetAnswer,
+  TASK_BUDGET_REQUEST_PAYLOAD_KEY,
+  TASK_BUDGET_REQUESTER,
+  taskBudgetAnswerRefusal,
+} from "#outer/task/resources/task-budget-request"
 import { requireTaskSpace } from "#outer/roots/root-space"
 import type { OfferedPlaceDeclaration } from "#outer/spaces/space-rules"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
@@ -54,6 +60,7 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { clearTurnEndSettle } from "#outer/execution-core/turn-end-requests"
 import {
   Cause,
+  Clock,
   Data,
   Effect,
   Context as EffectContext,
@@ -83,6 +90,7 @@ import {
 } from "#outer/task/core/request-task"
 import {
   answerMatchesStored,
+  PersonReadableAnswerRefusal,
   RequestAnswerRefused,
   validateRequestAnswer,
 } from "#outer/task/core/request-answer"
@@ -245,10 +253,6 @@ const decodeRequestInputAdmissionMarker = Schema.decodeUnknownOption(
 
 const isUnknownRecord = Schema.is(UnknownRecordSchema)
 const isNonEmptyString = Schema.is(NonEmptyString)
-
-function nowIso() {
-  return new Date().toISOString()
-}
 
 const canonicalJson = sharedCanonicalJson
 
@@ -417,6 +421,7 @@ export function appliedByDomain(
   return (
     interaction.payload.spaceRulesChange !== undefined ||
     interaction.payload[ACCOUNT_AUTHORITY_CHANGE_PAYLOAD_KEY] !== undefined ||
+    interaction.payload[TASK_BUDGET_REQUEST_PAYLOAD_KEY] !== undefined ||
     Option.isSome(subtreeDelegationProposalFromInteraction(interaction)) ||
     Option.isSome(subtreeDisclosureApprovalFromInteraction(interaction)) ||
     isStandingTriggerApproval(interaction)
@@ -714,6 +719,24 @@ export const taskInteractionServiceLayerBase = Layer.effect(
             }),
           ),
         )
+        const budgetRefusal = yield* taskBudgetAnswerRefusal({
+          interaction: current,
+          response: input.response,
+          answeringPersonId: input.viewer.contextIdentityId,
+        }).pipe(
+          Effect.provideService(SqliteGatewayDatabase, sqlite),
+          Effect.provideService(TaskQueryService, taskQueries),
+        )
+        if (budgetRefusal !== undefined)
+          return yield* Effect.fail(
+            taskShellError({
+              message: budgetRefusal,
+              module: "task.interaction-delivery",
+              cause: new PersonReadableAnswerRefusal({
+                message: budgetRefusal,
+              }),
+            }),
+          )
         return {
           token: canonicalJson({
             personId: current.personId,
@@ -743,7 +766,15 @@ export const taskInteractionServiceLayerBase = Layer.effect(
       )
     const preflightReply: TaskInteractionServiceApi["preflightReply"] = (
       input,
-    ) => preflightReplyAt(input, input.answeredAt ?? nowIso())
+    ) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          preflightReplyAt(
+            input,
+            input.answeredAt ?? new Date(now).toISOString(),
+          ),
+        ),
+      )
     const requestTaskOf = (requestId: string) =>
       sqlite.db
         .select({ taskId: outerRequestTaskProjection.requestTaskId })
@@ -929,7 +960,10 @@ export const taskInteractionServiceLayerBase = Layer.effect(
               interaction,
               answerer,
             ).pipe(
+              Effect.andThen(applyTaskBudgetAnswer(interaction, answerer)),
               Effect.provide(rulesContext),
+              Effect.provideService(TaskCommandService, kernel),
+              Effect.provideService(TaskQueryService, taskQueries),
               Effect.as(null),
               Effect.catch((cause) =>
                 Option.match(domainRefusalOf(cause), {
@@ -1074,176 +1108,214 @@ export const taskInteractionServiceLayerBase = Layer.effect(
           ),
         ),
       request: (input) =>
-        requestTasks.relayingAsks(
-          provideCrypto(
-            Effect.gen(function* () {
-              const proposedPayload = requesterPayload(input)
-              const requestedScope: TaskInteractionScope =
-                input.forTask === undefined
-                  ? yield* requiredScope(proposedPayload)
-                  : { taskId: input.forTask, attemptId: null }
-              const offered =
-                yield* requestTasks.beforeRegistering(requestedScope)
-              const persisted = yield* kernel.withTaskTransaction(
-                requestedScope.taskId,
-                offered(
-                  Effect.gen(function* () {
-                    const task = yield* getRequiredTask({
-                      taskId: requestedScope.taskId,
-                      taskQueries,
-                    })
-                    if (input.interaction.kind === "request_input") {
-                      const root = yield* getRequiredTask({
-                        taskId: task.rootRef.taskId,
-                        taskQueries,
-                      })
-                      if (root.settlement?.lifecycle === "terminal")
-                        return yield* new TaskQuestionRefusedError({
-                          reason: "root_settled",
-                          taskId: task.taskId,
-                          rootId: root.taskId,
-                          message: `question_root_settled: Task ${task.taskId} cannot ask a question because its root Task ${root.taskId} has settled. Nothing was asked.`,
+        recordFromUnknown(input.interaction.payload)[
+          TASK_BUDGET_REQUEST_PAYLOAD_KEY
+        ] !== undefined && input.requester !== TASK_BUDGET_REQUESTER
+          ? Effect.fail(
+              taskShellError({
+                message:
+                  "budget_ask_refused: only a Task's budget asks the person for budget, so nothing was asked.",
+                module: "task.interaction-delivery",
+              }),
+            )
+          : requestTasks.relayingAsks(
+              provideCrypto(
+                Effect.gen(function* () {
+                  const askedBudget =
+                    recordFromUnknown(input.interaction.payload)[
+                      TASK_BUDGET_REQUEST_PAYLOAD_KEY
+                    ] !== undefined
+                  const proposedPayload = askedBudget
+                    ? {
+                        ...requesterPayload(input),
+                        requester: TASK_BUDGET_REQUESTER,
+                      }
+                    : requesterPayload(input)
+                  const requestedScope: TaskInteractionScope =
+                    input.forTask === undefined
+                      ? yield* requiredScope(proposedPayload)
+                      : { taskId: input.forTask, attemptId: null }
+                  const offered =
+                    yield* requestTasks.beforeRegistering(requestedScope)
+                  const persisted = yield* kernel.withTaskTransaction(
+                    requestedScope.taskId,
+                    offered(
+                      Effect.gen(function* () {
+                        const task = yield* getRequiredTask({
+                          taskId: requestedScope.taskId,
+                          taskQueries,
                         })
-                    }
-                    const scope = yield* authoritativeInteractionScope({
-                      task,
-                      requested: requestedScope,
-                    })
-                    const payload = { ...proposedPayload, scope }
-                    const marker =
-                      requestInputAdmissionMarkerFromPayload(payload)
-                    const addressing = yield* admitInteractionAddressees({
-                      payload,
-                      proposal: Option.isSome(marker)
-                        ? marker.value.operation.addressee
-                        : recordFromUnknown(proposedPayload).addressee,
-                      space: yield* requireTaskSpace(task.taskId).pipe(
-                        Effect.provideService(SqliteGatewayDatabase, sqlite),
-                      ),
-                      admittedAt: input.interaction.createdAt,
-                    }).pipe(
-                      Effect.provideService(SqliteGatewayDatabase, sqlite),
-                    )
-                    if (Option.isSome(marker) && input.forTask !== undefined)
-                      return yield* Effect.fail(
-                        new Error(
-                          "An input request is asked by its Attempt, never by the host.",
-                        ),
-                      )
-                    if (Option.isSome(marker)) {
-                      const operation = marker.value.operation
-                      const attempt = task.attempts.find(
-                        (candidate) =>
-                          candidate.execution.attemptRef.attemptId ===
-                          operation.authorship.attemptId,
-                      )
-                      if (
-                        operation.requestId !== input.interaction.id ||
-                        operation.authorship.taskId !== task.taskId ||
-                        operation.authorship.attemptId !== scope.attemptId ||
-                        operation.correlation.taskId !== task.taskId ||
-                        attempt?.attemptId !== operation.authorship.attemptId
-                      )
-                        return yield* Effect.fail(
-                          new Error(
-                            "The input request does not match its admitted Attempt authorship.",
+                        if (input.interaction.kind === "request_input") {
+                          const root = yield* getRequiredTask({
+                            taskId: task.rootRef.taskId,
+                            taskQueries,
+                          })
+                          if (root.settlement?.lifecycle === "terminal")
+                            return yield* new TaskQuestionRefusedError({
+                              reason: "root_settled",
+                              taskId: task.taskId,
+                              rootId: root.taskId,
+                              message: `question_root_settled: Task ${task.taskId} cannot ask a question because its root Task ${root.taskId} has settled. Nothing was asked.`,
+                            })
+                        }
+                        const scope = yield* authoritativeInteractionScope({
+                          task,
+                          requested: requestedScope,
+                        })
+                        const payload = { ...proposedPayload, scope }
+                        const marker =
+                          requestInputAdmissionMarkerFromPayload(payload)
+                        const addressing = yield* admitInteractionAddressees({
+                          payload,
+                          proposal: Option.isSome(marker)
+                            ? marker.value.operation.addressee
+                            : recordFromUnknown(proposedPayload).addressee,
+                          space: yield* requireTaskSpace(task.taskId).pipe(
+                            Effect.provideService(
+                              SqliteGatewayDatabase,
+                              sqlite,
+                            ),
                           ),
+                          admittedAt: input.interaction.createdAt,
+                        }).pipe(
+                          Effect.provideService(SqliteGatewayDatabase, sqlite),
                         )
-                    }
-                    if (input.interaction.personId !== task.identity.personId)
-                      return yield* Effect.fail(
-                        new Error(
-                          "The request does not belong to the asking Task's user.",
-                        ),
-                      )
-                    yield* requireTaskThreadForTask({
-                      task,
-                      operation: "request Task admission",
-                    })
-                    const waits =
-                      input.forTask !== undefined &&
-                      input.forTaskWaits !== false
-                    const interaction = yield* requestTasks.registerInteraction(
-                      {
-                        ...input.interaction,
-                        review: input.review,
-                        waits,
-                        addressing,
-                        personId: task.identity.personId,
-                        spaceId: task.identity.spaceId,
-                        rootId: task.rootRef.taskId,
-                        taskId: scope.taskId,
-                        attemptId: scope.attemptId,
-                        payload,
-                      },
-                      appliedByDomain({ payload }) ||
-                        input.forTask !== undefined,
+                        if (
+                          Option.isSome(marker) &&
+                          input.forTask !== undefined
+                        )
+                          return yield* Effect.fail(
+                            new Error(
+                              "An input request is asked by its Attempt, never by the host.",
+                            ),
+                          )
+                        if (Option.isSome(marker)) {
+                          const operation = marker.value.operation
+                          const attempt = task.attempts.find(
+                            (candidate) =>
+                              candidate.execution.attemptRef.attemptId ===
+                              operation.authorship.attemptId,
+                          )
+                          if (
+                            operation.requestId !== input.interaction.id ||
+                            operation.authorship.taskId !== task.taskId ||
+                            operation.authorship.attemptId !==
+                              scope.attemptId ||
+                            operation.correlation.taskId !== task.taskId ||
+                            attempt?.attemptId !==
+                              operation.authorship.attemptId
+                          )
+                            return yield* Effect.fail(
+                              new Error(
+                                "The input request does not match its admitted Attempt authorship.",
+                              ),
+                            )
+                        }
+                        if (
+                          input.interaction.personId !== task.identity.personId
+                        )
+                          return yield* Effect.fail(
+                            new Error(
+                              "The request does not belong to the asking Task's user.",
+                            ),
+                          )
+                        yield* requireTaskThreadForTask({
+                          task,
+                          operation: "request Task admission",
+                        })
+                        const waits =
+                          input.forTask !== undefined &&
+                          input.forTaskWaits !== false
+                        const interaction =
+                          yield* requestTasks.registerInteraction(
+                            {
+                              ...input.interaction,
+                              review: input.review,
+                              waits,
+                              addressing,
+                              personId: task.identity.personId,
+                              spaceId: task.identity.spaceId,
+                              rootId: task.rootRef.taskId,
+                              taskId: scope.taskId,
+                              attemptId: scope.attemptId,
+                              payload,
+                            },
+                            appliedByDomain({ payload }) ||
+                              input.forTask !== undefined,
+                          )
+                        yield* requestCheckpoint("interaction_registered")
+                        yield* announceTaskCommit(sqlite, scope.taskId)
+                        if (
+                          Option.isSome(marker) ||
+                          Option.isSome(
+                            subtreeDelegationProposalFromInteraction(
+                              interaction,
+                            ),
+                          ) ||
+                          interaction.payload.wait === true
+                        ) {
+                          yield* requestTasks.waitForRequest({
+                            taskId: task.taskId,
+                            requestId: interaction.id,
+                          })
+                          yield* clearTurnEndSettle(task.taskId).pipe(
+                            Effect.provideService(
+                              SqliteGatewayDatabase,
+                              sqlite,
+                            ),
+                          )
+                        }
+                        yield* requestCheckpoint("dependency_recorded")
+                        if (input.commitWithRequest !== undefined)
+                          yield* input
+                            .commitWithRequest(interaction)
+                            .pipe(
+                              Effect.mapError(
+                                (cause) => new RequestCommitFailure({ cause }),
+                              ),
+                            )
+                        return interaction
+                      }),
+                    ),
+                  )
+                  yield* publishPersonalWake(persisted)
+                  if (
+                    input.syncEvent &&
+                    Option.isSome(eventBus) &&
+                    !persisted.reviewed
+                  )
+                    yield* afterSqliteTransactionCommit(
+                      eventBus.value.publish(input.syncEvent),
+                      sqlite,
+                      `interaction-sync:${persisted.id}`,
                     )
-                    yield* requestCheckpoint("interaction_registered")
-                    yield* announceTaskCommit(sqlite, scope.taskId)
-                    if (
-                      Option.isSome(marker) ||
-                      Option.isSome(
-                        subtreeDelegationProposalFromInteraction(interaction),
-                      ) ||
-                      interaction.payload.wait === true
-                    ) {
-                      yield* requestTasks.waitForRequest({
-                        taskId: task.taskId,
-                        requestId: interaction.id,
-                      })
-                      yield* clearTurnEndSettle(task.taskId).pipe(
-                        Effect.provideService(SqliteGatewayDatabase, sqlite),
-                      )
-                    }
-                    yield* requestCheckpoint("dependency_recorded")
-                    if (input.commitWithRequest !== undefined)
-                      yield* input
-                        .commitWithRequest(interaction)
-                        .pipe(
-                          Effect.mapError(
-                            (cause) => new RequestCommitFailure({ cause }),
-                          ),
-                        )
-                    return interaction
-                  }),
+                  return persisted
+                }).pipe(
+                  Effect.mapError((cause) =>
+                    cause instanceof TaskQuestionRefusedError
+                      ? cause
+                      : taskShellError({
+                          message:
+                            cause instanceof RequestCommitFailure
+                              ? cause.cause.message
+                              : cause instanceof
+                                    RuntimeInteractionContractError &&
+                                  cause.cause instanceof ReviewedActionTooLarge
+                                ? cause.cause.message
+                                : "Request Task admission failed.",
+                          module: "task.interaction-delivery",
+                          cause,
+                        }),
+                  ),
                 ),
-              )
-              yield* publishPersonalWake(persisted)
-              if (
-                input.syncEvent &&
-                Option.isSome(eventBus) &&
-                !persisted.reviewed
-              )
-                yield* afterSqliteTransactionCommit(
-                  eventBus.value.publish(input.syncEvent),
-                  sqlite,
-                  `interaction-sync:${persisted.id}`,
-                )
-              return persisted
-            }).pipe(
-              Effect.mapError((cause) =>
-                cause instanceof TaskQuestionRefusedError
-                  ? cause
-                  : taskShellError({
-                      message:
-                        cause instanceof RequestCommitFailure
-                          ? cause.cause.message
-                          : cause instanceof RuntimeInteractionContractError &&
-                              cause.cause instanceof ReviewedActionTooLarge
-                            ? cause.cause.message
-                            : "Request Task admission failed.",
-                      module: "task.interaction-delivery",
-                      cause,
-                    }),
               ),
             ),
-          ),
-        ),
       reply: (input) =>
         provideCrypto(
           Effect.gen(function* () {
-            const repliedAt = input.answeredAt ?? nowIso()
+            const repliedAt =
+              input.answeredAt ??
+              new Date(yield* Clock.currentTimeMillis).toISOString()
             const preflight = yield* preflightReplyAt(input, repliedAt)
             if (
               preflight.token !== input.preflightToken &&

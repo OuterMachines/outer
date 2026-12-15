@@ -71,7 +71,12 @@ import {
   RetentionParticipantError,
   RetentionParticipantRegistryService,
 } from "@outer/services/retention"
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, isNull } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core"
+import {
+  outerTaskAncestry,
+  outerTaskBudgetOwners,
+} from "#outer/database/task-tree-budget-schema"
 import { Clock, Effect, Layer, Option, Schema, Semaphore, Struct } from "effect"
 import type { SpaceRules } from "@outer/gate"
 import { canonicalJson } from "@outer/utils/canonical-json"
@@ -201,10 +206,13 @@ function sumInventories(
   )
 }
 
+const TASK_BUDGET_COVERS_OPEN_WORK = "task_budget_covers_open_work"
+
 function isTaskGraphTerminal(input: {
   readonly taskTree: TaskSnapshot
   readonly tasks: ReadonlyArray<TaskRecord>
   readonly pendingInteractions: number
+  readonly budgetCoveringOpenWork: string | undefined
 }) {
   const blockers: RetentionBlocker[] = []
   const add = (code: string, message: string, taskId?: string) =>
@@ -225,6 +233,12 @@ function isTaskGraphTerminal(input: {
   ) {
     add("dependency_pending", "root Task still has a pending dependency.")
   }
+  if (input.budgetCoveringOpenWork !== undefined)
+    add(
+      TASK_BUDGET_COVERS_OPEN_WORK,
+      "A budget in this root still covers a Task that has not settled.",
+      input.budgetCoveringOpenWork,
+    )
   for (const task of input.tasks) {
     if (task.settlement?.lifecycle !== "terminal") {
       add("task_not_terminal", "Owned Task is not terminal.", task.taskId)
@@ -449,6 +463,27 @@ export const spaceRetentionServiceLayer = Layer.effect(
                   ),
                 )
                 .all()).length
+        const budgetOwner = alias(taskRows, "budget_owner")
+        const coveringBudget = yield* db
+          .select({ taskId: outerTaskBudgetOwners.taskId })
+          .from(outerTaskBudgetOwners)
+          .innerJoin(
+            budgetOwner,
+            eq(budgetOwner.taskId, outerTaskBudgetOwners.taskId),
+          )
+          .innerJoin(
+            outerTaskAncestry,
+            eq(outerTaskAncestry.ancestorId, outerTaskBudgetOwners.taskId),
+          )
+          .innerJoin(taskRows, eq(taskRows.taskId, outerTaskAncestry.taskId))
+          .where(
+            and(
+              eq(budgetOwner.rootId, rootId),
+              isNull(taskRows.settlementJson),
+            ),
+          )
+          .limit(1)
+          .get()
         return decodeEvaluation({
           schemaVersion: ROOT_RETENTION_EVALUATION_SCHEMA_VERSION,
           storeGeneration: distroCurrentSchemaInventory.generation,
@@ -457,6 +492,7 @@ export const spaceRetentionServiceLayer = Layer.effect(
             taskTree,
             tasks,
             pendingInteractions,
+            budgetCoveringOpenWork: coveringBudget?.taskId,
           }),
           control: yield* taskRetentionControl(rootId),
         })
@@ -513,7 +549,9 @@ export const spaceRetentionServiceLayer = Layer.effect(
       state.evaluation.storeGeneration !==
         distroCurrentSchemaInventory.generation ||
       state.evaluation.blockers.some(
-        (blocker) => blocker.code === "dependency_pending",
+        (blocker) =>
+          blocker.code === "dependency_pending" ||
+          blocker.code === TASK_BUDGET_COVERS_OPEN_WORK,
       )
         ? null
         : state.evaluation

@@ -373,6 +373,11 @@ const distroSchemaDiscoverySources: ReadonlyArray<DistroSchemaDiscoverySource> =
       owner: "product",
       source: "database/product-support-current-schema",
     },
+    {
+      id: "task.tree-budget",
+      owner: "task",
+      source: "database/task-tree-budget-schema",
+    },
   ]
 
 const declarativeModulesById = new Map(

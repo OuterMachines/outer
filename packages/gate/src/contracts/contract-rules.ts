@@ -4,6 +4,7 @@ import {
   type ContractRule,
   contractRule,
 } from "@outer/gate/contracts/contract-rule"
+import type { GatewayUnknownValue } from "@outer/gate/contracts/common"
 
 const TASK_CREATE_NODE_DEPTHS = 31
 
@@ -265,6 +266,155 @@ const spaceTakesNoManagerComputers = [
   }),
 ]
 
+const FAILURE_CLASSES_A_PROGRAM_SETS: ReadonlyArray<readonly [string, string]> =
+  [
+    [
+      "http:apps.appTask.command",
+      "/task/attempts/*/continuity/effectOriginAttemptRef/failureClass",
+    ],
+    [
+      "http:apps.appTask.command",
+      "/task/attempts/*/continuity/priorAttemptRef/failureClass",
+    ],
+    ["http:apps.appTask.command", "/task/attempts/*/settlement/failureClass"],
+    [
+      "http:apps.appTask.command",
+      "/task/currentRevision/settlement/failureClass",
+    ],
+    ["http:apps.appTask.command", "/task/settlement/failureClass"],
+    [
+      "http:apps.appTask.get",
+      "/data/task/attempts/*/continuity/effectOriginAttemptRef/failureClass",
+    ],
+    [
+      "http:apps.appTask.get",
+      "/data/task/attempts/*/continuity/priorAttemptRef/failureClass",
+    ],
+    ["http:apps.appTask.get", "/data/task/attempts/*/settlement/failureClass"],
+    [
+      "http:apps.appTask.get",
+      "/data/task/currentRevision/settlement/failureClass",
+    ],
+    ["http:apps.appTask.get", "/data/task/settlement/failureClass"],
+    ["http:task.attempts", "/attempts/*/settlement/failureClass"],
+    ["http:task.cancel", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.cancel", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.cancel", "/task/settlement/failureClass"],
+    ["http:task.cancelJob", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.cancelJob", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.cancelJob", "/task/settlement/failureClass"],
+    ["http:task.command", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.command", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.command", "/task/settlement/failureClass"],
+    ["http:task.endWait", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.endWait", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.endWait", "/task/settlement/failureClass"],
+    [
+      "http:task.export",
+      "/bundle/attempts/*/attempt/continuity/effectOriginAttemptRef/failureClass",
+    ],
+    [
+      "http:task.export",
+      "/bundle/attempts/*/attempt/continuity/priorAttemptRef/failureClass",
+    ],
+    ["http:task.export", "/bundle/attempts/*/attempt/settlement/failureClass"],
+    ["http:task.export", "/bundle/attempts/*/settlement/failureClass"],
+    ["http:task.fork", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.fork", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.fork", "/task/settlement/failureClass"],
+    ["http:task.get", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.get", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.get", "/task/settlement/failureClass"],
+    [
+      "http:task.listTree",
+      "/task/*/attempts/*/continuity/effectOriginAttemptRef/failureClass",
+    ],
+    [
+      "http:task.listTree",
+      "/task/*/attempts/*/continuity/priorAttemptRef/failureClass",
+    ],
+    ["http:task.listTree", "/task/*/attempts/*/settlement/failureClass"],
+    ["http:task.listTree", "/task/*/currentRevision/settlement/failureClass"],
+    ["http:task.listTree", "/task/*/settlement/failureClass"],
+    [
+      "http:task.rewind",
+      "/task/attempts/*/continuity/effectOriginAttemptRef/failureClass",
+    ],
+    [
+      "http:task.rewind",
+      "/task/attempts/*/continuity/priorAttemptRef/failureClass",
+    ],
+    ["http:task.rewind", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.rewind", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.rewind", "/task/settlement/failureClass"],
+    ["http:task.settle", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.settle", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.settle", "/task/settlement/failureClass"],
+    ["http:task.stop", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.stop", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.stop", "/task/settlement/failureClass"],
+    ["http:task.turn", "/task/attempts/*/settlement/failureClass"],
+    ["http:task.turn", "/task/currentRevision/settlement/failureClass"],
+    ["http:task.turn", "/task/settlement/failureClass"],
+    [
+      "runtime:turns.submit",
+      "/task/attempts/*/continuity/effectOriginAttemptRef/failureClass",
+    ],
+    [
+      "runtime:turns.submit",
+      "/task/attempts/*/continuity/priorAttemptRef/failureClass",
+    ],
+    ["runtime:turns.submit", "/task/attempts/*/settlement/failureClass"],
+    ["runtime:turns.submit", "/task/currentRevision/settlement/failureClass"],
+    ["runtime:turns.submit", "/task/settlement/failureClass"],
+  ]
+
+const olderFailureClass = (value: GatewayUnknownValue): GatewayUnknownValue =>
+  value === "program_failed" ? "provider_permanent" : value
+
+const withOlderFailureClasses = (
+  value: GatewayUnknownValue,
+): GatewayUnknownValue =>
+  Array.isArray(value)
+    ? value.map(withOlderFailureClasses)
+    : Predicate.isObject(value)
+      ? Object.fromEntries(
+          Object.entries(value).map(([key, member]) => [
+            key,
+            key === "failureClass"
+              ? olderFailureClass(member)
+              : withOlderFailureClasses(member),
+          ]),
+        )
+      : value
+
+const programFailedReadsAsProviderPermanent = [
+  ...FAILURE_CLASSES_A_PROGRAM_SETS.map(([message, pointer], index) =>
+    contractRule({
+      id: `program-failed-reads-as-provider-permanent-${index}`,
+      message,
+      direction: "response",
+      pointer,
+      change: {
+        kind: "transform",
+        upgrade: (value) => value,
+        downgrade: olderFailureClass,
+      },
+    }),
+  ),
+  contractRule({
+    id: "program-failed-reads-as-provider-permanent-in-commands",
+    message: "runtime:commands.execute",
+    direction: "response",
+    pointer: "/task",
+    change: {
+      kind: "transform",
+      upgrade: (value) => value,
+      downgrade: withOlderFailureClasses,
+    },
+  }),
+]
+
 export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   ...taskCreateTakesNoDue,
   ...attemptWaitingSummaryReadsAsHost,
@@ -278,4 +428,5 @@ export const CONTRACT_RULES: ReadonlyArray<ContractRule> = [
   reloadUnboundedTaskViewPatch,
   ...spaceTakesNoManagerComputers,
   volumeFilesWithoutDatesReadAsEpoch,
+  ...programFailedReadsAsProviderPermanent,
 ]

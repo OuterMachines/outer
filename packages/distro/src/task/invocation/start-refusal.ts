@@ -171,7 +171,13 @@ export function heldUnderStop(input: {
   readonly taskId: string
   readonly by: string
   readonly closed: boolean
+  readonly budget?: boolean
 }) {
+  if (input.budget === true)
+    return new TaskHeldUnderStop({
+      message: `${HELD_UNDER_STOP}: Task ${input.taskId} waits because Task ${input.by}'s budget is used up by it and the Tasks below it; it starts when the person adds budget.`,
+      module: "task.scheduler",
+    })
   return input.closed
     ? new TaskHeldUnderClosed({
         message: `${HELD_UNDER_STOP}: Task ${input.taskId} is open under Task ${input.by}, which is closed; nothing resumes it, so it cannot start.`,

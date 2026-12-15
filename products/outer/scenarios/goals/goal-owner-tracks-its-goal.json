@@ -1,0 +1,746 @@
+{
+  "id": "goal-owner-tracks-its-goal",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "goals",
+    "shows": "Goals, track-and-measure: the person asks the Space's conversation for a goal; its agent creates a standing root Task for it; that Task tracks the goal from a baseline and records two readings; the plugin's data holds the open goal, its owner and both readings, its view lists the goal as one table row linking to its page, and the page shows the statement, the current value, a chart and a table of both readings and a reference to its owning Task, and outer goal ls lists it open; every Attempt ran in the sandbox"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "gt-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            },
+            "main": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-submit",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "gt-submit",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Make fewer flaky tests a goal. [gt-ask]"
+                }
+              ]
+            },
+            "requestedAt": "2026-12-14T12:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "/rootId",
+      "assert": [
+        {
+          "pointer": "/rootId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-conv-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gt-ask]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-submit"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gt-create-owner",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gt-conv-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "key": "gt-owner-root",
+                "roots": true,
+                "nodes": [
+                  {
+                    "key": "gt-owner",
+                    "title": "Fewer flaky tests",
+                    "goal": {
+                      "statement": "Own the goal of fewer flaky tests: measure it, track it and work toward it. [gt-owner]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed",
+                    "standing": true
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-conv-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gt-ask]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-submit"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gt-conv-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gt-conv-told"
+        },
+        "actions": [
+          {
+            "say": "Started the goal's own Task."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.list",
+        "input": {
+          "query": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Fewer flaky tests"
+        }
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/standing",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/0/lineage/0/rootRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-submit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-owner-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gt-owner]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gt-owner-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/task/rootTaskId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-track",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gt-owner-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const text = (value) => typeof value === 'string' ? value : JSON.stringify(value); const goalOf = (value) => { const found = text(value).match(/goal-[0-9a-f]{12}/); return found === null ? 'none' : found[0] }; const out = []; let id = 'none'; try { id = goalOf(await tools.goals.goal_track({ statement: 'Cut flaky test failures to five a week', kind: 'ongoing', metric: 'flaky failures per week', method: 'CI reruns that pass on retry over the last 7 days', baseline: 40, unit: 'failures' })); out.push('gt-tracked ' + id) } catch (error) { out.push('gt-track-refused ' + String(error && error.message)) } for (const [n, value] of [[1, 36], [2, 31]]) { try { await tools.goals.goal_measure({ goal: id, value, note: 'week ' + n }); out.push('gt-measured-' + n) } catch (error) { out.push('gt-measure-refused ' + String(error && error.message)) } } return 'gt-report ' + out.join(' | ') }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-owner-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gt-owner]",
+            "gt-report",
+            "gt-tracked goal-",
+            "gt-measured-1",
+            "gt-measured-2"
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gt-notes",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaceFolders.list",
+        "input": {
+          "query": {
+            "spaceId": {
+              "$binding": "space"
+            }
+          }
+        },
+        "select": "/data/folders",
+        "filter": {
+          "pointer": "/mentionHandle",
+          "equals": "plugin-goals-notes"
+        }
+      },
+      "retain": "/0/folderId",
+      "assert": [
+        {
+          "pointer": "/0/folderId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gt-index",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "index.json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/open",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/open/0/owner",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/open/0/state",
+          "expect": {
+            "equals": "open"
+          }
+        },
+        {
+          "pointer": "/open/0/statement",
+          "expect": {
+            "equals": "Cut flaky test failures to five a week"
+          }
+        }
+      ],
+      "retain": "/open/0/id"
+    },
+    {
+      "id": "gt-goal",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "goals/",
+            {
+              "$binding": "gt-index"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/owner",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "ongoing"
+          }
+        },
+        {
+          "pointer": "/baseline/value",
+          "expect": {
+            "equals": 40
+          }
+        },
+        {
+          "pointer": "/latest/value",
+          "expect": {
+            "equals": 31
+          }
+        },
+        {
+          "pointer": "/readings/count",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/target",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/readings/months/0"
+    },
+    {
+      "id": "gt-readings",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "readings/",
+            {
+              "$binding": "gt-index"
+            },
+            "/",
+            {
+              "$binding": "gt-goal"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/0/value",
+          "expect": {
+            "equals": 36
+          }
+        },
+        {
+          "pointer": "/1/value",
+          "expect": {
+            "equals": 31
+          }
+        },
+        {
+          "pointer": "/1/by",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        }
+      ],
+      "retain": "/1/value"
+    },
+    {
+      "id": "gt-view",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "view.json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/protocol/id",
+          "expect": {
+            "equals": "outer.ui-document"
+          }
+        },
+        {
+          "pointer": "/root/kind",
+          "expect": {
+            "equals": "metric_table"
+          }
+        },
+        {
+          "pointer": "/root/children",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/root/children/0/kind",
+          "expect": {
+            "equals": "page_link"
+          }
+        },
+        {
+          "pointer": "/root/children/0/page",
+          "expect": {
+            "equals": {
+              "$binding": "gt-index"
+            }
+          }
+        },
+        {
+          "pointer": "/root/children/0/children/0/label",
+          "expect": {
+            "equals": "Cut flaky test failures to five a week"
+          }
+        },
+        {
+          "pointer": "/root/children/0/children/0/value",
+          "expect": {
+            "equals": 31
+          }
+        },
+        {
+          "pointer": "/root/children/0/children/0/detail",
+          "expect": {
+            "equals": "—"
+          }
+        }
+      ],
+      "retain": "/revision"
+    },
+    {
+      "id": "gt-page",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.pluginViews.pages.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "pluginId": "goals",
+            "pageId": {
+              "$binding": "gt-index"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/pluginId",
+          "expect": {
+            "equals": "goals"
+          }
+        },
+        {
+          "pointer": "/pageId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-index"
+            }
+          }
+        },
+        {
+          "pointer": "/document/title",
+          "expect": {
+            "equals": "Cut flaky test failures to five a week"
+          }
+        },
+        {
+          "pointer": "/document/root/kind",
+          "expect": {
+            "equals": "split"
+          }
+        },
+        {
+          "pointer": "/document/root/main/0/value",
+          "expect": {
+            "equals": 31
+          }
+        },
+        {
+          "pointer": "/document/root/main/1/kind",
+          "expect": {
+            "equals": "line_chart"
+          }
+        },
+        {
+          "pointer": "/document/root/main/1/points",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/document/root/main/2/children/0/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/document/root/main/3/kind",
+          "expect": {
+            "equals": "table"
+          }
+        },
+        {
+          "pointer": "/document/root/main/3/rows",
+          "expect": {
+            "length": 2
+          }
+        },
+        {
+          "pointer": "/document/root/aside/0/entries/0/value",
+          "expect": {
+            "equals": "Ongoing"
+          }
+        },
+        {
+          "pointer": "/document/root/aside/0/entries/2/value",
+          "expect": {
+            "equals": "None"
+          }
+        }
+      ],
+      "retain": "/digest"
+    },
+    {
+      "id": "gt-ls",
+      "operation": "env.outer",
+      "input": {
+        "args": ["goal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "Cut flaky test failures to five a week"
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "[open, ongoing, 31 failures of target none"
+          }
+        }
+      ]
+    }
+  ]
+}

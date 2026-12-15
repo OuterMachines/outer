@@ -47,6 +47,26 @@ const removedWithoutOutwardEffects = (
     ? value.filter((field) => field !== "outwardEffects" && field !== "reach")
     : value
 
+const decodeBudgets = Schema.decodeUnknownOption(GatewayRecordSchema)
+
+const changesWithoutUsdBudget = (
+  value: GatewayUnknownValue,
+): GatewayUnknownValue =>
+  Option.match(decodeTaskChanges(value), {
+    onNone: () => value,
+    onSome: (changed) =>
+      Option.match(decodeBudgets(changed["budgets"]), {
+        onNone: () => value,
+        onSome: (budgets) =>
+          "usd" in budgets
+            ? encodeTaskChanges({
+                ...changed,
+                budgets: Struct.omit(budgets, ["usd"]),
+              })
+            : value,
+      }),
+  })
+
 const unchanged = (value: GatewayUnknownValue): GatewayUnknownValue => value
 
 export const JOURNAL_RULES: ReadonlyArray<ContractRule> = [
@@ -109,6 +129,17 @@ export const JOURNAL_RULES: ReadonlyArray<ContractRule> = [
       kind: "transform",
       upgrade: removedWithoutOutwardEffects,
       downgrade: unchanged,
+    },
+  }),
+  contractRule({
+    id: "task-updated-v6-budgets-take-a-usd-limit",
+    message: "journal:task.updated.v6",
+    direction: "request",
+    pointer: "/changed",
+    change: {
+      kind: "transform",
+      upgrade: unchanged,
+      downgrade: changesWithoutUsdBudget,
     },
   }),
 ]

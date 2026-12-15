@@ -253,7 +253,7 @@ const TaskWebhookRotatedSchema = Schema.Struct({
   trigger: Schema.NonEmptyString,
   requestId: Schema.NonEmptyString,
 })
-const TASK_UPDATED_VERSION = 5
+const TASK_UPDATED_VERSION = 6
 const TaskRevisedSchema = Schema.Struct({
   ...TaskReleaseSchema.fields,
   status: TaskRowStatusSchema,

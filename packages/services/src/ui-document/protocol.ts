@@ -1,4 +1,5 @@
 import { GatewayContentAddressSchema } from "@outer/gate/contracts/common"
+import { SPACE_VIEW_PAGE_ID_PATTERN } from "@outer/gate/contracts/space-rules"
 import type { PlatformError } from "effect/PlatformError"
 import { Effect, Schema } from "effect"
 import {
@@ -25,6 +26,8 @@ export const UI_DOCUMENT_CEILINGS = Object.freeze({
   maximumLayoutChildren: 64,
   maximumTableColumns: 16,
   maximumTableRows: 128,
+  maximumChartPoints: 512,
+  maximumChartUnitBytes: 32,
   maximumMediaReferences: 32,
   maximumActions: 64,
   maximumUpdatesPerBatch: 8,
@@ -46,6 +49,20 @@ const IdentifierSchema = Schema.Trim.check(
   Schema.isMaxLength(160),
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
 )
+export const UiDocumentIdentifierSchema = IdentifierSchema
+export const UiDocumentInstantSchema = Schema.String.check(
+  Schema.isMaxLength(64),
+  Schema.makeFilter((at) =>
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/u.test(
+      at,
+    ) && Number.isFinite(Date.parse(at))
+      ? undefined
+      : "UI-document times are ISO 8601 instants with a date, a time and an offset.",
+  ),
+).annotate({
+  description:
+    "An instant the viewer's app shows as a date in its own locale and time zone.",
+})
 const TextSchema = Schema.String.check(
   Schema.makeFilter((value) =>
     textEncoder.encode(value).byteLength <=
@@ -131,6 +148,46 @@ export type UiDocumentNode =
       readonly nodeId: string
       readonly columns: 1 | 2 | 3 | 4
       readonly children: ReadonlyArray<UiDocumentNode>
+    }
+  | {
+      readonly kind: "card"
+      readonly nodeId: string
+      readonly title?: string
+      readonly badge?: string
+      readonly children: ReadonlyArray<UiDocumentNode>
+    }
+  | {
+      readonly kind: "metric"
+      readonly nodeId: string
+      readonly label: string
+      readonly value: number
+      readonly unit?: string
+      readonly detail?: string
+      readonly change?: string
+      readonly note?: string
+      readonly noteAt?: string
+      readonly range?: UiDocumentMetricRange
+      readonly layout?: "figure" | "row"
+    }
+  | {
+      readonly kind: "metric_table"
+      readonly nodeId: string
+      readonly caption: string
+      readonly columns: UiDocumentMetricColumns
+      readonly children: ReadonlyArray<UiDocumentNode>
+    }
+  | {
+      readonly kind: "page_link"
+      readonly nodeId: string
+      readonly page: string
+      readonly accessibleName: string
+      readonly children: ReadonlyArray<UiDocumentNode>
+    }
+  | {
+      readonly kind: "split"
+      readonly nodeId: string
+      readonly main: ReadonlyArray<UiDocumentNode>
+      readonly aside: ReadonlyArray<UiDocumentNode>
     }
   | { readonly kind: "divider"; readonly nodeId: string }
   | {
@@ -231,6 +288,42 @@ export type UiDocumentNode =
       readonly disabled?: boolean
       readonly tone?: "default" | "primary" | "danger"
     }
+  | {
+      readonly kind: "line_chart"
+      readonly nodeId: string
+      readonly label: string
+      readonly points: ReadonlyArray<UiDocumentChartPoint>
+      readonly target?: number
+      readonly unit?: string
+      readonly headline?: "latest" | "none"
+    }
+  | {
+      readonly kind: "task_reference"
+      readonly nodeId: string
+      readonly taskId: string
+      readonly label?: string
+    }
+
+export type UiDocumentMetricColumns = {
+  readonly label: string
+  readonly range: string
+  readonly value: string
+  readonly detail: string
+  readonly change: string
+  readonly note: string
+}
+
+export type UiDocumentMetricRange = {
+  readonly from: number
+  readonly to: number
+  readonly fromLabel: string
+  readonly toLabel: string
+}
+
+export type UiDocumentChartPoint = {
+  readonly at: string
+  readonly value: number
+}
 
 export type UiDocumentRichTextRun =
   | { readonly kind: "text"; readonly text: string }
@@ -251,21 +344,38 @@ export type UiDocumentTableColumn = {
   readonly align?: "start" | "center" | "end"
 }
 
-export type UiDocumentTableCell = {
-  readonly columnKey: string
-  readonly text: string
-}
+export type UiDocumentTableCell =
+  | {
+      readonly columnKey: string
+      readonly text: string
+      readonly taskId?: string
+    }
+  | {
+      readonly columnKey: string
+      readonly at: string
+    }
 
 export type UiDocumentTableRow = {
   readonly rowId: string
   readonly cells: ReadonlyArray<UiDocumentTableCell>
 }
 
-export type UiDocumentKeyValueEntry = {
-  readonly key: string
-  readonly label: string
-  readonly value: string
-}
+export type UiDocumentKeyValueEntry =
+  | {
+      readonly key: string
+      readonly label: string
+      readonly value: string
+    }
+  | {
+      readonly key: string
+      readonly label: string
+      readonly at: string
+    }
+  | {
+      readonly key: string
+      readonly label: string
+      readonly taskBudget: string
+    }
 
 export type UiDocumentFormField =
   | {
@@ -336,10 +446,24 @@ const UiDocumentTableColumnSchema: Schema.Codec<UiDocumentTableColumn> =
   })
 
 const UiDocumentTableCellSchema: Schema.Codec<UiDocumentTableCell> =
-  Schema.Struct({
-    columnKey: IdentifierSchema,
-    text: TextSchema,
-  })
+  Schema.Union([
+    Schema.Struct({
+      columnKey: IdentifierSchema,
+      text: TextSchema,
+      taskId: Schema.optional(IdentifierSchema),
+    }),
+    Schema.Struct({
+      columnKey: IdentifierSchema,
+      at: UiDocumentInstantSchema,
+    }),
+  ])
+
+export const UiDocumentPageIdSchema = Schema.String.check(
+  Schema.isPattern(SPACE_VIEW_PAGE_ID_PATTERN),
+).annotate({
+  description:
+    "A page of the same view: 1 to 64 lowercase letters, digits and hyphens, starting with a letter or digit.",
+})
 
 const UiDocumentTableRowSchema: Schema.Codec<UiDocumentTableRow> =
   Schema.Struct({
@@ -351,10 +475,37 @@ const UiDocumentTableRowSchema: Schema.Codec<UiDocumentTableRow> =
   })
 
 const UiDocumentKeyValueEntrySchema: Schema.Codec<UiDocumentKeyValueEntry> =
+  Schema.Union([
+    Schema.Struct({
+      key: IdentifierSchema,
+      label: NonEmptyTextSchema,
+      value: TextSchema,
+    }),
+    Schema.Struct({
+      key: IdentifierSchema,
+      label: NonEmptyTextSchema,
+      at: UiDocumentInstantSchema,
+    }),
+    Schema.Struct({
+      key: IdentifierSchema,
+      label: NonEmptyTextSchema,
+      taskBudget: IdentifierSchema,
+    }),
+  ])
+
+const UiDocumentChartPointSchema: Schema.Codec<UiDocumentChartPoint> =
   Schema.Struct({
-    key: IdentifierSchema,
-    label: NonEmptyTextSchema,
-    value: TextSchema,
+    at: Schema.String.check(
+      Schema.isMaxLength(64),
+      Schema.makeFilter((at) =>
+        /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/u.test(
+          at,
+        ) && Number.isFinite(Date.parse(at))
+          ? undefined
+          : "UI-document chart points are timed with an ISO 8601 date or date and time.",
+      ),
+    ),
+    value: FiniteNumberSchema,
   })
 
 const UiDocumentFormOptionSchema: Schema.Codec<UiDocumentFormOption> =
@@ -477,6 +628,33 @@ export const UiDocumentNodeSchema: Schema.Codec<UiDocumentNode> =
           columns: Schema.Literals([1, 2, 3, 4]),
           children: BoundedChildrenSchema(UiDocumentNodeSchema),
         }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("card"),
+          title: Schema.optional(NonEmptyTextSchema),
+          badge: Schema.optional(NonEmptyTextSchema),
+          children: BoundedChildrenSchema(UiDocumentNodeSchema),
+        }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("metric"),
+          label: NonEmptyTextSchema,
+          value: FiniteNumberSchema,
+          unit: Schema.optional(NonEmptyTextSchema),
+          detail: Schema.optional(NonEmptyTextSchema),
+          change: Schema.optional(NonEmptyTextSchema),
+          note: Schema.optional(NonEmptyTextSchema),
+          noteAt: Schema.optional(UiDocumentInstantSchema),
+          range: Schema.optional(
+            Schema.Struct({
+              from: FiniteNumberSchema,
+              to: FiniteNumberSchema,
+              fromLabel: NonEmptyTextSchema,
+              toLabel: NonEmptyTextSchema,
+            }),
+          ),
+          layout: Schema.optional(Schema.Literals(["figure", "row"])),
+        }),
         Schema.Struct({ ...NodeBaseFields, kind: Schema.Literal("divider") }),
         Schema.Struct({
           ...NodeBaseFields,
@@ -580,6 +758,61 @@ export const UiDocumentNodeSchema: Schema.Codec<UiDocumentNode> =
             Schema.Literals(["default", "primary", "danger"]),
           ),
         }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("line_chart"),
+          label: NonEmptyTextSchema,
+          points: Schema.Array(UiDocumentChartPointSchema).check(
+            Schema.isMaxLength(UI_DOCUMENT_CEILINGS.maximumChartPoints),
+          ),
+          target: Schema.optional(FiniteNumberSchema),
+          unit: Schema.optional(
+            NonEmptyTextSchema.check(
+              Schema.makeFilter((unit) =>
+                textEncoder.encode(unit).byteLength <=
+                UI_DOCUMENT_CEILINGS.maximumChartUnitBytes
+                  ? undefined
+                  : `UI-document chart units cannot exceed ${UI_DOCUMENT_CEILINGS.maximumChartUnitBytes} UTF-8 bytes.`,
+              ),
+            ),
+          ),
+          headline: Schema.optional(Schema.Literals(["latest", "none"])),
+        }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("metric_table"),
+          caption: NonEmptyTextSchema,
+          columns: Schema.Struct({
+            label: NonEmptyTextSchema,
+            range: NonEmptyTextSchema,
+            value: NonEmptyTextSchema,
+            detail: NonEmptyTextSchema,
+            change: NonEmptyTextSchema,
+            note: NonEmptyTextSchema,
+          }),
+          children: Schema.Array(UiDocumentNodeSchema).check(
+            Schema.isMaxLength(UI_DOCUMENT_CEILINGS.maximumTableRows),
+          ),
+        }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("page_link"),
+          page: UiDocumentPageIdSchema,
+          accessibleName: NonEmptyTextSchema,
+          children: BoundedChildrenSchema(UiDocumentNodeSchema),
+        }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("split"),
+          main: BoundedChildrenSchema(UiDocumentNodeSchema),
+          aside: BoundedChildrenSchema(UiDocumentNodeSchema),
+        }),
+        Schema.Struct({
+          ...NodeBaseFields,
+          kind: Schema.Literal("task_reference"),
+          taskId: IdentifierSchema,
+          label: Schema.optional(NonEmptyTextSchema),
+        }),
       ]) as Schema.Codec<UiDocumentNode>,
   )
 
@@ -599,6 +832,8 @@ export const UiDocumentSchema = Schema.Struct({
   ),
   actionManifestFingerprint: GatewayContentAddressSchema,
   visibilityBasisFingerprint: GatewayContentAddressSchema,
+  title: Schema.optional(NonEmptyTextSchema),
+  talkTo: Schema.optional(IdentifierSchema),
   root: UiDocumentNodeSchema,
 }).check(
   Schema.makeFilter((document) => uiDocumentBoundsIssue(document)),
@@ -1073,9 +1308,14 @@ function nodeChildren(node: UiDocumentNode): ReadonlyArray<UiDocumentNode> {
   return node.kind === "stack" ||
     node.kind === "row" ||
     node.kind === "group" ||
-    node.kind === "grid"
+    node.kind === "grid" ||
+    node.kind === "card" ||
+    node.kind === "metric_table" ||
+    node.kind === "page_link"
     ? node.children
-    : []
+    : node.kind === "split"
+      ? [...node.main, ...node.aside]
+      : []
 }
 
 function nodeTextValues(node: UiDocumentNode): ReadonlyArray<string> {
@@ -1103,10 +1343,14 @@ function nodeTextValues(node: UiDocumentNode): ReadonlyArray<string> {
       return [
         node.caption,
         ...node.columns.map((column) => column.label),
-        ...node.rows.flatMap((row) => row.cells.map((cell) => cell.text)),
+        ...node.rows.flatMap((row) =>
+          row.cells.flatMap((cell) => ("text" in cell ? [cell.text] : [])),
+        ),
       ]
     case "key_value":
-      return node.entries.flatMap((entry) => [entry.label, entry.value])
+      return node.entries.flatMap((entry) =>
+        "value" in entry ? [entry.label, entry.value] : [entry.label],
+      )
     case "image":
       return [node.accessibleName]
     case "artifact_link":
@@ -1126,11 +1370,36 @@ function nodeTextValues(node: UiDocumentNode): ReadonlyArray<string> {
     case "button":
     case "action_link":
       return [node.accessibleName, node.label]
+    case "line_chart":
+      return [node.label, ...(node.unit === undefined ? [] : [node.unit])]
+    case "task_reference":
+      return node.label === undefined ? [] : [node.label]
     case "group":
       return [node.label]
+    case "card":
+      return [
+        ...(node.title === undefined ? [] : [node.title]),
+        ...(node.badge === undefined ? [] : [node.badge]),
+      ]
+    case "metric":
+      return [
+        node.label,
+        ...(node.unit === undefined ? [] : [node.unit]),
+        ...(node.detail === undefined ? [] : [node.detail]),
+        ...(node.change === undefined ? [] : [node.change]),
+        ...(node.note === undefined ? [] : [node.note]),
+        ...(node.range === undefined
+          ? []
+          : [node.range.fromLabel, node.range.toLabel]),
+      ]
+    case "metric_table":
+      return [node.caption, ...Object.values(node.columns)]
+    case "page_link":
+      return [node.accessibleName]
     case "stack":
     case "row":
     case "grid":
+    case "split":
     case "divider":
       return []
   }
@@ -1221,6 +1490,30 @@ function uiDocumentStructuralIssue(document: {
           return `Table ${node.nodeId} rows must contain unique declared column keys.`
         }
       }
+    }
+    if (node.kind === "metric_table") {
+      const row = (child: UiDocumentNode) =>
+        child.kind === "metric" && child.layout === "row"
+      if (
+        node.children.some(
+          (child) =>
+            !row(child) &&
+            !(
+              child.kind === "page_link" &&
+              child.children.length === 1 &&
+              child.children.every(row)
+            ),
+        )
+      ) {
+        return `Metric table ${node.nodeId} rows are row metrics, each alone or inside a page link.`
+      }
+    }
+    if (
+      node.kind === "metric" &&
+      node.note !== undefined &&
+      node.noteAt !== undefined
+    ) {
+      return `Metric ${node.nodeId} carries a note or a noteAt, not both.`
     }
     if (node.kind === "form") {
       const issue = uiDocumentFormFieldsIssue(node.fields)

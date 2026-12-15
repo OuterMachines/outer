@@ -9,7 +9,7 @@
   ],
   "artifacts": {
     "suite": "spending-budget",
-    "shows": "On an API key, with a daily spending budget of 500,000 micro-dollars: a turn that costs more finishes and fills the budget, and the next Task's model call is refused before any call is issued, so that Task ends failed. What its summary says is the harness's own rendering of the refusal, named in its harness.json"
+    "shows": "On an API key, with a daily spending budget of 500,000 micro-dollars: a turn that costs more finishes and fills the budget, and the next Task's model call is refused before any call is issued, so that Task ends failed. Its summary is the refusal's own sentence and its failure class is budget_exhausted, on every harness"
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -277,10 +277,13 @@
         {
           "pointer": "/settlement/terminalOutcome/summary",
           "expect": {
-            "contains": {
-              "$binding": "harness",
-              "pointer": "/pricing/refusalReads"
-            }
+            "contains": "Today's spending budget (500000 micro-dollars) is used up"
+          }
+        },
+        {
+          "pointer": "/settlement/failureClass",
+          "expect": {
+            "equals": "budget_exhausted"
           }
         }
       ]

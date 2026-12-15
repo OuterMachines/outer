@@ -2,6 +2,7 @@ import { automaticChild } from "#outer/task/core/agent-child"
 import { forgetSpaceTasks } from "#outer/task/short-id"
 import { TaskHolders } from "#outer/lead/task-holders"
 import { inheritTaskBudgets } from "#outer/task/resources/task-budgets"
+import { TASK_BUDGET_CREATORS_KEY } from "#outer/database/task-tree-budget-schema"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { isAccountSpaceId } from "@outer/gate/contracts/space-rules"
 import { shellTaskRunOff } from "#outer/spaces/callable-admission"
@@ -1601,26 +1602,55 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
                         : [decoded.task.returnTo.taskId]),
                     ]),
                   ]
+                  const callingTask =
+                    openedUnder !== undefined &&
+                    decoded.sender.kind === "task" &&
+                    decoded.sender.taskId === openedUnder
+                      ? decoded.sender
+                      : undefined
+                  const budgetCreatorTaskIds = new Set([
+                    ...creatorTaskIds,
+                    ...(callingTask === undefined ? [] : [callingTask.taskId]),
+                  ])
                   let admittedBudgets = decoded.task.budgets
+                  const budgetCreatorIds: Array<string> = []
                   const creatorTools: Array<{
                     readonly taskId: string
                     readonly tools: ReadonlyArray<string>
                   }> = []
                   let creatorReplyOnly = false
-                  for (const creatorTaskId of creatorTaskIds) {
+                  for (const creatorTaskId of budgetCreatorTaskIds) {
+                    const createdTools = creatorTaskIds.includes(creatorTaskId)
                     const creatorRow = yield* tx
                       .select()
                       .from(taskRows)
                       .where(eq(taskRows.taskId, creatorTaskId))
                       .get()
-                    if (!creatorRow) continue
+                    if (!creatorRow) {
+                      const sameSpaceCaller =
+                        callingTask?.taskId === creatorTaskId &&
+                        (callingTask.spaceId === undefined ||
+                          callingTask.spaceId === decoded.identity.spaceId)
+                      const returnsHere =
+                        callingTask === undefined &&
+                        decoded.task.returnTo?.taskId === creatorTaskId &&
+                        (decoded.task.returnTo.route?.spaceId ??
+                          decoded.identity.spaceId) === decoded.identity.spaceId
+                      if (sameSpaceCaller || returnsHere)
+                        budgetCreatorIds.push(creatorTaskId)
+                      continue
+                    }
                     const creatorTask = yield* storedTaskOfRow(
                       sqlite,
                       creatorRow,
                     )
-                    admittedBudgets = yield* inheritTaskBudgets({
+                    const inherited = yield* inheritTaskBudgets({
                       requested: admittedBudgets,
                       creator: creatorTask,
+                      parentTaskId: parentTaskIdOf({
+                        lineage: decoded.task.lineage,
+                      }),
+                      spaceId: decoded.identity.spaceId,
                     }).pipe(
                       Effect.provideService(SqliteGatewayDatabase, sqlite),
                       Effect.mapError(
@@ -1631,6 +1661,10 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
                           }),
                       ),
                     )
+                    admittedBudgets = inherited.budgets
+                    if (inherited.linked)
+                      budgetCreatorIds.push(creatorTask.taskId)
+                    if (!createdTools) continue
                     if (creatorTask.tools !== undefined)
                       creatorTools.push({
                         taskId: creatorTask.taskId,
@@ -1701,10 +1735,16 @@ export function makeAdmitSubmissionCommandServiceLayer(options?: {
                       ? { metadata: decoded.metadata }
                       : undefined,
                   )
+                  const {
+                    [TASK_BUDGET_CREATORS_KEY]: _claimedCreators,
+                    ...givenMetadata
+                  } = { ...decoded.task.metadata, ...decoded.metadata }
                   const taskMetadata = {
-                    ...decoded.task.metadata,
-                    ...decoded.metadata,
+                    ...givenMetadata,
                     admitSubmissionCommandKey: key,
+                    ...(budgetCreatorIds.length === 0
+                      ? {}
+                      : { [TASK_BUDGET_CREATORS_KEY]: budgetCreatorIds }),
                   }
                   const rootTitle =
                     (decoded.target.kind === "create_task"

@@ -21,7 +21,10 @@ import { PluginVmSetupManifestSchema } from "@outer/gate/contracts/vm-setup"
 import { PluginComputerSetupSchema } from "@outer/gate/contracts/computer-setup"
 import { PluginPrivateNetworkSchema } from "@outer/gate/contracts/private-network"
 import { PluginNetworkOptionSchema } from "@outer/gate/contracts/network-option"
-import { SpaceDocumentsContributionSchema } from "@outer/gate/contracts/space-rules"
+import {
+  SpaceDocumentsContributionSchema,
+  SpaceViewContributionSchema,
+} from "@outer/gate/contracts/space-rules"
 import { RequestReviewerSchema } from "@outer/gate/contracts/task-external"
 import { ToolCallHookPhaseSchema } from "@outer/gate/contracts/tool-call-hooks"
 import {
@@ -309,6 +312,7 @@ const PluginContributesSchema = Schema.Struct({
   skills: Schema.optional(Schema.Array(PreparedSkillEntrySchema)),
   presentations: Schema.optional(PreparedPresentationContributionSetSchema),
   spaceDocuments: Schema.optional(SpaceDocumentsContributionSchema),
+  spaceView: Schema.optional(SpaceViewContributionSchema),
   remoteMcpServers: Schema.optional(Schema.Array(PluginRemoteMcpServerSchema)),
   accounts: Schema.optional(PluginAccountsDeclarationSchema),
   setup: Schema.optional(PluginSetupContributionSchema),

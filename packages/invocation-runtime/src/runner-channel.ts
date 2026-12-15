@@ -1617,8 +1617,9 @@ export class RunnerTransportService extends EffectContext.Service<
             )
           }
 
-          const forSession = (sessionId: string): RunnerChannelApi =>
-            RunnerChannelService.of({
+          const forSession = (sessionId: string): RunnerChannelApi => {
+            const assistantItemIds = new Set<string>()
+            return RunnerChannelService.of({
               sessionId,
               releaseTurn: () => {
                 const binding = sessionTurns.get(sessionId)
@@ -1676,6 +1677,7 @@ export class RunnerTransportService extends EffectContext.Service<
                   }),
                 ),
               emitClosed: () => {
+                assistantItemIds.clear()
                 sessions.delete(sessionId)
                 sessionOperations
                   .get(sessionId)
@@ -1904,6 +1906,44 @@ export class RunnerTransportService extends EffectContext.Service<
                 )
               },
               emitStreamEvent: async (event) => {
+                if (Predicate.hasProperty(event, "type")) {
+                  if (event.type === "item.started") {
+                    const itemId =
+                      Predicate.hasProperty(event, "itemID") &&
+                      Predicate.isString(event.itemID)
+                        ? event.itemID
+                        : undefined
+                    if (itemId !== undefined) {
+                      if (
+                        Predicate.hasProperty(event, "role") &&
+                        event.role === "assistant"
+                      ) {
+                        assistantItemIds.add(itemId)
+                        if (assistantItemIds.size > 256) {
+                          const oldest = assistantItemIds.values().next().value
+                          if (oldest !== undefined)
+                            assistantItemIds.delete(oldest)
+                        }
+                      } else {
+                        assistantItemIds.delete(itemId)
+                      }
+                    }
+                  } else if (
+                    event.type === "part.block.completed" ||
+                    (event.type === "part.completed" &&
+                      Predicate.hasProperty(event, "final") &&
+                      Predicate.hasProperty(event.final, "type") &&
+                      event.final.type === "text")
+                  ) {
+                    const itemId =
+                      Predicate.hasProperty(event, "itemID") &&
+                      Predicate.isString(event.itemID)
+                        ? event.itemID
+                        : undefined
+                    if (itemId === undefined || !assistantItemIds.has(itemId))
+                      return
+                  }
+                }
                 if (!runnerStreamEventCrossesToHost(event)) return
                 const emit = (streamed: SandboxStreamEvent | Schema.Json) =>
                   emitTurnEvent(
@@ -1956,6 +1996,7 @@ export class RunnerTransportService extends EffectContext.Service<
                 sessionTurns.get(sessionId)?.controller.signal ?? idleSignal,
               cancellationReason: () => sessionTurns.get(sessionId)?.reason,
             })
+          }
 
           return {
             service: RunnerTransportService.of({

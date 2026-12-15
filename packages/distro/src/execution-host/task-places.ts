@@ -1717,6 +1717,7 @@ type RemoteProcess = {
   readonly command: string
   readonly startedAt: number
   readonly toolServer: boolean
+  readonly tracksFolder: boolean
 }
 
 type RemoteSession = {
@@ -2063,6 +2064,13 @@ function contextFolderOf(
     Schema.decodeUnknownOption(ContextFolderSchema)(review?.context),
   )?.folder
   if (fromReview !== undefined) return fromReview
+  if (
+    operation?.kind === "run" ||
+    (operation?.kind === "process.start" &&
+      operation.command !== undefined &&
+      operation.shell !== "bash")
+  )
+    return session.folder
   const placed = placedScriptOfOperation(session, operation)
   if (placed !== undefined) return placed.cwd
   if (operation?.kind !== "mcp.call") return undefined
@@ -2161,6 +2169,12 @@ function folderScript(command: string) {
     `trap 'printf "${FOLDER_TRAILER.replace("\u001e", "\\036")}%s\\036" "$(pwd -P)" >&2' EXIT`,
     command,
   ].join("\n")
+}
+
+function plainFolderScript(command: string) {
+  return ['cd -- "$1" 2>/dev/null || cd -- "$2" || exit 125', command].join(
+    "\n",
+  )
 }
 
 function heldTrailerStart(text: string) {
@@ -10416,6 +10430,7 @@ export const taskPlacesLayer = Layer.effect(
                         ? cwd
                         : yield* keptFolder(session, folderPath)
                     if (
+                      owned?.tracksFolder &&
                       finalCwd !== cwd &&
                       owner === session &&
                       owner.cwdAttemptId === cwdAttemptId
@@ -14840,13 +14855,13 @@ export const taskPlacesLayer = Layer.effect(
                   "/bin/sh",
                   "-c",
                   fed
-                    ? folderScript(operation.command)
-                    : `exec </dev/null\n${folderScript(operation.command)}`,
+                    ? plainFolderScript(operation.command)
+                    : `exec </dev/null\n${plainFolderScript(operation.command)}`,
                   "outer-place",
-                  session.cwd,
+                  session.folder,
                   session.folder,
                 ],
-                session.cwd,
+                session.folder,
                 undefined,
                 null,
                 undefined,
@@ -14854,7 +14869,7 @@ export const taskPlacesLayer = Layer.effect(
                 "collected",
                 null,
                 false,
-                { toolCallId, command: operation.command, tracksFolder: true },
+                { toolCallId, command: operation.command, tracksFolder: false },
                 undefined,
                 session.physical.leavesSandbox === true &&
                   authorizedOutsideSandbox === true
@@ -14899,7 +14914,7 @@ export const taskPlacesLayer = Layer.effect(
                       ),
                     ),
                     ...exit,
-                    folder: session.cwd,
+                    folder: session.folder,
                   }
                 }).pipe(
                   Effect.mapError((cause) =>
@@ -14911,8 +14926,22 @@ export const taskPlacesLayer = Layer.effect(
           }
           case "process.start": {
             const command = operation.command
-            const argv =
+            const tracksFolder =
+              command !== undefined &&
+              operation.shell === "bash" &&
+              operation.judge === undefined
+            const startCwd =
+              command === undefined || operation.shell === "bash"
+                ? session.cwd
+                : session.folder
+            const wrappedCommand =
               command === undefined
+                ? undefined
+                : operation.stderr === "stdout"
+                  ? `{ ${command}\n} 2>&1`
+                  : command
+            const argv =
+              wrappedCommand === undefined
                 ? operation.argv
                 : [
                     "/bin/sh",
@@ -14920,13 +14949,13 @@ export const taskPlacesLayer = Layer.effect(
                     ...(operation.shell === "bash"
                       ? [IN_BASH_WHERE_PRESENT]
                       : []),
-                    `exec </dev/null\n${folderScript(
-                      operation.stderr === "stdout"
-                        ? `{ ${command}\n} 2>&1`
-                        : command,
-                    )}`,
+                    `exec </dev/null\n${
+                      tracksFolder
+                        ? folderScript(wrappedCommand)
+                        : plainFolderScript(wrappedCommand)
+                    }`,
                     "outer-place",
-                    session.cwd,
+                    startCwd,
                     session.folder,
                   ]
             if (argv === undefined || argv.length === 0)
@@ -14942,7 +14971,7 @@ export const taskPlacesLayer = Layer.effect(
               })
             const keep = operation.keep
             if (keep !== undefined) {
-              const keptPath = resolvedIn(session.cwd, keep.path)
+              const keptPath = resolvedIn(startCwd, keep.path)
               if (!inOwnFolder(session, keptPath))
                 return yield* new PlaceFailure({
                   code: "refused",
@@ -14953,7 +14982,7 @@ export const taskPlacesLayer = Layer.effect(
             const placed = yield* startIn(
               session,
               yield* argvIn(session, argv),
-              session.cwd,
+              startCwd,
               operation.environment,
               operation.notice === undefined
                 ? null
@@ -14984,7 +15013,7 @@ export const taskPlacesLayer = Layer.effect(
               operation.toolServer === undefined
                 ? {
                     toolCallId,
-                    tracksFolder: command !== undefined,
+                    tracksFolder,
                     attemptId:
                       session.hostedFor === null ? undefined : from.attemptId,
                     command:
@@ -18160,13 +18189,13 @@ export const taskPlacesLayer = Layer.effect(
                   : Effect.void,
               ),
             )
-            if (answer.kind === "run")
-              session.cwd = yield* keptFolder(session, answer.folder)
             if (answer.kind === "session")
               session.cwd = answer.cwd ?? answer.folder
             if (
               answer.kind === "process.output" &&
-              answer.exit?.cwd !== undefined
+              operation.kind === "process.output" &&
+              answer.exit?.cwd !== undefined &&
+              session.running.get(operation.processId)?.tracksFolder === true
             )
               session.cwd = answer.exit.cwd
             if (answer.kind === "mcp.call") yield* oweSync(session)
@@ -18192,6 +18221,10 @@ export const taskPlacesLayer = Layer.effect(
                   argvCommand((operation.argv ?? []).map(argumentText)),
                 startedAt: yield* Clock.currentTimeMillis,
                 toolServer: operation.toolServer !== undefined,
+                tracksFolder:
+                  operation.command !== undefined &&
+                  operation.shell === "bash" &&
+                  operation.judge === undefined,
               })
             if (
               (answer.kind === "process.output" ||

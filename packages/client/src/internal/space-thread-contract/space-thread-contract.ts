@@ -27,6 +27,7 @@ import { SpaceSpeakerIdentitySchema } from "@outer/gate/contracts/spaces"
 import { OuterNameSchema } from "@outer/gate/contracts/addresses"
 import { SpaceSharedRoomSummarySchema } from "@outer/gate/contracts/shared-spaces"
 import { ServedPortRefSchema } from "@outer/gate/contracts/served-port"
+import { SpaceViewIconSchema } from "@outer/gate/contracts/space-rules"
 import { Schema, type Types } from "effect"
 import { SpaceSubtreeCommandKindSchema } from "@outer/gate/contracts/space-subtree-command"
 import {
@@ -207,10 +208,20 @@ const SpaceThreadTaskLinkSchema = Schema.Struct({
 })
 export type SpaceThreadTaskLink = typeof SpaceThreadTaskLinkSchema.Type
 
+const SpaceThreadTaskBudgetSchema = Schema.Struct({
+  meter: Schema.Literals(["tokens", "turns", "time", "usd"]),
+  period: Schema.Literals(["total", "month"]),
+  limit: Schema.Number,
+  spent: Schema.Number,
+  left: Schema.Number,
+})
+export type SpaceThreadTaskBudget = typeof SpaceThreadTaskBudgetSchema.Type
 export const SpaceThreadCitationSchema = Schema.Struct({
   ...SpaceThreadTaskLinkSchema.fields,
   status: Schema.optional(SpaceThreadTaskStatusSchema),
   attemptIds: Schema.optional(Schema.Array(NonEmptyString)),
+  budget: Schema.optional(Schema.Array(SpaceThreadTaskBudgetSchema)),
+  budgetPaused: Schema.optional(Schema.Literal(true)),
 })
 export type SpaceThreadCitation = typeof SpaceThreadCitationSchema.Type
 
@@ -270,6 +281,45 @@ export const SpaceThreadDocumentsSchema = Schema.Struct({
   people: Schema.Array(SpaceThreadDocumentPersonSchema),
 })
 export type SpaceThreadDocuments = typeof SpaceThreadDocumentsSchema.Type
+
+const SpaceThreadPluginViewSchema = Schema.Struct({
+  pluginId: NonEmptyString,
+  label: NonEmptyString,
+  icon: SpaceViewIconSchema,
+  description: Schema.optional(NonEmptyString),
+  digest: NonEmptyString,
+  document: Schema.Json,
+  tasks: Schema.Array(SpaceThreadCitationSchema),
+})
+export type SpaceThreadPluginView = typeof SpaceThreadPluginViewSchema.Type
+
+export const SpaceThreadPluginViewsSchema = Schema.Struct({
+  space: NonEmptyString,
+  views: Schema.Array(SpaceThreadPluginViewSchema),
+})
+export type SpaceThreadPluginViews = typeof SpaceThreadPluginViewsSchema.Type
+
+export const SpaceThreadPluginViewPageSchema = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("shown"),
+    space: NonEmptyString,
+    pluginId: NonEmptyString,
+    pageId: NonEmptyString,
+    label: NonEmptyString,
+    digest: NonEmptyString,
+    document: Schema.Json,
+    tasks: Schema.Array(SpaceThreadCitationSchema),
+    talkTo: Schema.optional(NonEmptyString),
+  }),
+  Schema.Struct({
+    state: Schema.Literals(["page_missing", "view_missing"]),
+    space: NonEmptyString,
+    pluginId: NonEmptyString,
+    pageId: NonEmptyString,
+  }),
+])
+export type SpaceThreadPluginViewPage =
+  typeof SpaceThreadPluginViewPageSchema.Type
 
 const SpaceThreadDelegationCommandSchema = SpaceSubtreeCommandKindSchema
 

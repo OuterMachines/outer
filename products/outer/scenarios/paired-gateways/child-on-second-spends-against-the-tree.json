@@ -1,0 +1,772 @@
+{
+  "id": "child-on-second-spends-against-the-tree",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways",
+    "shows": "A parent on first with a 1000-token limit creates a child placed in second's sandbox; the child's turn spends past what the tree has left, its Attempt ends without failing, and the parent waits on a card; second reads the parent's limit as used up; a Task created through second under the parent does not start; when the person raises the limit on first, second reads the new limit, the later Task starts and the child carries on"
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "steps": [
+    {
+      "id": "pb-second-offers-arrive",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 25000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pb-parent",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "pb-parent",
+                "goal": {
+                  "statement": "pb parent on first hands work to second.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                },
+                "budgets": {
+                  "tokens": 1000
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-parent"
+        },
+        "match": {
+          "messageIncludes": ["pb parent on first hands work to second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-creates",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pb-parent-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "remote",
+                    "goal": {
+                      "statement": "pb child runs on second.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        {
+                          "$binding": "paired-second-computer"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-parent"
+        },
+        "match": {
+          "messageIncludes": ["pb parent on first hands work to second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-depends",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pb-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pb-parent-after-create"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "Waiting for the remote child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "messageIncludes": ["pb child runs on second."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "pb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-child-spends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pb-child-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 900,
+              "output": 200
+            }
+          },
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { return 1 }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-child-paused",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "pb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "attemptId": {
+          "$binding": "pb-child-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pb-parent"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/resolutions/0/label",
+          "expect": {
+            "equals": "Raise to 2,130 tokens"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-second-sees-spent",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pb-parent"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/budgetUse/0/left",
+        "expect": {
+          "equals": 0
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [404]
+      },
+      "retain": "/budgetUse",
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 1000
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/left",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "pb-later",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "pb-later",
+            "parent": {
+              "$binding": "pb-parent"
+            },
+            "trees": [
+              {
+                "key": "pb-later",
+                "goal": {
+                  "statement": "pb later part on second.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "pb-later-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-later"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 10000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-later-not-started",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "pb-later"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "pb-raise",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "pb-parent"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "pb-card"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-second-sees-raise",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "pb-parent"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/budgetUse/0/limit",
+        "expect": {
+          "equals": 2130
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/budgetUse",
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/left",
+          "expect": {
+            "equals": 1000
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "pb-later-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-later"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-later-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pb-later-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "pb later done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-child-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-child-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pb-child-resumed"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "pb child done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "pb-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "pb-parent-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "pb-parent-woken"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "pb parent done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ],
+  "setup": "paired-gateways/prepare-space"
+}

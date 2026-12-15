@@ -1,4 +1,5 @@
 import {
+  PROGRAM_ERROR_DIAGNOSTIC,
   PROGRAM_FAILED_DIAGNOSTIC,
   PROGRAM_REFUSED_DIAGNOSTIC,
   PROGRAM_SAID_DIAGNOSTIC,
@@ -57,6 +58,14 @@ function clipped(text: string) {
     : `${text.slice(0, PROGRAM_SAID_CHARACTERS - 1)}…`
 }
 
+const PROGRAMS_OWN_ERRORS: ReadonlySet<string> = new Set([
+  "script_error",
+  "parse_error",
+  "unsupported_syntax",
+  "invalid_data_value",
+  "unknown_tool",
+])
+
 export function failedProgramDiagnostics(
   metadata: AttemptProviderResult["metadata"],
 ): ReadonlyArray<SettlementDiagnostic> {
@@ -68,6 +77,10 @@ export function failedProgramDiagnostics(
   const decided =
     failure?.code === INTERRUPTED_CALL_CODE ||
     (failure?.kind === DECIDED_CALL.kind && failure.code === REFUSED_CALL.code)
+  const error =
+    failure !== undefined && PROGRAMS_OWN_ERRORS.has(failure.kind)
+      ? failure.message
+      : undefined
   const said = (
     failure === undefined
       ? (ran.body ?? "")
@@ -83,6 +96,9 @@ export function failedProgramDiagnostics(
           PROGRAM_FAILED_DIAGNOSTIC,
           failure?.code ?? "TOOL_PROGRAM_DISPATCH_FAILED",
         ),
+    ...(error === undefined
+      ? []
+      : [settlementDiagnostic(PROGRAM_ERROR_DIAGNOSTIC, clipped(error))]),
     ...(said === ""
       ? []
       : [settlementDiagnostic(PROGRAM_SAID_DIAGNOSTIC, clipped(said))]),

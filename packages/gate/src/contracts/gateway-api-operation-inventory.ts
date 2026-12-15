@@ -321,6 +321,9 @@ export const GATEWAY_API_OPERATION_IDS = [
   "spaces.model",
   "spaces.personalTree.get",
   "spaces.pluginUsage",
+  "spaces.pluginViews.get",
+  "spaces.pluginViews.list",
+  "spaces.pluginViews.pages.get",
   "spaces.retention.deleteSpace",
   "spaces.retention.deletionPreview",
   "spaces.retention.status",
@@ -4919,6 +4922,54 @@ export const GATEWAY_API_OPERATION_INVENTORY = [
     response: {
       kind: "component",
       component: "PluginSpaceUsageResult",
+    },
+  },
+  {
+    operationId: "spaces.pluginViews.get",
+    method: "GET",
+    path: "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}",
+    pathParameters: ["spaceSlug", "pluginId"],
+    family: "spaces",
+    consequenceClass: "read",
+    receipt: "none",
+    request: {
+      kind: "none",
+    },
+    response: {
+      kind: "component",
+      component: "InternalSpacePluginViewResponse",
+    },
+  },
+  {
+    operationId: "spaces.pluginViews.list",
+    method: "GET",
+    path: "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views",
+    pathParameters: ["spaceSlug"],
+    family: "spaces",
+    consequenceClass: "read",
+    receipt: "none",
+    request: {
+      kind: "none",
+    },
+    response: {
+      kind: "component",
+      component: "InternalSpacePluginViewsResponse",
+    },
+  },
+  {
+    operationId: "spaces.pluginViews.pages.get",
+    method: "GET",
+    path: "/gateway/v1/internal/users/me/spaces/{spaceSlug}/plugin-views/{pluginId}/pages/{pageId}",
+    pathParameters: ["spaceSlug", "pluginId", "pageId"],
+    family: "spaces",
+    consequenceClass: "read",
+    receipt: "none",
+    request: {
+      kind: "none",
+    },
+    response: {
+      kind: "component",
+      component: "InternalSpacePluginViewPageResponse",
     },
   },
   {

@@ -1079,6 +1079,30 @@
       "pattern": "\\S",
       "description": "The role and the job beyond the goal, such as \"You are a security reviewer; look for…\". Given as harness instructions after the shared Space instructions, separately from the Task's goal and conversation messages. A change refreshes the Task's session. They grant nothing, and a child does not inherit them."
     },
+    "TaskUsdBudget": {
+      "type": "object",
+      "properties": {
+        "usdMicros": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "period": {
+          "type": "string",
+          "enum": [
+            "total",
+            "month"
+          ],
+          "description": "total counts every dollar the tree ever spent; month counts the calendar month in the person's time zone and starts again at the next."
+        }
+      },
+      "required": [
+        "usdMicros",
+        "period"
+      ],
+      "additionalProperties": true,
+      "description": "A dollar limit on model and VM spending by this Task and every Task below it."
+    },
     "TaskBudgets": {
       "type": "object",
       "properties": {
@@ -1096,10 +1120,13 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "usd": {
+          "$ref": "#/components/schemas/TaskUsdBudget"
         }
       },
       "additionalProperties": true,
-      "description": "Optional Task limits. Children inherit their creator's remaining limits and can narrow them. Unset limits are uncapped except for the person's configured daily budgets."
+      "description": "Optional Task limits. Each covers this Task and every Task below it, to any depth and on any of the person's computers. A child's own limit is a narrower cap inside its creator's, never wider than what the creator's tree has left. When a limit is used up the tree pauses and the person is asked to add budget. Unset limits are uncapped except for the person's configured daily budgets."
     },
     "TaskWake": {
       "type": "string",
@@ -2430,7 +2457,8 @@
             "infrastructure_failure",
             "gate_failed",
             "start_failed",
-            "unsafe"
+            "unsafe",
+            "program_failed"
           ]
         },
         "executorClass": {

@@ -94,11 +94,14 @@ interface Params {
   query: Record<string, unknown>
 }
 
-const isEmptyPlainRecord = (value: unknown) =>
-  value !== null &&
-  typeof value === "object" &&
-  Object.getPrototypeOf(value) === Object.prototype &&
-  !Object.keys(value).length
+const isEmptyPlainRecord = (value: unknown) => {
+  if (value === null || typeof value !== "object") return false
+  const prototype = Object.getPrototypeOf(value)
+  return (
+    (prototype === Object.prototype || prototype === null) &&
+    !Object.keys(value).length
+  )
+}
 
 const stripEmptySlots = (params: Params) => {
   for (const [slot, value] of Object.entries(params)) {
@@ -113,10 +116,10 @@ export const buildClientParams = (
   fields: FieldsConfig,
 ) => {
   const params: Params = {
-    body: {},
-    headers: {},
-    path: {},
-    query: {},
+    body: Object.create(null),
+    headers: Object.create(null),
+    path: Object.create(null),
+    query: Object.create(null),
   }
 
   const map = buildKeyMap(fields)

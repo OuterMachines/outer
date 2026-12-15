@@ -1,0 +1,430 @@
+{
+  "id": "target-set-then-goal-closed-empties-the-view",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "child-inherits-the-goal-and-only-reads-it has ended the goal Task's child done"
+  ],
+  "artifacts": {
+    "suite": "goals",
+    "shows": "Goals, target-and-close: woken by its child's result, the goal's Task sets a target and closes the goal as met; the plugin's data keeps the goal, its target change and its readings, with no open goal left; the view has no nodes and the goal's page is gone; outer goal ls lists nothing open and --all lists it met; the Task stays open and idle in the sandbox"
+  },
+  "requires": [
+    "space",
+    "harness",
+    "gt-owner",
+    "gt-notes",
+    "gt-index",
+    "gt-goal",
+    "gc-child-done"
+  ],
+  "steps": [
+    {
+      "id": "gd-owner-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gt-owner]", "gc-child-done"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gd-owner-second",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/number",
+          "expect": {
+            "equals": 2
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gd-update-close",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gd-owner-woken"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const text = (value) => typeof value === 'string' ? value : JSON.stringify(value); const goalOf = (value) => { const found = text(value).match(/goal-[0-9a-f]{12}/); return found === null ? 'none' : found[0] }; const out = []; let id = 'none'; try { id = goalOf(await tools.goals.goal_list({})) } catch (error) { out.push('gd-list-refused ' + String(error && error.message)) } try { await tools.goals.goal_update({ goal: id, target: 5 }); out.push('gd-updated') } catch (error) { out.push('gd-update-refused ' + String(error && error.message)) } try { await tools.goals.goal_close({ goal: id, outcome: 'met', note: 'Five a week reached.' }); out.push('gd-closed') } catch (error) { out.push('gd-close-refused ' + String(error && error.message)) } return 'gd-report ' + out.join(' | ') }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gd-owner-reported",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": [
+            "[gt-owner]",
+            "gd-report",
+            "gd-updated",
+            "gd-closed"
+          ]
+        },
+        "timeoutMs": 20000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gd-goal",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "goals/",
+            {
+              "$binding": "gt-index"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "met"
+          }
+        },
+        {
+          "pointer": "/target",
+          "expect": {
+            "equals": 5
+          }
+        },
+        {
+          "pointer": "/changes/0/field",
+          "expect": {
+            "equals": "target"
+          }
+        },
+        {
+          "pointer": "/changes/0/to",
+          "expect": {
+            "equals": 5
+          }
+        },
+        {
+          "pointer": "/closedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/readings/count",
+          "expect": {
+            "equals": 2
+          }
+        }
+      ],
+      "retain": "/state"
+    },
+    {
+      "id": "gd-index",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "index.json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/open",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/closedMonths",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/closedMonths/0"
+    },
+    {
+      "id": "gd-closed",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "closed/",
+            {
+              "$binding": "gd-index"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/id",
+          "expect": {
+            "equals": {
+              "$binding": "gt-index"
+            }
+          }
+        },
+        {
+          "pointer": "/0/state",
+          "expect": {
+            "equals": "met"
+          }
+        }
+      ],
+      "retain": "/0/state"
+    },
+    {
+      "id": "gd-view",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "view.json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "/documentId",
+          "expect": {
+            "equals": "goals.space"
+          }
+        },
+        {
+          "pointer": "/root",
+          "expect": {
+            "present": false
+          }
+        },
+        {
+          "pointer": "/revision",
+          "expect": {
+            "atLeast": 2
+          }
+        }
+      ],
+      "retain": "/revision"
+    },
+    {
+      "id": "gd-page-gone",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.pluginViews.pages.get",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "pluginId": "goals",
+            "pageId": {
+              "$binding": "gt-index"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "expectRefusal": "page_missing",
+      "assert": [
+        {
+          "pointer": "/error/refusal/status",
+          "expect": {
+            "equals": 404
+          }
+        }
+      ]
+    },
+    {
+      "id": "gd-ls",
+      "operation": "env.outer",
+      "input": {
+        "args": ["goal", "ls", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "matches": "^(?![\\s\\S]*Cut flaky)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gd-ls-all",
+      "operation": "env.outer",
+      "input": {
+        "args": ["goal", "ls", "--all", "--space", "scenarios"],
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/exitCode",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/stdout",
+          "expect": {
+            "contains": "[met, ongoing, owner "
+          }
+        }
+      ]
+    },
+    {
+      "id": "gd-owner-rests",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gd-owner-reported"
+        },
+        "actions": [
+          {
+            "say": "The goal is met and closed."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gd-owner-idle",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "gt-owner"
+        },
+        "attemptId": {
+          "$binding": "gd-owner-second"
+        },
+        "timeoutMs": 15000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": true
+          }
+        },
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -115,6 +115,10 @@ import {
   SpaceThreadTranscriptSchema,
   SpaceThreadDocumentsSchema,
   type SpaceThreadDocuments,
+  SpaceThreadPluginViewsSchema,
+  type SpaceThreadPluginViews,
+  SpaceThreadPluginViewPageSchema,
+  type SpaceThreadPluginViewPage,
   type SpaceThreadAttachment,
   type SpaceThreadCursor,
   type SpaceThreadHistoryPage,
@@ -427,6 +431,16 @@ export interface OuterClientSpaceThreadService {
   readonly observeDocuments?: (input: {
     readonly space: OuterName
     readonly publish: ResourceObserverPublisher<SpaceThreadDocuments>
+  }) => Effect.Effect<void, OuterClientSpaceThreadUnavailable, Scope.Scope>
+  readonly observePluginViews?: (input: {
+    readonly space: OuterName
+    readonly publish: ResourceObserverPublisher<SpaceThreadPluginViews>
+  }) => Effect.Effect<void, OuterClientSpaceThreadUnavailable, Scope.Scope>
+  readonly observePluginViewPage?: (input: {
+    readonly space: OuterName
+    readonly pluginId: string
+    readonly pageId: string
+    readonly publish: ResourceObserverPublisher<SpaceThreadPluginViewPage>
   }) => Effect.Effect<void, OuterClientSpaceThreadUnavailable, Scope.Scope>
   readonly observeSpaceActivity?: (input: {
     readonly publish: ResourceObserverPublisher<SpaceActivity>
@@ -1989,6 +2003,83 @@ export const SpaceDocumentsResource = Resource.define({
       }
       return yield* spaceThread.observeDocuments({
         space: input.input.space,
+        publish: input.publish,
+      })
+    }),
+})
+
+export const SpacePluginViewsResource = Resource.define({
+  id: "outer.space-thread.plugin-views",
+  input: Schema.Struct({ space: OuterNameSchema }),
+  value: SpaceThreadPluginViewsSchema,
+  failure: OuterClientSpaceThreadUnavailable,
+  requires: [OuterClientSpaceThread] as const,
+  key: { codec: OuterNameSchema, select: ({ space }) => space },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: (input: {
+    readonly input: { readonly space: OuterName }
+    readonly key: OuterName
+    readonly publish: ResourceObserverPublisher<SpaceThreadPluginViews>
+  }): Effect.Effect<
+    void,
+    OuterClientSpaceThreadUnavailable,
+    OuterClientSpaceThread | Scope.Scope
+  > =>
+    Effect.gen(function* () {
+      const spaceThread = yield* OuterClientSpaceThread
+      if (spaceThread.observePluginViews === undefined) {
+        yield* input.publish.initial({ space: input.input.space, views: [] })
+        yield* input.publish.drain
+        return yield* Effect.never
+      }
+      return yield* spaceThread.observePluginViews({
+        space: input.input.space,
+        publish: input.publish,
+      })
+    }),
+})
+
+const SpacePluginViewPageInputSchema = Schema.Struct({
+  space: OuterNameSchema,
+  pluginId: Schema.NonEmptyString,
+  pageId: Schema.NonEmptyString,
+})
+
+export const SpacePluginViewPageResource = Resource.define({
+  id: "outer.space-thread.plugin-view-page",
+  input: SpacePluginViewPageInputSchema,
+  value: SpaceThreadPluginViewPageSchema,
+  failure: OuterClientSpaceThreadUnavailable,
+  requires: [OuterClientSpaceThread] as const,
+  key: {
+    codec: Schema.String,
+    select: ({ space, pluginId, pageId }) =>
+      JSON.stringify([space, pluginId, pageId]),
+  },
+  mode: "observer",
+  refreshOn: "none",
+  acquire: (input: {
+    readonly input: typeof SpacePluginViewPageInputSchema.Type
+    readonly key: string
+    readonly publish: ResourceObserverPublisher<SpaceThreadPluginViewPage>
+  }): Effect.Effect<
+    void,
+    OuterClientSpaceThreadUnavailable,
+    OuterClientSpaceThread | Scope.Scope
+  > =>
+    Effect.gen(function* () {
+      const spaceThread = yield* OuterClientSpaceThread
+      if (spaceThread.observePluginViewPage === undefined) {
+        yield* input.publish.initial({
+          state: "view_missing",
+          ...input.input,
+        })
+        yield* input.publish.drain
+        return yield* Effect.never
+      }
+      return yield* spaceThread.observePluginViewPage({
+        ...input.input,
         publish: input.publish,
       })
     }),

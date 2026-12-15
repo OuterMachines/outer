@@ -104,7 +104,7 @@ export function nativeProgramOperations(
     const bindings = schema(RunnerPlaceListResultSchema.fields.resources)
     add(
       "resources.list",
-      "Current bindings, aliases and permitted actions.",
+      "Current scoped Folder and Volume resource bindings, aliases and permitted actions (returns [] when only workspace Folders in cwd are attached).",
       object({}),
       bindings,
     )

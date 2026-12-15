@@ -60,6 +60,10 @@ import {
 import { journalSpaceScope } from "#outer/journal/entry"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
 import { taskAttemptedKind } from "#outer/task/persistence/task-stream"
+import {
+  raiseTurnStatuses,
+  type RaiseTurnStatus,
+} from "#outer/task/core/raise-turn-status"
 import { consumedTurnLine } from "#outer/task/invocation/scheduler-internal/turn-input"
 
 const HarnessCompactionEventSchema = Schema.Struct({
@@ -325,6 +329,7 @@ function foldContext(input: {
   readonly given: ReadonlySet<string>
   readonly queued: ReadonlySet<string>
   readonly took: ReadonlySet<string>
+  readonly raiseStatuses: ReadonlyMap<string, RaiseTurnStatus>
   readonly heldBySession: (turnId: string, opening: boolean) => boolean
   readonly handInOf: (turn: TaskTurn) =>
     | { readonly handIn: false }
@@ -358,6 +363,8 @@ function foldContext(input: {
   const openingTurnId = input.events.find((event) => event.kind === "turn")
     ?.item.value.turnId
   let missedFrom = input.own ? 0 : -1
+  const rewrittenAt: Array<number> = []
+  let rewrittenGiven = false
   for (const event of input.events) {
     if (event.kind === "reply") {
       paragraphs.push({ position: event.position, text: event.text })
@@ -424,15 +431,27 @@ function foldContext(input: {
       if (input.heldBySession(turnId, turnId === openingTurnId)) {
         heldGiven.push(turnId)
         missedFrom = paragraphs.length
+        const raiseStatus = input.raiseStatuses.get(turnId)
+        if (raiseStatus !== undefined && !raiseStatus.actionable)
+          rewrittenGiven = true
       }
       continue
     }
     const handIn = input.handInOf(turn)
     if (handIn.handIn && !handIn.taken) continue
+    const raiseStatus = input.raiseStatuses.get(turnId)
+    const overrideText =
+      raiseStatus !== undefined && !raiseStatus.actionable
+        ? raiseStatus.endedNotice
+        : undefined
+    if (overrideText !== undefined) rewrittenAt.push(paragraphs.length)
     turnsAt.push({ at: paragraphs.length, turnId })
     paragraphs.push({
       position: event.position,
-      text: consumedTurnLine({ turn, attached: event.item.attached }),
+      text: consumedTurnLine(
+        { turn, attached: event.item.attached },
+        overrideText,
+      ),
     })
     if (
       input.took.has(turnId) ||
@@ -464,7 +483,15 @@ function foldContext(input: {
     ...heldGiven,
     ...turnsAt.flatMap((turn) => (turn.at < missedFrom ? [turn.turnId] : [])),
   ]
-  return { paragraphs, interrupted, missedFrom, heldTurns }
+  const rewrittenBeforeMissed =
+    rewrittenGiven || rewrittenAt.some((index) => index < missedFrom)
+  return {
+    paragraphs,
+    interrupted,
+    missedFrom,
+    heldTurns,
+    rewrittenBeforeMissed,
+  }
 }
 
 function eventsOfItems(input: {
@@ -1018,11 +1045,21 @@ function rebuildCarrying(
       )
         ? noted.note
         : undefined
+    const database = yield* SqliteGatewayDatabase
     const handedOver = (
       events: ReadonlyArray<ContextEvent>,
       texts: ParagraphTexts,
     ) =>
       Effect.gen(function* () {
+        const raiseStatuses = yield* raiseTurnStatuses({
+          database,
+          taskId,
+          turns: events.flatMap((event) =>
+            event.kind === "turn" && event.item.turn !== null
+              ? [event.item.turn]
+              : [],
+          ),
+        })
         const folded = foldContext({
           events,
           own,
@@ -1030,6 +1067,7 @@ function rebuildCarrying(
           given,
           queued,
           took,
+          raiseStatuses,
           heldBySession,
           handInOf,
         })
@@ -1052,7 +1090,7 @@ function rebuildCarrying(
         const handOver: Types.Mutable<RunnerHarnessRebuild> = {
           text: everything,
         }
-        if (saved) {
+        if (saved && !folded.rewrittenBeforeMissed) {
           heldTurns = folded.heldTurns
           const missed =
             folded.missedFrom === -1

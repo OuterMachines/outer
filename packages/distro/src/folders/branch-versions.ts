@@ -127,6 +127,42 @@ export function lastBranchVersion(input: {
   )
 }
 
+export function latestSavedBranchVersionsOf(taskId: string) {
+  return Effect.gen(function* () {
+    const { db } = yield* SqliteGatewayDatabase
+    const [latest] = yield* db
+      .select({ number: taskBranchVersions.number })
+      .from(taskBranchVersions)
+      .where(
+        and(
+          eq(taskBranchVersions.taskId, taskId),
+          eq(taskBranchVersions.kind, "saved"),
+          isNull(taskBranchVersions.releasedAt),
+        ),
+      )
+      .orderBy(desc(taskBranchVersions.number))
+      .limit(1)
+      .all()
+    if (latest === undefined) return []
+    return yield* db
+      .select()
+      .from(taskBranchVersions)
+      .where(
+        and(
+          eq(taskBranchVersions.taskId, taskId),
+          eq(taskBranchVersions.kind, "saved"),
+          eq(taskBranchVersions.number, latest.number),
+          isNull(taskBranchVersions.releasedAt),
+        ),
+      )
+      .all()
+  }).pipe(
+    Effect.mapError(
+      storeFailure("The Task's latest saved version could not be read."),
+    ),
+  )
+}
+
 export function keepBranchVersions(input: {
   readonly taskId: string
   readonly kind: BranchVersionKind

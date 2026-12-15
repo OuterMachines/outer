@@ -61,6 +61,7 @@ import { LockIcon } from "#icons/lock/lock"
 import { EyeIcon } from "#icons/eye/eye"
 import { EyeOffIcon } from "#icons/eye-off/eye-off"
 import { ActivityIcon } from "#icons/activity/activity"
+import { GoalIcon } from "#icons/goal/goal"
 import { BoltIcon } from "#icons/bolt/bolt"
 import { FilterIcon } from "#icons/filter/filter"
 import { SendIcon } from "#icons/send/send"
@@ -140,6 +141,7 @@ const icons = {
   eye: EyeIcon,
   "eye-off": EyeOffIcon,
   activity: ActivityIcon,
+  goal: GoalIcon,
   bolt: BoltIcon,
   filter: FilterIcon,
   send: SendIcon,

@@ -1,5 +1,5 @@
 import type { RunnerToolProgramLifecycleFrame } from "@outer/invocation-runtime-protocol"
-import { Data, Effect, Context as EffectContext, Layer } from "effect"
+import { Clock, Data, Effect, Context as EffectContext, Layer } from "effect"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { ExecutionCoreCommit } from "#outer/execution-core/ports"
 import { record } from "#outer/execution-core/record"
@@ -26,6 +26,15 @@ export class ToolProgramRunnerLifecycleService extends EffectContext.Service<
   ToolProgramRunnerLifecycleService,
   ToolProgramRunnerLifecycleServiceApi
 >()("@outer/distro/ToolProgramRunnerLifecycleService") {}
+
+function onGatewayClock(occurredAt: string, deadline: string) {
+  const length = Date.parse(deadline) - Date.parse(occurredAt)
+  return Number.isFinite(length)
+    ? Clock.currentTimeMillis.pipe(
+        Effect.map((now) => new Date(now + Math.max(0, length)).toISOString()),
+      )
+    : Effect.succeed(deadline)
+}
 
 function transitionError(message: string) {
   return new ToolProgramRunnerLifecycleError({
@@ -124,7 +133,13 @@ function makeToolProgramRunnerLifecycleService(input: {
                   activeStartedAt: frame.occurredAt,
                   runtimeAbi: frame.runtimeAbi,
                   manifestFingerprint: frame.manifestFingerprint,
-                  runtimeLease: frame.runtimeLease,
+                  runtimeLease: {
+                    ...frame.runtimeLease,
+                    expiresAt: yield* onGatewayClock(
+                      frame.runtimeLease.renewedAt,
+                      frame.runtimeLease.expiresAt,
+                    ),
+                  },
                   startedAt: frame.occurredAt,
                   updatedAt: frame.occurredAt,
                 },
@@ -132,24 +147,24 @@ function makeToolProgramRunnerLifecycleService(input: {
               })
               return
             case "heartbeat":
-              // The runtime heartbeat timer can race a terminal frame already
-              // accepted from the same lease. A matching late observation is an
-              // idempotent no-op; it must not turn a completed Invocation into a
-              // runner failure. The repository still rejects direct heartbeats
-              // against terminal rows, and assertCurrentFrame preserves the
-              // complete owner/manifest/lease fence here.
               yield* input.lifecycle.heartbeat({
                 ...leaseInput(frame),
                 activeTimeMs: frame.activeTimeMs,
                 renewedAt: frame.runtimeLease.renewedAt,
-                expiresAt: frame.runtimeLease.expiresAt,
+                expiresAt: yield* onGatewayClock(
+                  frame.runtimeLease.renewedAt,
+                  frame.runtimeLease.expiresAt,
+                ),
               })
               return
             case "paused":
               yield* input.lifecycle.pause({
                 ...leaseInput(frame),
                 pauseId: frame.pauseId,
-                pauseLeaseExpiresAt: frame.pauseLeaseExpiresAt,
+                pauseLeaseExpiresAt: yield* onGatewayClock(
+                  frame.occurredAt,
+                  frame.pauseLeaseExpiresAt,
+                ),
                 childToolCallId:
                   frame.childToolCallId ?? frame.owner.controllerToolCallId,
                 toolPath: frame.toolPath ?? "tool_program.model_pause",
@@ -177,7 +192,10 @@ function makeToolProgramRunnerLifecycleService(input: {
                 ...(frame.publicTraceRef
                   ? { publicTraceRef: frame.publicTraceRef }
                   : {}),
-                retentionExpiresAt: frame.retentionExpiresAt,
+                retentionExpiresAt: yield* onGatewayClock(
+                  frame.occurredAt,
+                  frame.retentionExpiresAt,
+                ),
                 now: frame.occurredAt,
               })
               return

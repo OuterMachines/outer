@@ -24,6 +24,7 @@ import {
   OuterSpaceSettingsSurfaceId,
   OuterSpaceSettingsSurfaceInputSchema,
 } from "#internal/space-settings-navigation"
+import { SPACE_VIEW_PAGE_ID_PATTERN } from "@outer/gate/contracts/space-rules"
 
 const appearanceSettingsInputEquivalent = Schema.toEquivalence(
   OuterAppearanceSettingsSurfaceInputSchema,
@@ -428,9 +429,15 @@ export const resolveOuterClientWebDesktopRoute = (input: {
     if (
       !exactSearch(
         parameters,
-        new Set(["create", "attach"]),
-        (_key, value) => value === "folder",
-      )
+        new Set(["create", "attach", "view", "page"]),
+        (key, value) =>
+          key === "view"
+            ? value.length > 0
+            : key === "page"
+              ? SPACE_VIEW_PAGE_ID_PATTERN.test(value)
+              : value === "folder",
+      ) ||
+      (parameters.has("page") && !parameters.has("view"))
     )
       return shell("invalid-route-input")
     const spaceSlug = decodeSegment(spaceMatch[1] ?? "")

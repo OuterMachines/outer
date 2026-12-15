@@ -2,6 +2,11 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import type { ResourceMeterDebit } from "@outer/services/resource-accounting"
 import { Effect } from "effect"
 import { costResourceMeterDebits } from "#outer/runtime/services/resource-costing"
+import {
+  spentTaskBudget,
+  type TaskBudgetFigure,
+} from "#outer/task/resources/task-budgets"
+import { agentBudgetText } from "#outer/task/resources/task-budget-text"
 import { UserBudgetLedgerService } from "#outer/task/resources/user-budget-ledger"
 import { USER_DAILY_USD_MICROS_METER } from "#outer/task/resources/user-budget-policy"
 import { UserBudgetPolicyService } from "#outer/task/resources/user-budget-policy-service"
@@ -15,6 +20,9 @@ export type ModelSpendingSubject = {
 
 export type ModelSpendingBudget = {
   readonly usedUp: (personId: string) => Effect.Effect<number | null, Error>
+  readonly treeUsedUp: (
+    taskId: string,
+  ) => Effect.Effect<TaskBudgetFigure | undefined, Error>
   readonly spend: (input: {
     readonly subject: ModelSpendingSubject
     readonly debit: ResourceMeterDebit
@@ -23,6 +31,10 @@ export type ModelSpendingBudget = {
 
 export function spendingBudgetUsedUp(limit: number) {
   return `Today's spending budget (${limit} micro-dollars) is used up, so this model call was refused. Raise "billing.usd_micros" in settings.json or continue tomorrow.`
+}
+
+export function treeBudgetUsedUp(figure: TaskBudgetFigure) {
+  return `${agentBudgetText(figure)}, so this model call was refused. The work is paused until the person raises the budget${figure.period === "month" ? " or the next month begins" : ""}.`
 }
 
 export const modelSpendingBudget = Effect.gen(function* () {
@@ -35,6 +47,11 @@ export const modelSpendingBudget = Effect.gen(function* () {
       meter: USER_DAILY_USD_MICROS_METER,
     })
   const budget: ModelSpendingBudget = {
+    treeUsedUp: (taskId) =>
+      spentTaskBudget(taskId).pipe(
+        Effect.provideService(SqliteGatewayDatabase, database),
+        Effect.provideService(UserBudgetPolicyService, policies),
+      ),
     usedUp: (personId) =>
       Effect.gen(function* () {
         const limit = yield* limitOf(personId)

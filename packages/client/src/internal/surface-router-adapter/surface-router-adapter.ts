@@ -910,8 +910,9 @@ export const makeOuterClientSurfaceRouterAdapter = <
                   try: () => {
                     const path = `${event.pathname}${event.search}`
                     if (
-                      isOverlayPath(currentPath.pathname) &&
-                      isOverlayPath(event.pathname)
+                      event.replace === true ||
+                      (isOverlayPath(currentPath.pathname) &&
+                        isOverlayPath(event.pathname))
                     )
                       browserHistory.replace(path)
                     else browserHistory.push(path)

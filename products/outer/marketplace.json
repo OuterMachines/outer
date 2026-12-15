@@ -138,6 +138,9 @@
       "path": "capabilities/plugins/swarm"
     },
     {
+      "path": "capabilities/plugins/goals"
+    },
+    {
       "path": "capabilities/plugins/telegram"
     },
     {

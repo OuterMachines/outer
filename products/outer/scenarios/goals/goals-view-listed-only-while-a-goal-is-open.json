@@ -1,0 +1,307 @@
+{
+  "id": "goals-view-listed-only-while-a-goal-is-open",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment",
+    "target-set-then-goal-closed-empties-the-view has left the goal Task idle with no open goal"
+  ],
+  "artifacts": {
+    "suite": "goals",
+    "shows": "Goals, space-view: with no open goal the Space's plugin views list holds no Goals view; once the idle goal Task, sent a message, tracks a new goal, the list holds the Goals view with its label, icon and description; once it closes that goal the list holds no Goals view again"
+  },
+  "requires": ["space", "harness", "gt-owner"],
+  "steps": [
+    {
+      "id": "gv-before",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.pluginViews.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/views"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "gv-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "gv-message",
+            "to": {
+              "kind": "task",
+              "taskId": {
+                "$binding": "gt-owner"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "Track clean build time as a goal. [gv-ask]"
+                }
+              ]
+            },
+            "requestedAt": "2026-12-14T12:30:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "/taskId",
+      "assert": [
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "gv-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gv-ask]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gv-track",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gv-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const text = (value) => typeof value === 'string' ? value : JSON.stringify(value); const tracked = text(await tools.goals.goal_track({ statement: 'Keep a clean build under ten minutes', kind: 'one_time', metric: 'build minutes', method: 'Median CI build time over the last 7 days', baseline: 14, unit: 'minutes' })); return 'gv-tracked ' + (tracked.match(/goal-[0-9a-f]{12}/) ?? ['none'])[0] }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gv-tracked",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gv-ask]", "gv-tracked goal-"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gv-listed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.pluginViews.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/views"
+      },
+      "retain": "/0/pluginId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/pluginId",
+          "expect": {
+            "equals": "goals"
+          }
+        },
+        {
+          "pointer": "/0/label",
+          "expect": {
+            "equals": "Goals"
+          }
+        },
+        {
+          "pointer": "/0/icon",
+          "expect": {
+            "equals": "goal"
+          }
+        },
+        {
+          "pointer": "/0/description",
+          "expect": {
+            "equals": "Measured outcomes this Space is working toward."
+          }
+        }
+      ]
+    },
+    {
+      "id": "gv-close",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gv-tracked"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main() { const listed = JSON.stringify(await tools.goals.goal_list({})); const id = (listed.match(/goal-[0-9a-f]{12}/) ?? ['none'])[0]; await tools.goals.goal_close({ goal: id, outcome: 'abandoned', note: 'Checked the view only' }); return 'gv-closed ' + id }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "gv-closed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "match": {
+          "messageIncludes": ["[gv-ask]", "gv-closed goal-"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 8000,
+        "taskId": {
+          "$binding": "gt-owner"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "gv-unlisted",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "spaces.pluginViews.list",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          }
+        },
+        "select": "/data/views"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "gv-rest",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "gv-closed"
+        },
+        "actions": [
+          {
+            "say": "The build goal is closed."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

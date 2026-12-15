@@ -1,0 +1,838 @@
+{
+  "id": "tree-limit-pauses-and-resumes",
+  "lane": "L2",
+  "budgetMs": 240000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "task-budgets",
+    "shows": "A parent Task with a 1000-token limit creates a child; the child's turn spends past what the tree has left, so its next model call is refused and its Attempt ends without failing it; the parent waits on a card offering to raise the limit to what the tree spent plus another 1000; a Task created under the parent meanwhile does not start; once the person raises the limit the child carries on, the later Task starts, and the parent's view shows the new limit with what the tree spent"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "tb-parent",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tb-parent",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tb-parent",
+                "goal": {
+                  "statement": "Split the work into a child Task and report when it is done.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "budgets": {
+                  "tokens": 1000
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "tb-parent-creates-child",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tb-parent-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "first-part",
+                    "goal": {
+                      "statement": "Do the first part of the work.",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": "local-computer-sandboxed"
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-after-create",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-parent"
+        },
+        "match": {
+          "messageIncludes": [
+            "Split the work into a child Task and report when it is done."
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-depends",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tb-parent"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/dependencies/taskIds",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-ends-turn",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tb-parent-after-create"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "Waiting for the child."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-turn-ended",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "tb-parent"
+        },
+        "attemptId": {
+          "$binding": "tb-parent-depends",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-before-spend",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tb-parent"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/meter",
+          "expect": {
+            "equals": "tokens"
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/period",
+          "expect": {
+            "equals": "total"
+          }
+        },
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 1000
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "tb-child-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "tb-child-running",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "tb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/endedAt",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-child-spends",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tb-child-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 900,
+              "output": 200
+            }
+          },
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { return 1 }",
+              "input": {},
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-child-paused",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "tb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "attemptId": {
+          "$binding": "tb-child-running",
+          "pointer": "/attempt/attemptId"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "present": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-child-not-failed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tb-parent-depends",
+              "pointer": "/dependencies/taskIds/0"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "tb-card",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tb-parent"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        },
+        {
+          "pointer": "/items/0/resolutions/0/label",
+          "expect": {
+            "equals": "Raise to 2,130 tokens"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-paused",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tb-parent"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/status",
+        "expect": {
+          "equals": "waiting"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/left",
+          "expect": {
+            "equals": 0
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    },
+    {
+      "id": "tb-later",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tb-later",
+            "parent": {
+              "$binding": "tb-parent"
+            },
+            "trees": [
+              {
+                "key": "tb-later",
+                "goal": {
+                  "statement": "Do the later part of the work.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-later-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-later"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 8000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-later-not-started",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tb-later"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/attempts",
+          "expect": {
+            "length": 0
+          }
+        },
+        {
+          "pointer": "/settlement",
+          "expect": {
+            "equals": null
+          }
+        }
+      ],
+      "retain": "/status"
+    },
+    {
+      "id": "tb-raise",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "tb-parent"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "tb-card"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-raised",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tb-parent"
+              }
+            }
+          },
+          "select": "/data/task"
+        },
+        "pointer": "/budgetUse/0/limit",
+        "expect": {
+          "equals": 2130
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 2130
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-later-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-later"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "tb-later-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tb-later-request"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "later-part done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-child-resumed",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-parent-depends",
+          "pointer": "/dependencies/taskIds/0"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "tb-child-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tb-child-resumed"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "first-part done"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "retain": "/0/requestId"
+    },
+    {
+      "id": "tb-parent-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tb-parent-woken"
+        },
+        "actions": [
+          {
+            "usage": {
+              "input": 10,
+              "output": 5
+            }
+          },
+          {
+            "say": "The work is done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-parent-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tb-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 5000
+      },
+      "expectError": "deadline_exceeded",
+      "assert": [
+        {
+          "pointer": "/error/code",
+          "expect": {
+            "equals": "deadline_exceeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tb-final",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "tb-parent"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/budgetUse/0/limit",
+          "expect": {
+            "equals": 2130
+          }
+        }
+      ],
+      "retain": "/budgetUse"
+    }
+  ]
+}
