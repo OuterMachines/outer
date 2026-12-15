@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "message-links",
-    "shows": "An agent calls tools.tasks.sendMessage with links. A served port is recorded with its Task and default Place. With web access off there is no page preview or request to the site. With access on the request carries a User-Agent and the stored preview includes the title and og:image readable by digest. A port linked to another person's Task is refused and nothing is sent."
+    "shows": "An agent calls tools.tasks.sendMessage with links. A served port is recorded with its Task and default Place. With web access off there is no page preview or request to the site. With access on the request carries a User-Agent and the stored preview includes the title and og:image readable by digest. A page with no og:image is recorded with its site icon, the apple-touch-icon chosen before its rel=icon, readable by digest. A port linked to another person's Task is refused and nothing is sent."
   },
   "requires": ["space", "harness"],
   "steps": [
@@ -136,6 +136,9 @@
                   {
                     "url": "https://site.test/plain",
                     "title": "Plain page"
+                  },
+                  {
+                    "url": "https://site.test/no-image"
                   }
                 ]
               },
@@ -302,6 +305,34 @@
       ]
     },
     {
+      "id": "mloff-icon",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mloff-task"
+            }
+          }
+        },
+        "select": "/data/items/1/links/3"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": {
+              "kind": "web",
+              "url": "https://site.test/no-image",
+              "title": null,
+              "image": null
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "ml-sites-off",
       "operation": "env.site-requests",
       "input": {
@@ -451,6 +482,9 @@
                   {
                     "url": "https://site.test/plain",
                     "title": "Plain page"
+                  },
+                  {
+                    "url": "https://site.test/no-image"
                   }
                 ]
               },
@@ -645,6 +679,87 @@
       ]
     },
     {
+      "id": "mlon-icon",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mlon-task"
+            }
+          }
+        },
+        "select": "/data/items/1/links/3"
+      },
+      "retain": "/icon/sha256",
+      "assert": [
+        {
+          "pointer": "/title",
+          "expect": {
+            "equals": "site.test without an image"
+          }
+        },
+        {
+          "pointer": "/image",
+          "expect": {
+            "equals": null
+          }
+        },
+        {
+          "pointer": "/icon/name",
+          "expect": {
+            "equals": "icon.png"
+          }
+        },
+        {
+          "pointer": "/icon/mediaType",
+          "expect": {
+            "equals": "image/png"
+          }
+        },
+        {
+          "pointer": "/icon/sha256",
+          "expect": {
+            "matches": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mlon-icon-file",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.messageFile",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mlon-task"
+            },
+            "sha256": {
+              "$binding": "mlon-icon"
+            }
+          }
+        },
+        "select": "/data"
+      },
+      "retain": "/mediaType",
+      "assert": [
+        {
+          "pointer": "/mediaType",
+          "expect": {
+            "equals": "image/png"
+          }
+        },
+        {
+          "pointer": "/name",
+          "expect": {
+            "equals": "icon.png"
+          }
+        }
+      ]
+    },
+    {
       "id": "ml-sites-on",
       "operation": "env.site-requests",
       "input": {
@@ -654,13 +769,37 @@
         {
           "pointer": "",
           "expect": {
-            "minLength": 3
+            "minLength": 5
           }
         },
         {
           "pointer": "/*/headers/user-agent",
           "expect": {
             "everyEquals": "Mozilla/5.0 (compatible; OuterLinkPreview/1.0)"
+          }
+        },
+        {
+          "pointer": "/*/path",
+          "expect": {
+            "contains": "/no-image"
+          }
+        },
+        {
+          "pointer": "/*/path",
+          "expect": {
+            "contains": "/apple-touch-icon.png"
+          }
+        },
+        {
+          "pointer": "/*/path",
+          "expect": {
+            "noneEquals": "/icon.png"
+          }
+        },
+        {
+          "pointer": "/*/path",
+          "expect": {
+            "noneEquals": "/favicon.ico"
           }
         }
       ]

@@ -39,7 +39,7 @@ const floatingCardHairline =
   "light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 10%))"
 const floatingCardShadow =
   "inset 0 1px 0 light-dark(rgb(255 255 255 / 70%), rgb(255 255 255 / 12%)), inset 0 0 24px light-dark(rgb(255 255 255 / 0%), rgb(255 255 255 / 3%)), 0 2px 6px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 0%)), 0 16px 48px -12px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 50%))"
-const floatingCardFill = `color-mix(in srgb, ${t.workspaceCanvasContent} 95%, ${t.foregroundBase})`
+const floatingCardFill = `color-mix(in srgb, light-dark(${t.surfaceSunkenFallback}, ${t.surfaceRaisedFallback}) 95%, ${t.foregroundBase})`
 const NARROW = "@media (max-width: 720px)"
 
 export const styles = stylex.create({

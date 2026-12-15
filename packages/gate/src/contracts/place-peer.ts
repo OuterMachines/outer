@@ -52,6 +52,13 @@ export const PlacePeerCopySchema = Schema.Struct({
   disk: Schema.optional(PlacePeerCopyDiskSchema),
 }).annotate(KEPT_EXACT_CONTRACT_BODY)
 
+export const PlacePeerPrewarmSchema = Schema.Struct({
+  versionId: Schema.String,
+  shownAs: Schema.String,
+  builtAt: Schema.String,
+  paths: Schema.Array(Schema.String),
+})
+
 export const PlacePeerDiskUsedSchema = Schema.Struct({
   imageId: Schema.NullOr(Text),
   label: Schema.NullOr(Schema.String),
@@ -139,7 +146,18 @@ export const PlacePeerCallActionSchema = Schema.Union([
     kind: Schema.Literal("open"),
     copies: Schema.Array(PlacePeerCopySchema),
     names: Schema.Array(
-      Schema.Struct({ key: Text, name: TaskFolderNameSchema }),
+      Schema.Struct({
+        key: Text,
+        name: TaskFolderNameSchema,
+        prewarm: Schema.optional(
+          Schema.Struct({
+            leftOut: Schema.Array(Text),
+          }),
+        ).annotate({
+          description:
+            "The Task holder asks for the host's prewarmed build in this fresh writable checkout, excluding these paths. Hosts that do not know the request open the copy as before.",
+        }),
+      }),
     ),
     joining: Schema.optional(Schema.Array(Text)).annotate({
       description:
@@ -360,6 +378,10 @@ export const PlacePeerReplySchema = Schema.Union([
       Schema.Struct({
         key: Text,
         root: Text,
+        prewarmed: Schema.optional(PlacePeerPrewarmSchema).annotate({
+          description:
+            "The ignored outputs the host cloned into this checkout and the Folder version they came from.",
+        }),
         disk: Schema.optional(PlacePeerDiskUsedSchema).annotate({
           description:
             "The copy started from a disk of its own there: the image it was cloned from, with that image's label, or a new disk.",

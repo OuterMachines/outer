@@ -27,7 +27,12 @@ type TaskNamedMessageFile = {
 function linkImagesOf(item: ConversationItem): ReadonlyArray<MessageFile> {
   return item.kind === "message"
     ? (item.content?.links ?? []).flatMap((link) =>
-        link.kind === "web" && link.image !== null ? [link.image] : [],
+        link.kind === "web"
+          ? [
+              ...(link.image === null ? [] : [link.image]),
+              ...(link.icon === undefined ? [] : [link.icon]),
+            ]
+          : [],
       )
     : []
 }

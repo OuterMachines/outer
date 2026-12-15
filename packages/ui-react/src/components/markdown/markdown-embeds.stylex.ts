@@ -230,6 +230,12 @@ export const styles = stylex.create({
     width: 18,
     height: 18,
   },
+  linkSiteIcon: {
+    width: 20,
+    height: 20,
+    objectFit: "contain",
+    display: "block",
+  },
   linkText: {
     display: "flex",
     flexDirection: "column",

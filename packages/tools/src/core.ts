@@ -274,24 +274,49 @@ function commandStdin(input: CoreToolPlaceExecInput) {
 
 const OWNER_SHELL_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+function processToolsShellEnvironment() {
+  return {
+    OUTER_PROCESS_TOOLS: process.env.OUTER_PROCESS_TOOLS,
+    OUTER_USER_ZDOTDIR: process.env.OUTER_USER_ZDOTDIR,
+    ZDOTDIR: process.env.ZDOTDIR,
+  }
+}
+
+function prependPathEntries(
+  base: string | undefined,
+  leading: ReadonlyArray<string | undefined>,
+) {
+  const prefixes = leading.filter(
+    (entry): entry is string => entry !== undefined && entry.length > 0,
+  )
+  const existing = (base ?? "")
+    .split(":")
+    .filter((entry) => entry.length > 0 && !prefixes.includes(entry))
+  return [...prefixes, ...existing].join(":")
+}
+
 function isolatedShellPath(apiClient: string | undefined) {
   return Effect.gen(function* () {
     const path = yield* Path
     const inherited = process.env.PATH
-    if (apiClient === undefined) return inherited
-    const folder = path.dirname(apiClient)
-    return (inherited ?? "").split(":").includes(folder)
-      ? inherited
-      : [folder, inherited].filter(Boolean).join(":")
+    const apiFolder =
+      apiClient === undefined ? undefined : path.dirname(apiClient)
+    return prependPathEntries(inherited, [
+      process.env.OUTER_PROCESS_TOOLS,
+      apiFolder,
+    ])
   }).pipe(Effect.provide(posixPathLayer))
 }
 
 function ownerShellPath(apiClient: string | undefined) {
   return Effect.gen(function* () {
     const path = yield* Path
-    return apiClient === undefined
-      ? OWNER_SHELL_PATH
-      : `${path.dirname(apiClient)}:${OWNER_SHELL_PATH}`
+    const apiFolder =
+      apiClient === undefined ? undefined : path.dirname(apiClient)
+    return prependPathEntries(OWNER_SHELL_PATH, [
+      process.env.OUTER_PROCESS_TOOLS,
+      apiFolder,
+    ])
   }).pipe(Effect.provide(posixPathLayer))
 }
 
@@ -344,6 +369,7 @@ async function spawnOwnerLoginCommand(
             OUTER_API_PROCESS_CONTEXT:
               attemptApiEnvironment.OUTER_API_PROCESS_CONTEXT,
             ...taskEnvironment(attemptApiEnvironment),
+            ...processToolsShellEnvironment(),
             HOME: account.homeDirectory,
             USER: account.username,
             LOGNAME: account.username,
@@ -599,6 +625,7 @@ async function spawnIsolatedCommand(
     ...isolatedCellEgressEnvironment(process.env),
     ...isolatedCellEgressEnvironment(attemptApiEnvironment),
     ...taskEnvironment(attemptApiEnvironment),
+    ...processToolsShellEnvironment(),
     OUTER_CLIENT_CONFIG: attemptApiEnvironment.OUTER_CLIENT_CONFIG,
     OUTER_API_CLIENT: attemptApiEnvironment.OUTER_API_CLIENT,
     HOME: attemptApiEnvironment.HOME ?? process.env.HOME,

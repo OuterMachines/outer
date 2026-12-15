@@ -147,7 +147,7 @@ const SendMessageCallable = verbCallable({
   description: `Send a message to a person (final text alone is never delivered) to this Task's thread unless to or channel says otherwise; use for answers, questions, or progress.
 Never paste diffs or before/after code in text: save a .diff file under .outer/files/, attach in files, and summarize what changed; for merge previews, attach the file tools.files.task (action "merge", preview true) writes.
 Put public web URLs/ports in links (opens in Outer's built-in browser pane on Desktop or their browser elsewhere; use links—or open_port + links for local servers—instead of tools.browser when asked to open a browser pane for the person) and artifacts/files in files; signed-in URLs (email, doc, ticket, PR) go inline in text as [Acme](https://…), never in links or bare. Never quote request IDs, Task IDs, local paths, localhost, or ports in prose.
-In-app chips render live titles so do not repeat the name: [cite:<fullTaskId>], [space:<spaceId>] (from tools.tasks.search, .outer/account/spaces.json, or an applied change), [folder:<mentionHandle>] (.outer/account/folders.json), [place:<placeId>]. Person messages use the same chips.`,
+In-app chips render live titles and open when clicked, so do not repeat the name: [cite:<fullTaskId>], [space:<spaceId>] (from tools.tasks.search, .outer/account/spaces.json, or an applied change), [folder:<mentionHandle>] or [folder:<mentionHandle>/<path>] for a folder or file inside it (such as [folder:marketing/launch-kit.md], from .outer/account/folders.json), [place:<placeId>]. Person messages use the same chips.`,
   inputSchema: publishedSendMessageInputJsonSchema(),
 })
 

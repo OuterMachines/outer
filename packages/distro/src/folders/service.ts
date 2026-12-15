@@ -1,5 +1,7 @@
 import { makeProofStore } from "@outermachines/volume"
 import { makeCommittedRanges } from "#outer/folders/committed-ranges"
+import { ownerPrewarmGrantedFolders } from "#outer/folders/prewarm"
+import { prewarmFolderIdOfTask } from "#outer/folders/prewarm-tasks"
 import {
   type FolderOrigin,
   type HeldAdvance,
@@ -125,6 +127,7 @@ import {
   type SpaceFolder,
   SpaceFolderError,
   SpaceFolderIdSchema,
+  SpaceFolderSpaceIdSchema,
   type SpaceFolderRegistrationInput,
   type FolderAuthority,
   type FolderCaptureSource,
@@ -336,6 +339,14 @@ export type TaskFilesCommit = {
 export type HeldPathBase = {
   readonly path: string
   readonly versionId: string
+}
+
+type HostedPrewarmTree = {
+  readonly folderId: string
+  readonly taskId: string
+  readonly placeId: string
+  readonly personId: string
+  readonly root: Effect.Effect<string, Error>
 }
 
 export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
@@ -809,7 +820,11 @@ export type SpaceFolderRuntimeServiceApi = RuntimeApiMarker &
       readonly place: { readonly placeId: string; readonly computerId: string }
       readonly versionId: string
     }) => Effect.Effect<void>
+    readonly applyHostedFolderBase: (
+      tree: HostedPrewarmTree & { readonly leftOut: ReadonlyArray<string> },
+    ) => Effect.Effect<FolderBaseApplied | undefined>
     readonly keepHostedFolderBase: <E>(input: {
+      readonly tree?: HostedPrewarmTree | undefined
       readonly folderKey: string
       readonly version: string
       readonly keeps: ReadonlyArray<string>
@@ -1453,7 +1468,12 @@ function makeRuntime(input: {
     )
     const editCopiesMade = yield* PubSub.unbounded<EditCopyMade>()
 
-    const baseClassHere = (place: TaskPlaceBinding) =>
+    type FolderBasePlace = Pick<
+      TaskPlaceBinding,
+      "placeId" | "workspaceIsolationOwner"
+    >
+
+    const baseClassHere = (place: FolderBasePlace) =>
       folderBaseClassOf({
         placeId: place.placeId,
         computerId: localComputer.computerId,
@@ -1461,7 +1481,7 @@ function makeRuntime(input: {
       })
 
     const folderBaseInto = (copy: {
-      readonly place: TaskPlaceBinding
+      readonly place: FolderBasePlace
       readonly folderId: string
       readonly copy: string
       readonly leftOut: ReadonlyArray<string>
@@ -1703,6 +1723,22 @@ function makeRuntime(input: {
         return "kept" as const
       })
 
+    const keepTree = (request: Parameters<typeof captureHostFolderBase>[0]) =>
+      captureHostFolderBase(request).pipe(
+        Effect.tap((manifest) =>
+          Option.isSome(manifest)
+            ? baseKept({
+                folderId: request.key.folderId,
+                versionId: manifest.value.versionId,
+                paths: manifest.value.paths.length,
+                taskId: request.taskId,
+                baseClass: request.key.baseClass,
+              })
+            : Effect.void,
+        ),
+        Effect.asVoid,
+      )
+
     const keepTaskFolderBases: SpaceFolderRuntimeServiceApi["keepTaskFolderBases"] =
       (kept) =>
         Effect.gen(function* () {
@@ -1737,7 +1773,7 @@ function makeRuntime(input: {
                   )
                   return
                 }
-                const manifest = yield* captureHostFolderBase({
+                yield* keepTree({
                   key: {
                     foldersRoot: input.root,
                     folderId: copy.folderId,
@@ -1750,14 +1786,6 @@ function makeRuntime(input: {
                   taskId: kept.taskId,
                   attemptId: kept.attemptId,
                 })
-                if (Option.isSome(manifest))
-                  yield* baseKept({
-                    folderId: copy.folderId,
-                    versionId: manifest.value.versionId,
-                    paths: manifest.value.paths.length,
-                    taskId: kept.taskId,
-                    baseClass,
-                  })
               }),
             { discard: true },
           )
@@ -1972,6 +2000,138 @@ function makeRuntime(input: {
         ? heldContent.releaseFor(hostedBaseHolder(folderKey))
         : heldContent.replaceFor(hostedBaseHolder(folderKey), digests)
 
+    const applyHostedFolderBase: SpaceFolderRuntimeServiceApi["applyHostedFolderBase"] =
+      (tree) =>
+        Effect.gen(function* () {
+          const task = yield* repository.getTaskRecord(tree.taskId)
+          if (
+            task.identity.personId !== tree.personId ||
+            task.settlement?.lifecycle === "terminal" ||
+            task.place?.readOnly === true
+          )
+            return undefined
+          const folderId = yield* Schema.decodeUnknownEffect(
+            SpaceFolderIdSchema,
+          )(tree.folderId)
+          const owner = {
+            kind: "context_identity" as const,
+            contextIdentityId: tree.personId,
+          }
+          const bindings = task.folderBindings.bindings
+          if (bindings.length === 0) {
+            const spaceId = yield* Schema.decodeUnknownEffect(
+              SpaceFolderSpaceIdSchema,
+            )(task.identity.spaceId)
+            const granted = yield* ownerPrewarmGrantedFolders({
+              database,
+              reads: repository,
+              owner,
+              spaceId,
+            })
+            if (!granted.some((folder) => folder.folderId === folderId))
+              return undefined
+          } else {
+            const writable = bindings.some(
+              (item) =>
+                item.kind === "workspace" &&
+                item.folderId === folderId &&
+                item.status === "active" &&
+                item.access === "read_write",
+            )
+            if (!writable) return undefined
+            yield* repository.getTaskBoundFolder(owner, tree.taskId, folderId)
+            yield* repository.assertFetchAuthorized(owner, folderId)
+          }
+          const applied = yield* folderBaseInto({
+            place: {
+              placeId: tree.placeId,
+              workspaceIsolationOwner: "folder_owned",
+            },
+            folderId,
+            copy: yield* tree.root,
+            leftOut: tree.leftOut,
+          })
+          if (Option.isSome(applied))
+            yield* Effect.logInfo(
+              "This computer applied its prewarmed build to the visiting Task's new copy.",
+              {
+                code: "folder_base_host_applied",
+                taskId: tree.taskId,
+                folderId,
+                versionId: applied.value.versionId,
+                paths: applied.value.paths.length,
+              },
+            )
+          return Option.getOrUndefined(applied)
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "The visiting Task opened its Folder without a prewarmed build.",
+              {
+                code: "folder_base_host_skipped",
+                taskId: tree.taskId,
+                reason: cause.message,
+              },
+            ).pipe(Effect.as(undefined)),
+          ),
+        )
+
+    const keepHostedTree = (tree: HostedPrewarmTree, version: string) =>
+      Effect.gen(function* () {
+        const task = yield* repository.getTaskRecord(tree.taskId)
+        const attempt = task.attempts.at(-1)
+        const target = task.declaration?.place
+        if (
+          attempt === undefined ||
+          task.identity.personId !== tree.personId ||
+          prewarmFolderIdOfTask(task) !== tree.folderId ||
+          target?.computer !== localComputer.computerId ||
+          target.placeId !== tree.placeId
+        )
+          return
+        const owner = {
+          kind: "context_identity" as const,
+          contextIdentityId: tree.personId,
+        }
+        const folderId = yield* Schema.decodeUnknownEffect(SpaceFolderIdSchema)(
+          tree.folderId,
+        )
+        yield* repository.assertFetchAuthorized(owner, folderId)
+        const { ref } = yield* repository.head(owner, folderId)
+        if (ref.versionId !== version) return
+        yield* keepTree({
+          key: {
+            foldersRoot: input.root,
+            folderId,
+            baseClass: folderBaseClassOf({
+              placeId: tree.placeId,
+              computerId: localComputer.computerId,
+              onDisk: true,
+            }),
+          },
+          copy: yield* tree.root,
+          leftOut: [],
+          versionId: ref.versionId,
+          shownAs: folderVersionShown(ref),
+          taskId: tree.taskId,
+          attemptId: attempt.execution.attemptRef.attemptId,
+        })
+      }).pipe(
+        Effect.provideService(FileSystem, fileSystem),
+        Effect.provideService(Path, path),
+        Effect.provideService(Crypto.Crypto, digestCrypto),
+        Effect.catch((cause) =>
+          Effect.logWarning(
+            "The prewarmed Folder could not be kept for checkouts on this computer.",
+            {
+              code: "folder_base_host_capture_failed",
+              taskId: tree.taskId,
+              reason: cause.message,
+            },
+          ),
+        ),
+      )
+
     const keepHostedFolderBaseOf: SpaceFolderRuntimeServiceApi["keepHostedFolderBase"] =
       (keeping) => {
         const keepingHolder = `hosted-base-keeping:${keeping.folderKey}\u0000${keeping.version}`
@@ -1996,6 +2156,11 @@ function makeRuntime(input: {
                 ),
               ),
             ),
+          ),
+          Effect.andThen(
+            keeping.tree === undefined
+              ? Effect.void
+              : keepHostedTree(keeping.tree, keeping.version),
           ),
           Effect.ensuring(heldContent.releaseFor(keepingHolder)),
         )
@@ -2450,6 +2615,7 @@ function makeRuntime(input: {
       settleFolderBases,
       execFolderBaseLayer: execFolderBaseLayerOf,
       hostedFolderBaseGone: hostedFolderBaseGoneOf,
+      applyHostedFolderBase,
       keepHostedFolderBase: keepHostedFolderBaseOf,
       hostedFolderBasesUsed: hostedFolderBasesUsedOf,
       execFolderBaseContents: execFolderBaseContentsOf,

@@ -334,7 +334,15 @@ export const spaceSubtreeTaskSearchLayer = Layer.effect(
                 ? compareCanonicalText(left.taskId, right.taskId)
                 : compareCanonicalText(right.updatedAt, left.updatedAt),
             )
-          const found = [...rankedTasks, ...recent].filter(
+          const ordered = [...rankedTasks, ...recent]
+          const found = [
+            ...ordered.filter(
+              (task) => taskPlacement.get(task.taskId)?.conversation !== true,
+            ),
+            ...ordered.filter(
+              (task) => taskPlacement.get(task.taskId)?.conversation === true,
+            ),
+          ].filter(
             (task) =>
               (input.authorPersonId === undefined ||
                 task.identity.personId === input.authorPersonId) &&

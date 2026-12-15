@@ -230,6 +230,7 @@ const SpaceThreadLinkSchema = Schema.Union([
     url: NonEmptyString,
     title: NonEmptyString,
     image: Schema.optional(NonEmptyString),
+    icon: Schema.optional(NonEmptyString),
   }),
   Schema.Struct({
     kind: Schema.Literal("port"),

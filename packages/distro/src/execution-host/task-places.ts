@@ -333,6 +333,7 @@ import {
   observeLocalProcessBirth,
   observeLocalProcessCommand,
   terminateObservedLocalProcess,
+  withProcessToolsEnvironment,
 } from "@outer/services/host-process"
 import {
   endPlaceHandlesOfServer,
@@ -444,6 +445,8 @@ import {
 } from "#outer/execution-host/place-real-roots"
 import type { PlaceJobNotices } from "#outer/execution-host/place-job-notices"
 import {
+  hostCopyRoot,
+  type LocalPlaceCopies,
   makeHostPlaceCopies,
   placeTaskFolder,
 } from "#outer/execution-host/host-place-copies"
@@ -465,6 +468,7 @@ import type {
 import {
   PLACE_PEER_CONTENT_BYTES,
   PLACE_PEER_HOLD_MS,
+  PlacePeerPrewarmSchema,
 } from "@outer/gate/contracts/place-peer"
 import {
   type JoinedPlaceFacts,
@@ -714,6 +718,7 @@ export type PlaceHostJudge = {
     readonly allowed: boolean
     readonly message?: string
     readonly asks?: PlaceOwnerAsks
+    readonly outsideSandbox?: true
   }>
 }
 
@@ -741,6 +746,7 @@ export type PlaceHostRequest = {
   readonly content: FolderContentStore | null
   readonly hosted?: PlaceHostedFolders | null
   readonly bases: {
+    readonly apply: SpaceFolderRuntimeServiceApi["applyHostedFolderBase"]
     readonly keep: SpaceFolderRuntimeServiceApi["keepHostedFolderBase"]
     readonly used: SpaceFolderRuntimeServiceApi["hostedFolderBasesUsed"]
   } | null
@@ -762,7 +768,11 @@ export type PlaceJudge = {
     readonly say?: string | undefined
     readonly review?: OuterPermissionReview | undefined
     readonly scratch?: TemporaryScratchScope | undefined
-  }) => Effect.Effect<{ readonly allowed: boolean; readonly message?: string }>
+  }) => Effect.Effect<{
+    readonly allowed: boolean
+    readonly message?: string
+    readonly outsideSandbox?: true
+  }>
   readonly finish: (place: PlaceRef) => Effect.Effect<void>
 }
 
@@ -1317,14 +1327,7 @@ type GivenPlaceCopy = PlaceCopy & {
   readonly given: TaskPlaceCopyInput["given"]
 }
 
-const FolderImageLabelSchema = Schema.fromJsonString(
-  Schema.Struct({
-    versionId: Schema.String,
-    shownAs: Schema.String,
-    builtAt: Schema.String,
-    paths: Schema.Array(Schema.String),
-  }),
-)
+const FolderImageLabelSchema = Schema.fromJsonString(PlacePeerPrewarmSchema)
 
 function placeReplyTold(reply: PlacePeerReply) {
   switch (reply.kind) {
@@ -1416,7 +1419,7 @@ function writableCopies(copies: ReadonlyArray<PlaceCopy>) {
 
 type TaskPlaceCopies = {
   readonly copies: ReadonlyArray<PlaceCopy>
-  readonly surface: PlaceCopies
+  readonly surface: LocalPlaceCopies
   listing: (folderId: string) => Map<string, HeldCopyEntry> | undefined
   position?: (folderId: string) => PlaceCopyPosition | undefined
   token: object | null
@@ -1753,13 +1756,17 @@ function samePlaceEntry(
 
 type ClashesFound = { clashes: ReadonlyArray<string> }
 
-type HostedOpening = {
-  readonly taskId: string
-  readonly personId?: string
-  readonly fromComputer: string
-  readonly content: FolderContentStore | null
+type HostedName = Extract<
+  PlacePeerAction,
+  { readonly kind: "open" }
+>["names"][number]
+
+type HostedOpening = Pick<
+  PlaceHostRequest,
+  "taskId" | "personId" | "fromComputer" | "content" | "bases"
+> & {
   readonly copies: ReadonlyArray<PlacePeerCopy>
-  readonly names: ReadonlyMap<string, string>
+  readonly names: ReadonlyMap<string, HostedName>
   readonly madeHere?: ReadonlyMap<string, MadeHere>
   readonly remembered?: boolean
   readonly tell: (notice: {
@@ -2676,13 +2683,24 @@ function withPlaceApiClient(environment: Readonly<Record<string, string>>) {
   }
 }
 
+const BASH_PROCESS_TOOLS_PROFILE = [
+  'if [ -n "${OUTER_PROCESS_TOOLS-}" ]; then',
+  '  case ":$PATH:" in',
+  '    ":$OUTER_PROCESS_TOOLS:"*) ;;',
+  '    *) PATH="$OUTER_PROCESS_TOOLS:$PATH"; export PATH ;;',
+  "  esac",
+  "fi",
+  'if [ -n "${BASH_VERSION-}" ] && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi',
+  "",
+].join("\n")
+
+const BASH_PROCESS_TOOLS_PROFILES = [".bash_profile", ".profile"] as const
+
 function withProcessTools(
   tools: string | undefined,
   environment: Readonly<Record<string, string>>,
 ) {
-  return tools === undefined
-    ? environment
-    : { ...environment, PATH: `${tools}:${environment.PATH ?? ""}` }
+  return withProcessToolsEnvironment(tools, environment)
 }
 
 function placeEgressMeta(
@@ -6632,11 +6650,15 @@ export const taskPlacesLayer = Layer.effect(
     const hostedRootsOf = (copied: TaskPlaceCopies | null | undefined) =>
       (copied?.copies ?? []).map((copy) => {
         const disk = copied?.surface.diskOf?.(copy.key)
-        return {
+        const root: Types.Mutable<
+          Extract<PlacePeerReply, { readonly kind: "opened" }>["roots"][number]
+        > = {
           key: copy.key,
           root: copy.root,
-          ...(disk === undefined ? {} : { disk }),
         }
+        if (copy.prewarmed !== undefined) root.prewarmed = copy.prewarmed
+        if (disk !== undefined) root.disk = disk
+        return root
       })
 
     const hostedTaskIsPrewarm = (taskId: string) =>
@@ -6688,19 +6710,19 @@ export const taskPlacesLayer = Layer.effect(
 
     const hostedCopiesOf = (
       hosted: HostedOpening,
-      surface: PlaceCopies,
+      surface: LocalPlaceCopies,
       place: PlaceRef,
       folder: string,
     ) =>
       Effect.forEach(hosted.copies, (copy) =>
         Effect.gen(function* () {
-          const name = hosted.names.get(copy.key)
-          if (name === undefined)
+          const named = hosted.names.get(copy.key)
+          if (named === undefined)
             return yield* new PlaceFailure({
               code: "refused",
               message: `${place.name} was asked to hold a copy of this Task's files without its Folder's name, so nothing was opened.`,
             })
-          const at = { folder, name }
+          const at = { folder, name: named.name }
           const made =
             copy.access === "read_only"
               ? null
@@ -6725,22 +6747,49 @@ export const taskPlacesLayer = Layer.effect(
             at,
             ...(disk === undefined ? {} : { disk }),
           })
+          const localRoot = surface[hostCopyRoot]
+          let prewarmed: FolderBaseApplied | undefined
+          if (
+            named.prewarm !== undefined &&
+            opened.disk === undefined &&
+            !opened.reused &&
+            copy.access === "read_write" &&
+            localRoot !== undefined &&
+            hosted.bases !== null
+          ) {
+            const folderId = folderOfCopyKey(copy.key)
+            if (
+              folderId !== null &&
+              copy.key ===
+                copyKey(
+                  taskPlaceSlot(hosted.taskId, exactPlaceName(place.key)),
+                  folderId,
+                )
+            )
+              prewarmed = yield* hosted.bases.apply({
+                leftOut: named.prewarm.leftOut,
+                folderId,
+                taskId: hosted.taskId,
+                personId: hosted.personId,
+                placeId: place.placeId,
+                root: localRoot(copy.key),
+              })
+          }
           if (made !== null && made.entries.length + made.removed.length > 0)
             yield* keepMadeHere(surface, copy, made, place, hosted.tell)
-          return opened
+          const placed: Types.Mutable<PlaceCopy> = {
+            key: copy.key,
+            holderTaskId: hosted.taskId,
+            folderId: copy.key,
+            access: copy.access,
+            primary: copy.primary,
+            root: opened.root,
+            given: null,
+          }
+          if (prewarmed !== undefined) placed.prewarmed = prewarmed
+          if (opened.disk !== undefined) placed.onDisk = true
+          return placed
         }).pipe(
-          Effect.map(
-            (opened): PlaceCopy => ({
-              key: copy.key,
-              holderTaskId: hosted.taskId,
-              folderId: copy.key,
-              access: copy.access,
-              primary: copy.primary,
-              root: opened.root,
-              given: null,
-              ...(opened.disk === undefined ? {} : { onDisk: true as const }),
-            }),
-          ),
           Effect.mapError((cause) =>
             unreachable(
               place,
@@ -8612,6 +8661,35 @@ export const taskPlacesLayer = Layer.effect(
                 ),
               ),
             )
+          const sandboxHome = session.environment.HOME
+          if (
+            process.platform === "darwin" &&
+            host &&
+            !ownShell &&
+            shellPersonHome === undefined &&
+            sandboxHome !== undefined &&
+            sandboxHome !== folderPath &&
+            physical.processTools !== undefined &&
+            Option.isSome(hostFiles) &&
+            Option.isSome(hostPath)
+          ) {
+            const fs = hostFiles.value
+            const paths = hostPath.value
+            yield* fs
+              .makeDirectory(sandboxHome, { recursive: true })
+              .pipe(Effect.ignore)
+            yield* Effect.forEach(BASH_PROCESS_TOOLS_PROFILES, (file) => {
+              const target = paths.join(sandboxHome, file)
+              return fs.exists(target).pipe(
+                Effect.flatMap((present) =>
+                  present
+                    ? Effect.void
+                    : fs.writeFileString(target, BASH_PROCESS_TOOLS_PROFILE),
+                ),
+                Effect.ignore,
+              )
+            })
+          }
           if (laidOutTemporary !== undefined)
             yield* useShortTemporary(
               session,
@@ -14738,6 +14816,7 @@ export const taskPlacesLayer = Layer.effect(
       from: Pick<PlaceCall, "attemptId" | "pluginData" | "context" | "person">,
       toolCallId: string,
       plugin?: PlacePluginServerStart,
+      authorizedOutsideSandbox?: true,
     ): Effect.Effect<PlaceAnswer, PlaceFailure> =>
       Effect.gen(function* () {
         const inside = permissionFor(session, given) === null
@@ -14776,6 +14855,11 @@ export const taskPlacesLayer = Layer.effect(
                 null,
                 false,
                 { toolCallId, command: operation.command, tracksFolder: true },
+                undefined,
+                session.physical.leavesSandbox === true &&
+                  authorizedOutsideSandbox === true
+                  ? true
+                  : undefined,
               ).pipe(
                 Effect.tap((placed) =>
                   Effect.sync(() => {
@@ -14911,7 +14995,12 @@ export const taskPlacesLayer = Layer.effect(
                   }
                 : undefined,
               undefined,
-              operation.outsideSandbox,
+              operation.outsideSandbox ??
+                (session.physical.leavesSandbox === true &&
+                operation.toolServer === undefined &&
+                authorizedOutsideSandbox === true
+                  ? true
+                  : undefined),
             )
             placed.attemptId = from.attemptId
             placed.command =
@@ -15913,7 +16002,7 @@ export const taskPlacesLayer = Layer.effect(
             })
         }
         const starts = { started: 0 }
-        const approved = new Set<string>()
+        const approved = new Map<string, boolean>()
         const settled = Effect.gen(function* () {
           const parked =
             place.vms && parkedProcess(input.taskId, place.placeId, operation)
@@ -16043,8 +16132,11 @@ export const taskPlacesLayer = Layer.effect(
                   permission: asking.permission,
                   patterns: asking.patterns,
                 })
+                if (approved.has(judgedKey))
+                  return approved.get(judgedKey) === true
+                    ? { allowed: true, outsideSandbox: true as const }
+                    : { allowed: true }
                 if (
-                  approved.has(judgedKey) ||
                   shown.covers({
                     taskId: input.taskId,
                     approvedBy: input.approvedBy,
@@ -16077,9 +16169,11 @@ export const taskPlacesLayer = Layer.effect(
                       }
                     : {}),
                 })
-                if (decision.allowed) approved.add(judgedKey)
+                if (decision.allowed)
+                  approved.set(judgedKey, decision.outsideSandbox === true)
                 return decision
               })
+            let authorizedOutsideSandbox: true | undefined
             if (judged !== null) {
               const decision = yield* judgeAsked(
                 judged,
@@ -16094,6 +16188,8 @@ export const taskPlacesLayer = Layer.effect(
                     decision.message ??
                     `${place.name}'s rules did not approve this call.`,
                 })
+              if (decision.outsideSandbox === true)
+                authorizedOutsideSandbox = true
             }
             yield* (yield* Ref.get(before))({
               taskId: input.taskId,
@@ -16113,6 +16209,7 @@ export const taskPlacesLayer = Layer.effect(
               },
               input.toolCallId,
               plugin?.plugin,
+              authorizedOutsideSandbox,
             ).pipe(Effect.provideService(PlaceCallStarts, starts))
             if (answer.kind === "process.start")
               session.lastCallAt = Number.MAX_SAFE_INTEGER
@@ -16702,6 +16799,22 @@ export const taskPlacesLayer = Layer.effect(
 
     type LaidCopy = Effect.Success<ReturnType<typeof withFolderBases>>[number]
 
+    const nameForHost = (
+      taskId: string,
+      key: string,
+      laid: LaidCopy,
+    ): HostedName => {
+      const { copy } = laid
+      const ask =
+        copy.access === "read_write" &&
+        copy.holderTaskId === taskId &&
+        laid.prewarmed === undefined &&
+        laid.disk?.want !== "fresh"
+      const name: Types.Mutable<HostedName> = { key, name: copy.folderName }
+      if (ask) name.prewarm = { leftOut: copy.leftOut }
+      return name
+    }
+
     const sentWithBases: <
       Made extends {
         readonly action: PlacePeerAction
@@ -17164,10 +17277,9 @@ export const taskPlacesLayer = Layer.effect(
               action: {
                 kind: "open" as const,
                 copies: peerCopies,
-                names: inputs.map((copy, index) => ({
-                  key: peerCopies[index]!.key,
-                  name: copy.folderName,
-                })),
+                names: layered.map((laid, index) =>
+                  nameForHost(taskId, peerCopies[index]!.key, laid),
+                ),
               },
             }
           })
@@ -17187,7 +17299,9 @@ export const taskPlacesLayer = Layer.effect(
                 "it did not say where it keeps this Task's files",
               )
             const prewarmed =
-              layered[index]?.prewarmed ?? prewarmedOfDisk(there?.disk)
+              layered[index]?.prewarmed ??
+              there?.prewarmed ??
+              prewarmedOfDisk(there?.disk)
             const made: Types.Mutable<PlaceCopy> = {
               key,
               holderTaskId: copy.holderTaskId,
@@ -17348,10 +17462,7 @@ export const taskPlacesLayer = Layer.effect(
             action: {
               kind: "open" as const,
               copies: peerCopies,
-              names: asked.map(({ copy, key }) => ({
-                key,
-                name: copy.folderName,
-              })),
+              names: asked.map((laid) => nameForHost(taskId, laid.key, laid)),
               joining: added.map(({ key }) => key),
             },
           }
@@ -17397,7 +17508,8 @@ export const taskPlacesLayer = Layer.effect(
               place,
               "it did not say where it keeps this Task's files",
             )
-          const prewarmed = layer ?? prewarmedOfDisk(there?.disk)
+          const prewarmed =
+            layer ?? there?.prewarmed ?? prewarmedOfDisk(there?.disk)
           const made: Types.Mutable<PlaceCopy> = {
             key,
             holderTaskId: copy.holderTaskId,
@@ -18426,6 +18538,7 @@ export const taskPlacesLayer = Layer.effect(
       readonly operation: PlaceOperation
       readonly toolCallId: string
       readonly starts: { started: number }
+      readonly authorizedOutsideSandbox?: true
     }) =>
       Effect.gen(function* () {
         const { session } = input
@@ -18457,6 +18570,7 @@ export const taskPlacesLayer = Layer.effect(
             },
             input.toolCallId,
             plugin?.plugin,
+            input.authorizedOutsideSandbox,
           ).pipe(Effect.provideService(PlaceCallStarts, input.starts))
           if (answer.kind === "process.start")
             session.lastCallAt = Number.MAX_SAFE_INTEGER
@@ -18662,9 +18776,14 @@ export const taskPlacesLayer = Layer.effect(
       place: PlaceRef,
       opening: Pick<
         HostedOpening,
-        "taskId" | "fromComputer" | "copies" | "names"
+        | "taskId"
+        | "personId"
+        | "fromComputer"
+        | "copies"
+        | "names"
+        | "content"
+        | "bases"
       > & {
-        readonly content: FolderContentStore | null
         readonly joining: ReadonlyArray<string>
       },
     ) =>
@@ -18695,6 +18814,8 @@ export const taskPlacesLayer = Layer.effect(
         const joined = yield* hostedCopiesOf(
           {
             taskId: opening.taskId,
+            personId: opening.personId,
+            bases: opening.bases,
             fromComputer: opening.fromComputer,
             copies: opening.copies.filter((copy) => joining.has(copy.key)),
             names: opening.names,
@@ -18790,7 +18911,11 @@ export const taskPlacesLayer = Layer.effect(
                 Effect.provide(captureServices),
                 Effect.orElseSucceed(() => null),
               )
-        if (folderKey === null || folderKey !== action.base.folderKey)
+        if (
+          folderId === null ||
+          folderKey === null ||
+          folderKey !== action.base.folderKey
+        )
           return {
             kind: "refused" as const,
             message:
@@ -18801,11 +18926,22 @@ export const taskPlacesLayer = Layer.effect(
             action.base.files.map((file) => [file.contentDigest, file]),
           ).values(),
         ]
+        const localRoot = surface[hostCopyRoot]
         let read = 0
         const startedAt = yield* Clock.currentTimeMillis
         yield* whileTransferring(
           session,
           bases.keep({
+            tree:
+              localRoot === undefined
+                ? undefined
+                : {
+                    folderId,
+                    placeId: session.place.placeId,
+                    taskId: request.taskId,
+                    personId: request.personId,
+                    root: localRoot(action.key),
+                  },
             folderKey,
             version: action.base.version,
             keeps: action.base.keeps,
@@ -19154,11 +19290,11 @@ export const taskPlacesLayer = Layer.effect(
               existing !== undefined &&
               (yield* joinedHere(existing, place, {
                 taskId: request.taskId,
+                personId: request.personId,
+                bases: request.bases,
                 fromComputer: request.fromComputer,
                 copies: action.copies,
-                names: new Map(
-                  action.names.map((named) => [named.key, named.name]),
-                ),
+                names: new Map(action.names.map((named) => [named.key, named])),
                 content: request.content,
                 joining: action.joining ?? [],
               }))
@@ -19196,10 +19332,9 @@ export const taskPlacesLayer = Layer.effect(
               taskId: request.taskId,
               personId: request.personId,
               fromComputer: request.fromComputer,
+              bases: request.bases,
               copies: action.copies,
-              names: new Map(
-                action.names.map((named) => [named.key, named.name]),
-              ),
+              names: new Map(action.names.map((named) => [named.key, named])),
               madeHere,
               remembered: before !== null && before !== undefined,
               content: request.content,
@@ -19300,6 +19435,7 @@ export const taskPlacesLayer = Layer.effect(
                   message: beyond,
                 },
               }
+            let authorizedOutsideSandbox: true | undefined
             if (asked !== null) {
               const review = describedReview(described)
               const decision = yield* request.judge.authorize({
@@ -19341,6 +19477,8 @@ export const taskPlacesLayer = Layer.effect(
                       `${session.place.name}'s rules did not approve this call.`,
                   },
                 }
+              if (decision.outsideSandbox === true)
+                authorizedOutsideSandbox = true
             }
             if (action.receiptAttemptId !== undefined && receipts === undefined)
               return {
@@ -19396,6 +19534,7 @@ export const taskPlacesLayer = Layer.effect(
               operation: action.operation,
               toolCallId: action.toolCallId,
               starts,
+              authorizedOutsideSandbox,
             }).pipe(
               Effect.map((answer): PlaceCallResult => ({ ok: true, answer })),
               Effect.catchCause((cause) =>

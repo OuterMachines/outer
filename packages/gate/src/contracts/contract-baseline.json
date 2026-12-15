@@ -1,5 +1,5 @@
 {
-  "revision": 14,
+  "revision": 15,
   "peerProtocol": 105,
   "messages": {
     "http:appPlaces.pair request": {
@@ -186558,6 +186558,36 @@
                 }
               ],
               "description": "The page's preview image as stored with the message, read like a file the message carries; null when the page has none or it was not fetched."
+            },
+            "icon": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mediaType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "name",
+                "mediaType",
+                "sizeBytes",
+                "sha256"
+              ],
+              "additionalProperties": true,
+              "description": "The site's icon as stored with the message, read like a file the message carries: the page's apple-touch-icon, else its icon, else /favicon.ico. Present only when the page names no preview image and one of them could be read."
             }
           },
           "required": [
@@ -190772,6 +190802,23 @@
                       },
                       "name": {
                         "$ref": "#/components/schemas/TaskFolderName"
+                      },
+                      "prewarm": {
+                        "type": "object",
+                        "properties": {
+                          "leftOut": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          }
+                        },
+                        "required": [
+                          "leftOut"
+                        ],
+                        "additionalProperties": true,
+                        "description": "The Task holder asks for the host's prewarmed build in this fresh writable checkout, excluding these paths. Hosts that do not know the request open the copy as before."
                       }
                     },
                     "required": [
@@ -192861,6 +192908,34 @@
                   "root": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "prewarmed": {
+                    "type": "object",
+                    "properties": {
+                      "versionId": {
+                        "type": "string"
+                      },
+                      "shownAs": {
+                        "type": "string"
+                      },
+                      "builtAt": {
+                        "type": "string"
+                      },
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "versionId",
+                      "shownAs",
+                      "builtAt",
+                      "paths"
+                    ],
+                    "additionalProperties": true,
+                    "description": "The ignored outputs the host cloned into this checkout and the Folder version they came from."
                   },
                   "disk": {
                     "type": "object",
@@ -301279,6 +301354,23 @@
                       },
                       "name": {
                         "$ref": "#/components/schemas/TaskFolderName"
+                      },
+                      "prewarm": {
+                        "type": "object",
+                        "properties": {
+                          "leftOut": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          }
+                        },
+                        "required": [
+                          "leftOut"
+                        ],
+                        "additionalProperties": true,
+                        "description": "The Task holder asks for the host's prewarmed build in this fresh writable checkout, excluding these paths. Hosts that do not know the request open the copy as before."
                       }
                     },
                     "required": [
@@ -303380,6 +303472,34 @@
                   "root": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "prewarmed": {
+                    "type": "object",
+                    "properties": {
+                      "versionId": {
+                        "type": "string"
+                      },
+                      "shownAs": {
+                        "type": "string"
+                      },
+                      "builtAt": {
+                        "type": "string"
+                      },
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "versionId",
+                      "shownAs",
+                      "builtAt",
+                      "paths"
+                    ],
+                    "additionalProperties": true,
+                    "description": "The ignored outputs the host cloned into this checkout and the Folder version they came from."
                   },
                   "disk": {
                     "type": "object",

@@ -77,7 +77,10 @@ import {
   projectComposerCommandEntries,
   projectComposerFolderEntries,
 } from "#outer/spaces/services/space-projection/composer"
-import { internalModelCatalogFor } from "#outer/spaces/services/space-projection/models"
+import {
+  internalModelCatalogFor,
+  processorCompatibilityForSpace,
+} from "#outer/spaces/services/space-projection/models"
 import { makeSpaceViewMaterializer } from "#outer/spaces/services/space-view-materializer"
 import {
   projectPersonalRootTree,
@@ -530,6 +533,20 @@ export function internalProcessorModelCatalog(
     buildProjectionData(context, undefined, spaceSlug),
     (data) => internalModelCatalogFor(data, spaceSlug),
   )
+}
+
+export function accountProcessorModelCatalog(
+  context: SpaceOperationContext,
+  spaceSlug: string,
+) {
+  return Effect.gen(function* () {
+    const data = yield* buildProjectionData(context, undefined, spaceSlug)
+    const catalog = yield* internalModelCatalogFor(data, spaceSlug)
+    return {
+      processors: processorCompatibilityForSpace(data),
+      catalog,
+    }
+  })
 }
 
 export const outerSpaceGraphCompilerLayer = Layer.effect(

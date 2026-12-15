@@ -37,6 +37,11 @@ type ResultsHolder = {
 
 type ResultsToNewRoot = { readonly spaceId: string }
 
+type ResultsToTargetSpace = {
+  readonly spaceId: string
+  readonly conversationTaskId: string | undefined
+}
+
 function isSpaceConversation(task: ResultsHolder) {
   return (
     task.taskId === task.rootRef.taskId &&
@@ -72,13 +77,30 @@ export function resolveTaskResultsTo<E>(input: {
   readonly resultsTo: TaskResultsTo
   readonly creator: ResultsHolder
   readonly newRoot?: ResultsToNewRoot
+  readonly targetSpace?: ResultsToTargetSpace
   readonly taskOf: (
     taskId: string,
   ) => Effect.Effect<Option.Option<ResultsHolder>, E>
 }) {
   return Effect.gen(function* () {
     const conversation = input.resultsTo === TASK_RESULTS_TO_CONVERSATION
-    const named = conversation ? input.creator.rootRef.taskId : input.resultsTo
+    const targetsOtherSpaceConversation =
+      conversation &&
+      input.targetSpace !== undefined &&
+      input.targetSpace.spaceId !== input.creator.identity.spaceId
+    const targetConversationId = targetsOtherSpaceConversation
+      ? input.targetSpace.conversationTaskId
+      : undefined
+    if (targetsOtherSpaceConversation && targetConversationId === undefined)
+      return yield* new TaskResultsToRefused({
+        message: `results_to_refused: Space ${input.targetSpace.spaceId} has no conversation of yours for "conversation" to name, so nothing can be woken by this Task's results; name a Task you may message, or leave resultsTo off. Nothing was asked or created.`,
+      })
+    const named =
+      targetConversationId !== undefined
+        ? targetConversationId
+        : conversation
+          ? input.creator.rootRef.taskId
+          : input.resultsTo
     const target =
       named === input.creator.taskId
         ? Option.some(input.creator)
@@ -101,6 +123,24 @@ export function resolveTaskResultsTo<E>(input: {
           'results_to_refused: there is no Space conversation above this Task to wake with "conversation"; name a Task you may message, or leave resultsTo off. Nothing was asked or created.',
       })
     if (named === input.creator.taskId) return target.value
+    if (targetsOtherSpaceConversation) {
+      if (input.creator.replyOnly === true)
+        return yield* new TaskResultsToRefused({
+          message: `results_to_refused: this Task may only reply in its own thread, so it cannot have Task ${named} woken by its results. Nothing was asked or created.`,
+        })
+      if (target.value.identity.personId !== input.creator.identity.personId)
+        return yield* new TaskResultsToRefused({
+          message: resultsToAnotherPersons(named),
+        })
+      if (
+        target.value.identity.spaceId !== input.targetSpace.spaceId ||
+        !isSpaceConversation(target.value)
+      )
+        return yield* new TaskResultsToRefused({
+          message: `results_to_refused: Space ${input.targetSpace.spaceId} has no conversation of yours for "conversation" to name, so nothing can be woken by this Task's results; name a Task you may message, or leave resultsTo off. Nothing was asked or created.`,
+        })
+      return target.value
+    }
     if (input.newRoot !== undefined && isSpaceConversation(input.creator)) {
       const refused = newRootRefusal({
         creator: input.creator,

@@ -38,3 +38,14 @@ export function internalProcessorModelCatalog(
     ),
   )
 }
+
+export function accountProcessorModelCatalog(
+  context: SpaceOperationContext,
+  spaceSlug: string,
+) {
+  return loadSpaceProjectionImplementation.pipe(
+    Effect.flatMap((module) =>
+      module.accountProcessorModelCatalog(context, spaceSlug),
+    ),
+  )
+}

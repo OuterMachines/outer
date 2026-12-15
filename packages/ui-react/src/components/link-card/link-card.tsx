@@ -14,6 +14,7 @@ import {
   type RefObject,
   useCallback,
   useRef,
+  useState,
 } from "react"
 
 export type LinkCardAction =
@@ -35,6 +36,7 @@ export interface LinkCardProps {
   readonly title: string
   readonly address: string
   readonly image?: string | undefined
+  readonly icon?: string | undefined
   readonly closed?: boolean | undefined
   readonly note?: string | undefined
   readonly action?: LinkCardAction | undefined
@@ -48,7 +50,7 @@ function LinkGlobe() {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.2"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -57,6 +59,20 @@ function LinkGlobe() {
       <path d="M3 12h18" />
       <path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" />
     </svg>
+  )
+}
+
+function LinkSiteIcon({ icon }: { readonly icon: string | undefined }) {
+  const [failed, setFailed] = useState<string | undefined>(undefined)
+  if (icon === undefined || failed === icon) return <LinkGlobe />
+  return (
+    <img
+      {...stylex.props(s0.siteIcon)}
+      src={icon}
+      alt=""
+      decoding="async"
+      onError={() => setFailed(icon)}
+    />
   )
 }
 
@@ -159,6 +175,7 @@ function LinkCardBody({
   title,
   address,
   image,
+  icon,
   closed = false,
   note,
   action,
@@ -179,10 +196,8 @@ function LinkCardBody({
       onPointerDown={opening.pointerDown}
       onClick={opening.click}
     >
-      <div {...stylex.props(s0.picture, closed && s0.pictureClosed)}>
-        {image === undefined ? (
-          <LinkGlobe />
-        ) : (
+      {image === undefined ? null : (
+        <div {...stylex.props(s0.picture, closed && s0.pictureClosed)}>
           <img
             {...stylex.props(s0.image)}
             src={image}
@@ -197,9 +212,14 @@ function LinkCardBody({
               )
             }}
           />
-        )}
-      </div>
+        </div>
+      )}
       <div {...stylex.props(s0.footer)}>
+        {image === undefined ? (
+          <div {...stylex.props(s0.iconBadge, closed && s0.pictureClosed)}>
+            <LinkSiteIcon icon={icon} />
+          </div>
+        ) : null}
         <div {...stylex.props(s0.text)} ref={opening.text}>
           <span {...stylex.props(s0.title)}>{title}</span>
           <span {...stylex.props(s0.address)}>{address}</span>

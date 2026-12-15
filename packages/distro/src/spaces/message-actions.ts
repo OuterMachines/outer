@@ -91,6 +91,8 @@ import {
   awaitProcessorRuntimePacks,
 } from "#outer/spaces/services/processor-model-discovery"
 import { processorCompatibilityForSpace } from "#outer/spaces/services/space-projection/models"
+import { accountProcessorModelCatalog } from "#outer/spaces/services/space-projection-lazy-operations"
+import { spaceOperationContextForPerson } from "#outer/spaces/operation-context"
 import { productPluginImagesFor } from "#outer/plugins/plugin-image"
 import {
   agentExecutionDefaults,
@@ -2151,9 +2153,29 @@ function spaceExecutionSettings(
             ),
           ),
         })
-    const listedProcessors = processorCompatibilityForSpace(runtime).filter(
+    const accountCatalog =
+      scope === "all"
+        ? yield* accountProcessorModelCatalog(
+            spaceOperationContextForPerson(ownerPersonId),
+            spaceSlug,
+          ).pipe(
+            Effect.provideService(ProcessorModelDiscoveryPatience, "wait"),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined
+    const spaceProcessors = processorCompatibilityForSpace(runtime).filter(
       (processor) => processorIds.has(processor.processorId),
     )
+    const listedProcessors =
+      accountCatalog === undefined
+        ? spaceProcessors
+        : [
+            ...new Map(
+              [...spaceProcessors, ...accountCatalog.processors].map(
+                (processor) => [processor.processorId, processor] as const,
+              ),
+            ).values(),
+          ]
     const vmPlaces = yield* readPlaceVmFacts
     const images = yield* productPluginImagesFor([
       ...[...vmPlaces.values()].flatMap((fact) =>
@@ -2176,14 +2198,36 @@ function spaceExecutionSettings(
     const listedProcessorIds = new Set(
       listedProcessors.map((processor) => processor.processorId),
     )
+    const allScopeRoutes =
+      accountCatalog === undefined
+        ? routes
+        : [
+            ...routes,
+            ...accountCatalog.catalog.executionModels.filter(
+              (route) => !processorIds.has(route.processorId),
+            ),
+          ]
+    const unavailableForProcessors =
+      accountCatalog === undefined
+        ? runtime.internalModelCatalog.unavailableRoutes
+        : [
+            ...runtime.internalModelCatalog.unavailableRoutes,
+            ...accountCatalog.catalog.unavailableRoutes.filter(
+              (route) => !processorIds.has(route.processorId),
+            ),
+          ]
     const listedRoutes = spaceExecutionModelsInScope({
-      routes: routes.filter((route) =>
+      routes: allScopeRoutes.filter((route) =>
         listedProcessorIds.has(route.processorId),
       ),
       scope,
       defaults: visibleDefaults,
       agent: visibleAgent,
     })
+    const choiceRoutes =
+      scope === "all"
+        ? listedRoutes.filter((route) => processorIds.has(route.processorId))
+        : listedRoutes
     let setup: SpaceExecutionSetup = {
       modelScope: scope,
       selectedChoiceId:
@@ -2196,16 +2240,16 @@ function spaceExecutionSettings(
         listedProcessors,
         currentProviders,
         images,
-        runtime.internalModelCatalog.unavailableRoutes,
+        unavailableForProcessors,
         listedRoutes,
       ),
       providers: spaceExecutionSetupProviders(currentProviders, images),
       ...(visibleAgentId !== undefined && visibleAgent !== undefined
         ? spaceExecutionSetupChoices(
-            agentRoutes(listedRoutes, visibleAgent),
+            agentRoutes(choiceRoutes, visibleAgent),
             visibleAgentId,
           )
-        : spaceExecutionSetupChoices(listedRoutes)),
+        : spaceExecutionSetupChoices(choiceRoutes)),
       owner: owner.name,
       mayChange: { agent: mayChangeAgent },
       managed:

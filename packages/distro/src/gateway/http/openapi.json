@@ -160689,6 +160689,36 @@
                   }
                 ],
                 "description": "The page's preview image as stored with the message, read like a file the message carries; null when the page has none or it was not fetched."
+              },
+              "icon": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mediaType": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sizeBytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "mediaType",
+                  "sizeBytes",
+                  "sha256"
+                ],
+                "additionalProperties": true,
+                "description": "The site's icon as stored with the message, read like a file the message carries: the page's apple-touch-icon, else its icon, else /favicon.ico. Present only when the page names no preview image and one of them could be read."
               }
             },
             "required": [

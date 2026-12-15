@@ -56,6 +56,13 @@ const SITE_CARD_PATH = "/card"
 const SITE_CARD_IMAGE_PATH = "/card.png"
 const SITE_CARD_GZIP_PATH = "/card-gzip"
 const SITE_CARD_AVIF_PATH = "/card.avif"
+const SITE_ICON_PAGE_PATH = "/no-image"
+const SITE_TOUCH_ICON_PATH = "/apple-touch-icon.png"
+const SITE_ICON_PATH = "/icon.png"
+const SITE_ICON = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAeElEQVR42u2XwQ3AIAwDGaczsb+6RjsBCONYcQSW+HL3SpzWKuXtz7fyUqASGRZOSUTBtySi4ZCECr4koYZPJZAPRqEkGPCOCCyABhKIhsMS1gJsrsAVqC9wxhxIH8UllpF8HacXEotKZlFKLWq5xWFicZpZHKfq/OZZO0XXl5jJAAAAAElFTkSuQmCC",
+  "base64",
+)
 const SITE_CARD_REFUSAL =
   '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>Attention Required!</title></head>\n<body><p>Sorry, you have been blocked.</p></body>\n</html>\n'
 const SITE_CARD_IMAGE = Buffer.from(
@@ -69,6 +76,10 @@ const SITE_CARD_AVIF = Buffer.from(
 
 function siteCardPage(hostname: string) {
   return `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>${hostname}</title><meta property="og:title" content="${hostname} card" /><meta property="og:image" content="${SITE_CARD_IMAGE_PATH}" /></head>\n<body><p>${SITE_BODY}</p></body>\n</html>\n`
+}
+
+function siteIconPage(hostname: string) {
+  return `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>${hostname} without an image</title><link rel="icon" href="${SITE_ICON_PATH}" /><link rel="apple-touch-icon" href="${SITE_TOUCH_ICON_PATH}" /></head>\n<body><p>${SITE_BODY}</p></body>\n</html>\n`
 }
 
 function siteGzipCardPage(hostname: string) {
@@ -351,7 +362,10 @@ export function serveSites(input: {
               (path === SITE_CARD_PATH ||
                 path === SITE_CARD_IMAGE_PATH ||
                 path === SITE_CARD_GZIP_PATH ||
-                path === SITE_CARD_AVIF_PATH) &&
+                path === SITE_CARD_AVIF_PATH ||
+                path === SITE_ICON_PAGE_PATH ||
+                path === SITE_TOUCH_ICON_PATH ||
+                path === SITE_ICON_PATH) &&
               (request.headers["user-agent"] ?? "").trim() === ""
             ) {
               response.writeHead(403, {
@@ -365,6 +379,18 @@ export function serveSites(input: {
                 "content-type": "text/html; charset=utf-8",
               })
               response.end(siteCardPage(hostname))
+              return
+            }
+            if (path === SITE_ICON_PAGE_PATH) {
+              response.writeHead(200, {
+                "content-type": "text/html; charset=utf-8",
+              })
+              response.end(siteIconPage(hostname))
+              return
+            }
+            if (path === SITE_TOUCH_ICON_PATH || path === SITE_ICON_PATH) {
+              response.writeHead(200, { "content-type": "image/png" })
+              response.end(SITE_ICON)
               return
             }
             if (path === SITE_CARD_IMAGE_PATH) {

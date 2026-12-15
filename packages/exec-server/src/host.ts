@@ -66,6 +66,58 @@ const EXEC_SERVER_INSPECT_TIMEOUT_MS = 5_000
 const SHORT_SOCKET_PARENT = "/tmp"
 const PROCESS_TOOLS = ["ps", "pgrep", "pkill", "killall"] as const
 const PROCESS_TOOLS_FOLDER = "process-tools"
+const PROCESS_TOOLS_ZSH_FOLDER = "zsh"
+const PROCESS_TOOLS_ZSH_FILES = [
+  ".zshenv",
+  ".zprofile",
+  ".zshrc",
+  ".zlogin",
+] as const
+
+const shellSingleQuoted = (value: string) =>
+  `'${value.replaceAll("'", "'\\''")}'`
+
+const zshShimScript = (processTools: string, file: string) => {
+  const quoted = shellSingleQuoted(processTools)
+  return [
+    '_outer_pt_shim="$ZDOTDIR"',
+    'ZDOTDIR="${OUTER_USER_ZDOTDIR:-$HOME}"',
+    `if [[ -n "$ZDOTDIR" && "$ZDOTDIR" != "$_outer_pt_shim" && -r "$ZDOTDIR/${file}" ]]; then source "$ZDOTDIR/${file}"; fi`,
+    'if [[ -n "$ZDOTDIR" && "$ZDOTDIR" != "$_outer_pt_shim" ]]; then export OUTER_USER_ZDOTDIR="$ZDOTDIR"; fi',
+    'ZDOTDIR="$_outer_pt_shim"',
+    "unset _outer_pt_shim",
+    `path=( ${quoted} \${path:#${quoted}} )`,
+    "export PATH",
+    "",
+  ].join("\n")
+}
+
+const ensureProcessTools = (folder: string, executablePath: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const processTools = path.join(folder, PROCESS_TOOLS_FOLDER)
+    yield* fs.makeDirectory(processTools, { recursive: true })
+    yield* Effect.forEach(PROCESS_TOOLS, (tool) => {
+      const link = path.join(processTools, tool)
+      return fs
+        .exists(link)
+        .pipe(
+          Effect.flatMap((present) =>
+            present ? Effect.void : fs.symlink(executablePath, link),
+          ),
+        )
+    })
+    const zshFolder = path.join(processTools, PROCESS_TOOLS_ZSH_FOLDER)
+    yield* fs.makeDirectory(zshFolder, { recursive: true })
+    yield* Effect.forEach(PROCESS_TOOLS_ZSH_FILES, (file) =>
+      fs.writeFileString(
+        path.join(zshFolder, file),
+        zshShimScript(processTools, file),
+      ),
+    )
+    return processTools
+  })
 
 const failure = (message: string, cause?: unknown) =>
   placeError({ code: "transport_failed", message, cause })
@@ -122,13 +174,8 @@ export const hostExecServersLayer = (
             return yield* failure(
               `The exec server's folder ${folder} is longer than a Unix socket inside it allows.`,
             )
-          if (process.platform === "darwin") {
-            const processTools = path.join(folder, PROCESS_TOOLS_FOLDER)
-            yield* fs.makeDirectory(processTools)
-            yield* Effect.forEach(PROCESS_TOOLS, (tool) =>
-              fs.symlink(executablePath, path.join(processTools, tool)),
-            )
-          }
+          if (process.platform === "darwin")
+            yield* ensureProcessTools(folder, executablePath)
           const minted = yield* hub
             .mint({
               folder,
@@ -232,7 +279,6 @@ export const hostExecServersLayer = (
       const openWith = (instanceKey: string | null) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem
-          const path = yield* Path.Path
           const hub = yield* localPlaceHub
           const executablePath = yield* fs.realPath(yield* executable)
           const instance = yield* Effect.acquireRelease(
@@ -250,7 +296,7 @@ export const hostExecServersLayer = (
           )
           const processTools =
             process.platform === "darwin"
-              ? path.join(instance.folder, PROCESS_TOOLS_FOLDER)
+              ? yield* ensureProcessTools(instance.folder, executablePath)
               : undefined
           const target = {
             path: `local:${instance.instanceId}`,

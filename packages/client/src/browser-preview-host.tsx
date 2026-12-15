@@ -107,6 +107,15 @@ const decodeFailLoadEvent = Schema.decodeUnknownOption(
     isMainFrame: Schema.optional(Schema.Boolean),
   }),
 )
+const decodeRenderProcessGoneEvent = Schema.decodeUnknownOption(
+  Schema.Struct({
+    details: Schema.optional(
+      Schema.Struct({
+        reason: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+)
 const decodePickIpcEvent = Schema.decodeUnknownOption(
   Schema.Struct({
     channel: Schema.Literal(DESKTOP_BROWSER_PREVIEW_PICK_CHANNEL),
@@ -290,6 +299,10 @@ function DesktopWebviewPane({
     [active, picking, syncPickingToGuest],
   )
 
+  const [mountUrl] = useState(() =>
+    tab.reloadNonce > 0 ? tab.url : tab.initialUrl,
+  )
+
   const attachWebview = useCallback(
     (container: HTMLDivElement | null) => {
       if (container === null) return undefined
@@ -297,9 +310,12 @@ function DesktopWebviewPane({
       view.setAttribute("allowpopups", "true")
       view.setAttribute("partition", bridge.partition)
       view.setAttribute("webpreferences", bridge.webPreferences)
-      view.setAttribute("src", tab.initialUrl)
+      view.setAttribute("src", mountUrl)
+      view.style.display = "inline-flex"
       view.style.width = "100%"
       view.style.height = "100%"
+      view.style.minWidth = "0"
+      view.style.minHeight = "0"
       view.style.border = "0"
       view.style.background = "#ffffff"
       view.style.flex = "1"
@@ -456,6 +472,24 @@ function DesktopWebviewPane({
         }))
       }
 
+      const handleRenderProcessGone = (event: Event) => {
+        if (webviewRef.current !== view) return
+        const decoded = decodeRenderProcessGoneEvent(event)
+        const reason = Option.isSome(decoded)
+          ? decoded.value.details?.reason
+          : undefined
+        if (reason === "clean-exit") return
+        readyRef.current = false
+        onUpdateTab(tab.id, (current) => ({
+          ...current,
+          loading: false,
+          errorMessage:
+            reason === "oom"
+              ? "This page ran out of memory."
+              : "This page stopped unexpectedly.",
+        }))
+      }
+
       const handleIpcMessage = (event: Event) => {
         if (Option.isSome(decodePointerDownIpcEvent(event))) {
           onGuestPointerDown()
@@ -498,6 +532,7 @@ function DesktopWebviewPane({
       view.addEventListener("did-navigate-in-page", handleNavigateInPage)
       view.addEventListener("page-title-updated", handleTitleUpdated)
       view.addEventListener("did-fail-load", handleFailLoad)
+      view.addEventListener("render-process-gone", handleRenderProcessGone)
       view.addEventListener("ipc-message", handleIpcMessage)
       container.appendChild(view)
 
@@ -512,6 +547,7 @@ function DesktopWebviewPane({
         view.removeEventListener("did-navigate-in-page", handleNavigateInPage)
         view.removeEventListener("page-title-updated", handleTitleUpdated)
         view.removeEventListener("did-fail-load", handleFailLoad)
+        view.removeEventListener("render-process-gone", handleRenderProcessGone)
         view.removeEventListener("ipc-message", handleIpcMessage)
         view.remove()
       }
@@ -519,6 +555,7 @@ function DesktopWebviewPane({
     [
       bridge.partition,
       bridge.webPreferences,
+      mountUrl,
       onCancelPick,
       onGuestPointerDown,
       onPicked,
@@ -526,7 +563,6 @@ function DesktopWebviewPane({
       onUpdateTab,
       syncPickingToGuest,
       tab.id,
-      tab.initialUrl,
     ],
   )
 
@@ -537,6 +573,8 @@ function DesktopWebviewPane({
         position: "absolute",
         inset: 0,
         display: "flex",
+        contain: "strict",
+        transform: "translateZ(0)",
         visibility: active ? "visible" : "hidden",
         pointerEvents: active ? "auto" : "none",
         zIndex: active ? 1 : 0,
@@ -886,13 +924,24 @@ function BrowserPreviewCore({
       setCommentTarget(undefined)
       setPicking(false)
       if (desktopPreview !== undefined) {
+        const handle = webviewsRef.current.get(activeTab.id)
+        if (handle === undefined || !handle.isReady()) {
+          updateTab(activeTab.id, (tab) => ({
+            ...tab,
+            url: normalized,
+            reloadNonce: tab.reloadNonce + 1,
+            loading: true,
+            errorMessage: undefined,
+          }))
+          return
+        }
         updateTab(activeTab.id, (tab) => ({
           ...tab,
           url: normalized,
           loading: true,
           errorMessage: undefined,
         }))
-        webviewsRef.current.get(activeTab.id)?.navigate(normalized)
+        handle.navigate(normalized)
         return
       }
       updateTab(activeTab.id, (tab) => {
@@ -975,16 +1024,25 @@ function BrowserPreviewCore({
     setCommentTarget(undefined)
     setPicking(false)
     if (desktopPreview !== undefined) {
+      const handle = webviewsRef.current.get(activeTab.id)
+      if (handle === undefined || !handle.isReady()) {
+        updateTab(activeTab.id, (tab) => ({
+          ...tab,
+          reloadNonce: tab.reloadNonce + 1,
+          loading: true,
+          errorMessage: undefined,
+        }))
+        return
+      }
       updateTab(activeTab.id, (tab) => ({
         ...tab,
         loading: true,
         errorMessage: undefined,
       }))
-      const handle = webviewsRef.current.get(activeTab.id)
       if (activeTab.errorMessage !== undefined) {
-        handle?.navigate(activeTab.url)
+        handle.navigate(activeTab.url)
       } else {
-        handle?.reload()
+        handle.reload()
       }
       return
     }
@@ -1198,6 +1256,7 @@ function BrowserPreviewCore({
         position: "relative",
         flex: 1,
         minHeight: 0,
+        minWidth: 0,
         display: "flex",
         flexDirection: "column",
         background: "#ffffff",
@@ -1206,7 +1265,7 @@ function BrowserPreviewCore({
       {desktopPreview !== undefined
         ? tabs.map((tab) => (
             <DesktopWebviewPane
-              key={tab.id}
+              key={`${tab.id}:${String(tab.reloadNonce)}`}
               tab={tab}
               active={tab.id === activeTab?.id}
               picking={picking}

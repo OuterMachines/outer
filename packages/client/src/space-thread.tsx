@@ -297,7 +297,9 @@ import {
 } from "#internal/space-thread-outbox"
 import { folderSyncModeSummary, OuterFolderSyncDialog } from "#account-folders"
 import {
+  buildFolderFileAttachment,
   encodeExplorerFilesForUpload,
+  fileVisualFor,
   OuterFolderContentsExplorer,
   OuterSharedChatFilesExplorer,
 } from "#folder-explorer"
@@ -311,6 +313,7 @@ import {
   CreationCatalogResource,
   LocalPathResource,
   FolderAttachAction,
+  FolderFileReadAction,
   FolderFilesMutateAction,
   RevealPathAction,
   SpaceFolderResource,
@@ -889,7 +892,7 @@ function estimateSpaceThreadTargetHeight(
   }
   height += estimateAttachmentIntrinsicHeight(message.attachments)
   for (const link of message.links ?? []) {
-    height += link.kind === "web" && link.image !== undefined ? 268 : 74
+    height += link.kind === "web" && link.image !== undefined ? 214 : 74
   }
   if (message.ask !== undefined) height += 140
   const startedCount = spaceThreadStartedTasks(message).length
@@ -1287,6 +1290,7 @@ const SpaceThreadMessageBody = memo(
     const openTask = useOpenSpaceTask()
     const names = useContext(SpaceReferenceNamesContext)
     const places = useContext(SpacePlacesContext)
+    const folderOpen = useContext(SpaceFolderOpenContext)
     const openWebBrowser = useContext(SpaceBrowserOpenContext)?.openWeb
     const source = useMemo(
       () =>
@@ -1337,7 +1341,12 @@ const SpaceThreadMessageBody = memo(
         if (foundLink === undefined) return undefined
         if (foundLink.kind === "port") {
           return (
-            <SpaceThreadPortLinkCard link={foundLink} inline caption={text} />
+            <SpaceThreadPortLinkCard
+              link={foundLink}
+              inline
+              caption={text}
+              messageTaskId={message.taskId}
+            />
           )
         }
         return {
@@ -1345,6 +1354,7 @@ const SpaceThreadMessageBody = memo(
           title: foundLink.title,
           address: foundLink.url,
           image: foundLink.image,
+          icon: foundLink.icon,
           caption: text,
           action: webLinkCardAction(foundLink, openWebBrowser, message.taskId),
           menu: [
@@ -1365,10 +1375,17 @@ const SpaceThreadMessageBody = memo(
       openWebBrowser,
     ])
     const resolveAppLink = useCallback(
-      (href: string) => {
+      (href: string, children: ReactNode) => {
         const spaceLink = citedSpaceLink(href, message.spaceLinks)
         if (spaceLink !== undefined) return <SpaceLinkChip link={spaceLink} />
-        const reference = referenceChip(href, names, places)
+        const reference = referenceChip(
+          href,
+          children,
+          names,
+          places,
+          folderOpen,
+          message.taskId,
+        )
         if (reference !== undefined) return reference
         const citation = citedTaskLink(href, message.citations)
         return citation === undefined ? undefined : (
@@ -1383,7 +1400,15 @@ const SpaceThreadMessageBody = memo(
           />
         )
       },
-      [message.citations, message.spaceLinks, names, openTask, places],
+      [
+        folderOpen,
+        message.citations,
+        message.spaceLinks,
+        message.taskId,
+        names,
+        openTask,
+        places,
+      ],
     )
     if (source.trim().length === 0) return null
     return (
@@ -1498,21 +1523,161 @@ const placePreview = (place: SpacePlaceView) => {
   )
 }
 
+type SpaceFolderOpenTarget = {
+  readonly handle: string
+  readonly path?: string
+  readonly directory?: boolean
+}
+
+type SpaceFolderOpenContextOptions = {
+  readonly messageTaskId?: string
+  readonly thread?: AttachmentOpenOriginThread
+}
+
+type SpaceFolderOpenHandler = (
+  target: SpaceFolderOpenTarget,
+  context?: SpaceFolderOpenContextOptions,
+) => void
+
+type SpaceFolderOpenContextValue = {
+  readonly openFolder: SpaceFolderOpenHandler
+  readonly hasFolder: (handle: string) => boolean
+}
+
+const SpaceFolderOpenContext = createContext<
+  SpaceFolderOpenContextValue | undefined
+>(undefined)
+
+const folderLinkBaseName = (path: string) => {
+  const slash = path.lastIndexOf("/")
+  return slash < 0 ? path : path.slice(slash + 1)
+}
+
+const folderLinkParentDir = (path: string) => {
+  const slash = path.lastIndexOf("/")
+  return slash < 0 ? "" : path.slice(0, slash)
+}
+
+const hasFileExtension = (path: string) => {
+  const name = folderLinkBaseName(path)
+  const dot = name.lastIndexOf(".")
+  return dot > 0 && dot < name.length - 1
+}
+
+const KNOWN_EXTENSIONLESS_FILES = new Set([
+  "dockerfile",
+  "makefile",
+  "license",
+  "readme",
+  "changelog",
+  "procfile",
+  "gemfile",
+  "brewfile",
+  "justfile",
+  "vagrantfile",
+  "cmakelists",
+])
+
+const looksLikeDirectoryPath = (path: string) =>
+  !hasFileExtension(path) &&
+  !KNOWN_EXTENSIONLESS_FILES.has(folderLinkBaseName(path).toLowerCase())
+
+const resolveSpaceFolder = (
+  folders: ReadonlyArray<SpaceThreadFolder>,
+  key: string,
+): SpaceThreadFolder | undefined => {
+  const exact = folders.find(
+    (folder) => folder.handle === key || folder.id === key,
+  )
+  if (exact !== undefined) return exact
+  const lowered = key.toLowerCase()
+  return (
+    folders.find((folder) => folder.handle.toLowerCase() === lowered) ??
+    folders.find((folder) => folder.name.toLowerCase() === lowered)
+  )
+}
+
 const referenceChip = (
   href: string,
+  children: ReactNode,
   names: SpaceThreadReferenceNames,
   places: ReadonlyArray<SpacePlaceView>,
+  folderOpen?: SpaceFolderOpenContextValue,
+  messageTaskId?: string,
 ) => {
   const reference = citedReference(href, names)
   if (reference === undefined) return undefined
-  const place =
-    reference.kind === "place"
-      ? places.find((place) => place.name === reference.key)
-      : undefined
+  if (reference.kind === "folder") {
+    const isDirectory =
+      reference.path === undefined ||
+      reference.directory === true ||
+      looksLikeDirectoryPath(reference.path)
+    const pathBaseName =
+      reference.path === undefined
+        ? undefined
+        : folderLinkBaseName(reference.path)
+    const customText =
+      reference.customLabel === true ? plainText(children).trim() : ""
+    const label =
+      customText.length > 0 ? customText : (pathBaseName ?? reference.name)
+    const icon = isDirectory
+      ? ("folder" as const)
+      : fileVisualFor({ name: pathBaseName ?? label }).icon
+    const parentDir =
+      reference.path === undefined
+        ? undefined
+        : folderLinkParentDir(reference.path)
+    const previewMeta =
+      reference.path === undefined
+        ? undefined
+        : parentDir !== ""
+          ? `${reference.name}/${parentDir}`
+          : reference.name
+    const canOpen = folderOpen?.hasFolder(reference.key) === true
+    return (
+      <ReferenceChip
+        name={label}
+        icon={icon}
+        preview={
+          <ReferencePreview
+            name={pathBaseName ?? reference.name}
+            icon={icon}
+            {...(previewMeta === undefined ? {} : { meta: previewMeta })}
+            {...(canOpen
+              ? {
+                  details: [
+                    {
+                      label: "Click",
+                      value: isDirectory ? "Open folder" : "Open file",
+                    },
+                  ],
+                }
+              : {})}
+          />
+        }
+        {...(canOpen
+          ? {
+              onOpen: () => {
+                const target: Types.Mutable<SpaceFolderOpenTarget> = {
+                  handle: reference.key,
+                }
+                if (reference.path !== undefined) target.path = reference.path
+                if (reference.directory === true) target.directory = true
+                folderOpen.openFolder(
+                  target,
+                  messageTaskId === undefined ? undefined : { messageTaskId },
+                )
+              },
+            }
+          : {})}
+      />
+    )
+  }
+  const place = places.find((candidate) => candidate.name === reference.key)
   return (
     <ReferenceChip
       name={reference.name}
-      icon={reference.kind === "folder" ? "folder" : "laptop"}
+      icon="laptop"
       preview={place === undefined ? undefined : placePreview(place)}
     />
   )
@@ -1813,8 +1978,13 @@ const plainText = (node: ReactNode): string =>
     ? String(node)
     : Array.isArray(node)
       ? node.map(plainText).join("")
-      : isValidElement<{ readonly children?: ReactNode }>(node)
-        ? plainText(node.props.children)
+      : isValidElement<{
+            readonly children?: ReactNode
+            readonly text?: string
+          }>(node)
+        ? typeof node.props.text === "string"
+          ? node.props.text
+          : plainText(node.props.children)
         : ""
 
 type SpaceDocumentQuote = {
@@ -1883,6 +2053,7 @@ const SpaceDocumentView = ({
   const openTask = useOpenSpaceTask()
   const names = useContext(SpaceReferenceNamesContext)
   const places = useContext(SpacePlacesContext)
+  const folderOpen = useContext(SpaceFolderOpenContext)
   const found = documents.documents.find((document) => document.path === path)
   if (found === undefined)
     return (
@@ -1964,7 +2135,13 @@ const SpaceDocumentView = ({
       resolveAppLink={(href, children) => {
         const spaceLink = citedSpaceLink(href, found.spaceLinks)
         if (spaceLink !== undefined) return <SpaceLinkChip link={spaceLink} />
-        const reference = referenceChip(href, names, places)
+        const reference = referenceChip(
+          href,
+          children,
+          names,
+          places,
+          folderOpen,
+        )
         if (reference !== undefined) return reference
         const citation = citedTaskLink(href, found.citations)
         if (citation !== undefined)
@@ -3505,12 +3682,20 @@ const SpaceThreadAskRunView = ({
   )
 }
 
+type SpaceFolderPanelTarget = {
+  readonly folderId: string
+  readonly path?: string
+  readonly notice?: string
+  readonly nonce?: number
+}
+
 type SpaceThreadPanelView =
   | "roots"
   | "agents"
   | "routines"
   | "computers"
   | "folders"
+  | { readonly folders: SpaceFolderPanelTarget }
   | "apps"
   | { readonly taskTree: string; readonly child?: string }
   | {
@@ -3525,7 +3710,7 @@ type SpaceThreadPanelView =
     }
 
 const panelViewTaskId = (view: SpaceThreadPanelView) =>
-  typeof view !== "object"
+  typeof view !== "object" || "folders" in view
     ? undefined
     : "taskTree" in view
       ? (view.child ?? view.taskTree)
@@ -3639,6 +3824,7 @@ const useFolderPrewarming = () => useAction(SpaceExecutionSettingsAction)
 
 const SpaceFoldersBody = ({
   space,
+  target,
   folders,
   accountFolders,
   sharedChatFiles,
@@ -3648,6 +3834,7 @@ const SpaceFoldersBody = ({
   onEdit,
 }: {
   readonly space: string
+  readonly target?: SpaceFolderPanelTarget
   readonly folders: ReadonlyArray<SpaceThreadFolder> | "loading" | "failed"
   readonly accountFolders: ReadonlyArray<AccountFolderEntry>
   readonly sharedChatFiles: ReadonlyArray<SharedChatFileItem>
@@ -3657,11 +3844,40 @@ const SpaceFoldersBody = ({
   readonly onEdit: () => void
 }) => {
   const [selected, setSelected] = useState<string>()
+  const [appliedTarget, setAppliedTarget] = useState(target)
   const [activeView, setActiveView] = useState<
     | { readonly kind: "root" }
-    | { readonly kind: "folder"; readonly folderId: string }
+    | {
+        readonly kind: "folder"
+        readonly folderId: string
+        readonly path?: string
+        readonly notice?: string
+        readonly nonce?: number
+      }
     | { readonly kind: "shared-in-chat" }
-  >({ kind: "root" })
+  >(() =>
+    target === undefined
+      ? { kind: "root" }
+      : {
+          kind: "folder",
+          folderId: target.folderId,
+          path: target.path,
+          notice: target.notice,
+          nonce: target.nonce,
+        },
+  )
+  if (target !== appliedTarget) {
+    setAppliedTarget(target)
+    if (target !== undefined) {
+      setActiveView({
+        kind: "folder",
+        folderId: target.folderId,
+        path: target.path,
+        notice: target.notice,
+        nonce: target.nonce,
+      })
+    }
+  }
   const [rootNotice, setRootNotice] = useState<string>()
   const [syncingFolderId, setSyncingFolderId] = useState<string>()
   const [filter, setFilter] = useState("")
@@ -3924,10 +4140,16 @@ const SpaceFoldersBody = ({
     <>
       {drilledFolder !== undefined ? (
         <OuterFolderContentsExplorer
-          key={drilledFolder.id}
+          key={`${drilledFolder.id}:${String(activeView.kind === "folder" ? (activeView.nonce ?? 0) : 0)}`}
           variant="compact"
           rootLabel="Folders"
           taskTitles={taskTitles}
+          initialPath={
+            activeView.kind === "folder" ? activeView.path : undefined
+          }
+          initialNotice={
+            activeView.kind === "folder" ? activeView.notice : undefined
+          }
           folder={{
             id: drilledFolder.id,
             name: drilledFolder.name,
@@ -4346,11 +4568,13 @@ const SpaceRoutinesList = ({
 
 const SpaceFoldersList = ({
   space,
+  target,
   sharedChatFiles,
   taskTitles,
   onOpenAttachment,
 }: {
   readonly space: OuterSpaceThreadSurfaceInput["space"]
+  readonly target?: SpaceFolderPanelTarget
   readonly sharedChatFiles: ReadonlyArray<SharedChatFileItem>
   readonly taskTitles: ReadonlyMap<string, string>
   readonly onOpenAttachment: SpaceAttachmentOpenHandler
@@ -4441,6 +4665,7 @@ const SpaceFoldersList = ({
     <Stack gap="relaxed">
       <SpaceFoldersBody
         space={space}
+        target={target}
         folders={folders}
         accountFolders={accountList?.folders ?? []}
         sharedChatFiles={sharedChatFiles}
@@ -4531,7 +4756,11 @@ const SpaceDetailsPanel = ({
   const moreTasks = useAction(SpaceThreadMoreTasksAction)
   const deferredTasks = transcript.deferredTasks
   const taskTrees = transcript.taskTrees ?? []
-  const foldersTabOpen = panelView === "folders"
+  const folderTarget =
+    typeof panelView === "object" && "folders" in panelView
+      ? panelView.folders
+      : undefined
+  const foldersTabOpen = panelView === "folders" || folderTarget !== undefined
   const sharedChatFiles = useMemo(
     () => (foldersTabOpen ? collectSharedChatFiles(transcript, taskTrees) : []),
     [foldersTabOpen, taskTrees, transcript],
@@ -4624,11 +4853,12 @@ const SpaceDetailsPanel = ({
     )
   }
   const selectedRoot =
-    typeof panelView === "object"
+    typeof panelView === "object" && "taskTree" in panelView
       ? taskTrees.find((taskTree) => taskTree.id === panelView.taskTree)
       : undefined
   const selectedPath =
     typeof panelView === "object" &&
+    "taskTree" in panelView &&
     typeof panelView.child === "string" &&
     selectedRoot !== undefined
       ? childTaskPath(selectedRoot.tasks ?? [], panelView.child)
@@ -4715,7 +4945,11 @@ const SpaceDetailsPanel = ({
           { id: "apps", label: "Plugins", icon: "store" },
           { id: "routines", label: "Routines", icon: "clock" },
         ],
-        selected: typeof panelView === "string" ? panelView : "roots",
+        selected: foldersTabOpen
+          ? "folders"
+          : typeof panelView === "string"
+            ? panelView
+            : "roots",
         onSelect: (id) =>
           onPanelViewChange(
             id === "roots" ||
@@ -4730,10 +4964,11 @@ const SpaceDetailsPanel = ({
     >
       {panelView === "computers" ? (
         <SpaceComputersList key={space} space={space} color={senderColor} />
-      ) : panelView === "folders" ? (
+      ) : foldersTabOpen ? (
         <SpaceFoldersList
           key={space}
           space={space}
+          target={folderTarget}
           sharedChatFiles={sharedChatFiles}
           taskTitles={folderTaskTitles}
           onOpenAttachment={onOpenAttachment}
@@ -4860,11 +5095,16 @@ const copyText = (text: string) =>
     ),
   )
 
+type BrowserOpenContext = {
+  readonly messageTaskId?: string
+  readonly thread?: AttachmentOpenOriginThread
+}
+
 type SpaceBrowserOpenHandler = (
   target: BrowserPreviewTarget,
   origin?: HTMLElement,
   onOpenExternal?: () => void,
-  messageTaskId?: string,
+  context?: BrowserOpenContext,
 ) => void
 
 type SpaceBrowserOpenContextValue = {
@@ -4914,10 +5154,12 @@ function SpaceThreadPortLinkCard({
   link,
   inline = false,
   caption,
+  messageTaskId,
 }: {
   readonly link: Extract<SpaceThreadLink, { readonly kind: "port" }>
   readonly inline?: boolean
   readonly caption?: string
+  readonly messageTaskId?: string
 }) {
   const state = useResource(SpaceServedPortResource, link.port)
   const open = useAction(SpaceServedPortOpenAction)
@@ -5006,6 +5248,7 @@ function SpaceThreadPortLinkCard({
                     { kind: "port", title: link.title, port: link.port, view },
                     origin,
                     openExternal,
+                    { messageTaskId },
                   ),
                 onOpenExternal: openExternal,
                 externalLabel: "Open in external browser",
@@ -5060,7 +5303,7 @@ function webLinkCardAction(
         { kind: "web", title: link.title, url: link.url },
         origin,
         () => openWebAddress(link.url),
-        messageTaskId,
+        { messageTaskId },
       ),
     onOpenExternal: () => openWebAddress(link.url),
     externalLabel: "Open in external browser",
@@ -5084,6 +5327,7 @@ function SpaceThreadLinkCards({
             title={link.title}
             address={link.url}
             image={link.image}
+            icon={link.icon}
             action={webLinkCardAction(link, openWebBrowser, messageTaskId)}
             menu={[
               {
@@ -5095,7 +5339,11 @@ function SpaceThreadLinkCards({
             ]}
           />
         ) : (
-          <SpaceThreadPortLinkCard key={link.id} link={link} />
+          <SpaceThreadPortLinkCard
+            key={link.id}
+            link={link}
+            messageTaskId={messageTaskId}
+          />
         ),
       )}
     </LinkCards>
@@ -5939,6 +6187,52 @@ const SpaceTaskThreadPanel = ({
       }),
     [onOpenAttachment, space, spaceName, spaceSpeaker],
   )
+  const parentBrowserOpen = useContext(SpaceBrowserOpenContext)
+  const taskBrowserOpen = useMemo<
+    SpaceBrowserOpenContextValue | undefined
+  >(() => {
+    if (parentBrowserOpen === undefined) return undefined
+    const scopeHandler =
+      (handler: SpaceBrowserOpenHandler): SpaceBrowserOpenHandler =>
+      (target, origin, onOpenExternal, context) =>
+        handler(target, origin, onOpenExternal, {
+          ...context,
+          thread: {
+            kind: "task",
+            root: rootRef.current,
+            space,
+            spaceName,
+            spaceSpeaker,
+          },
+        })
+    return {
+      openPort: scopeHandler(parentBrowserOpen.openPort),
+      openWeb:
+        parentBrowserOpen.openWeb === undefined
+          ? undefined
+          : scopeHandler(parentBrowserOpen.openWeb),
+    }
+  }, [parentBrowserOpen, space, spaceName, spaceSpeaker])
+  const parentFolderOpen = useContext(SpaceFolderOpenContext)
+  const taskFolderOpen = useMemo<
+    SpaceFolderOpenContextValue | undefined
+  >(() => {
+    if (parentFolderOpen === undefined) return undefined
+    return {
+      hasFolder: parentFolderOpen.hasFolder,
+      openFolder: (target, context) =>
+        parentFolderOpen.openFolder(target, {
+          ...context,
+          thread: {
+            kind: "task",
+            root: rootRef.current,
+            space,
+            spaceName,
+            spaceSpeaker,
+          },
+        }),
+    }
+  }, [parentFolderOpen, space, spaceName, spaceSpeaker])
   const taskMessageIds = useMemo(
     () =>
       new Set(
@@ -6388,7 +6682,11 @@ const SpaceTaskThreadPanel = ({
   )
   return (
     <SpaceMessageRevealContext value={undefined}>
-      {panel}
+      <SpaceBrowserOpenContext value={taskBrowserOpen}>
+        <SpaceFolderOpenContext value={taskFolderOpen}>
+          {panel}
+        </SpaceFolderOpenContext>
+      </SpaceBrowserOpenContext>
     </SpaceMessageRevealContext>
   )
 }
@@ -6400,6 +6698,7 @@ const DocumentPreviewTaskOverlay = ({
   senderColor,
   asks,
   root,
+  routine,
   content,
   meta,
   defaultThreadOpen,
@@ -6413,6 +6712,7 @@ const DocumentPreviewTaskOverlay = ({
   readonly senderColor?: string
   readonly asks: ReadonlyArray<SpaceThreadMessage>
   readonly root: SpaceThreadRoot
+  readonly routine?: boolean
   readonly content: PreviewModalContent
   readonly meta?: string
   readonly defaultThreadOpen?: boolean
@@ -6453,10 +6753,59 @@ const DocumentPreviewTaskOverlay = ({
           space,
           spaceName,
           spaceSpeaker,
+          ...(routine === true ? { routine: true } : {}),
         },
       }),
-    [onOpenAttachment, root, space, spaceName, spaceSpeaker],
+    [onOpenAttachment, root, routine, space, spaceName, spaceSpeaker],
   )
+  const parentBrowserOpen = useContext(SpaceBrowserOpenContext)
+  const taskBrowserOpen = useMemo<
+    SpaceBrowserOpenContextValue | undefined
+  >(() => {
+    if (parentBrowserOpen === undefined) return undefined
+    const scopeHandler =
+      (handler: SpaceBrowserOpenHandler): SpaceBrowserOpenHandler =>
+      (target, nextOrigin, onOpenExternal, context) =>
+        handler(target, nextOrigin, onOpenExternal, {
+          ...context,
+          thread: {
+            kind: "task",
+            root,
+            space,
+            spaceName,
+            spaceSpeaker,
+            ...(routine === true ? { routine: true } : {}),
+          },
+        })
+    return {
+      openPort: scopeHandler(parentBrowserOpen.openPort),
+      openWeb:
+        parentBrowserOpen.openWeb === undefined
+          ? undefined
+          : scopeHandler(parentBrowserOpen.openWeb),
+    }
+  }, [parentBrowserOpen, root, routine, space, spaceName, spaceSpeaker])
+  const parentFolderOpen = useContext(SpaceFolderOpenContext)
+  const taskFolderOpen = useMemo<
+    SpaceFolderOpenContextValue | undefined
+  >(() => {
+    if (parentFolderOpen === undefined) return undefined
+    return {
+      hasFolder: parentFolderOpen.hasFolder,
+      openFolder: (target, context) =>
+        parentFolderOpen.openFolder(target, {
+          ...context,
+          thread: {
+            kind: "task",
+            root,
+            space,
+            spaceName,
+            spaceSpeaker,
+            ...(routine === true ? { routine: true } : {}),
+          },
+        }),
+    }
+  }, [parentFolderOpen, root, routine, space, spaceName, spaceSpeaker])
   const taskMessageIds = new Set(
     (root.turns ?? [])
       .filter((turn) => !turn.fromPerson)
@@ -6512,20 +6861,24 @@ const DocumentPreviewTaskOverlay = ({
   const thread: DocumentPreviewThread = {
     title,
     content: (
-      <SpaceTaskThreadTranscriptList
-        label={`${title} thread`}
-        space={space}
-        rows={rows}
-        askRuns={askRuns}
-        latestReceipt={latestReceipt}
-        taskMessageIds={taskMessageIds}
-        turnWriters={turnWriters}
-        askedFor={spaceSpeaker.name}
-        reactableIds={reactableIds}
-        reactionTask={root.id}
-        senderColor={senderColor}
-        onOpenAttachment={openTaskAttachment}
-      />
+      <SpaceBrowserOpenContext value={taskBrowserOpen}>
+        <SpaceFolderOpenContext value={taskFolderOpen}>
+          <SpaceTaskThreadTranscriptList
+            label={`${title} thread`}
+            space={space}
+            rows={rows}
+            askRuns={askRuns}
+            latestReceipt={latestReceipt}
+            taskMessageIds={taskMessageIds}
+            turnWriters={turnWriters}
+            askedFor={spaceSpeaker.name}
+            reactableIds={reactableIds}
+            reactionTask={root.id}
+            senderColor={senderColor}
+            onOpenAttachment={openTaskAttachment}
+          />
+        </SpaceFolderOpenContext>
+      </SpaceBrowserOpenContext>
     ),
     composer: (
       <SpaceTaskComposer
@@ -6719,6 +7072,7 @@ const DocumentPreviewRoutineTaskOverlay = ({
       senderColor={senderColor}
       asks={asks}
       root={liveRoot}
+      routine
       content={content}
       meta={meta}
       defaultThreadOpen={defaultThreadOpen}
@@ -7478,14 +7832,14 @@ const SpaceThreadTranscriptView = ({
   const hasDesktopBrowserPreview =
     installedDesktopShellBridge()?.browserPreview !== undefined
   const openBrowser = useCallback<SpaceBrowserOpenHandler>(
-    (target, originElement, onOpenExternal, messageTaskId) => {
+    (target, originElement, onOpenExternal, context) => {
       setDocumentPreview((current) => ({
         content: { kind: "browser", target, onOpenExternal },
         origin: current === undefined ? originElement : current.origin,
         fromSelf: false,
-        forwardedTaskId:
-          target.kind === "port" ? target.port.taskId : messageTaskId,
-        sourceThread: current?.sourceThread ?? { kind: "space" },
+        forwardedTaskId: context?.messageTaskId,
+        sourceThread: context?.thread ??
+          current?.sourceThread ?? { kind: "space" },
       }))
     },
     [],
@@ -7775,6 +8129,123 @@ const SpaceThreadTranscriptView = ({
   const listedComputers = useResource(SpaceExecutionSettingsResource, {
     space,
   })
+  const spaceFolders = useMemo(
+    () =>
+      listedFolders.status === "ready" || listedFolders.status === "refreshing"
+        ? listedFolders.value
+        : [],
+    [listedFolders],
+  )
+  const readFolderFile = useAction(FolderFileReadAction)
+  const [pendingFolderRead, setPendingFolderRead] = useState<{
+    readonly before: unknown
+    readonly folderId: string
+    readonly path: string
+    readonly context?: SpaceFolderOpenContextOptions
+  }>()
+  const folderReadLatest = readFolderFile.state.latest
+  const folderReadIdle =
+    readFolderFile.state.active.length === 0 &&
+    readFolderFile.state.queued.length === 0
+  if (
+    pendingFolderRead !== undefined &&
+    folderReadLatest !== pendingFolderRead.before &&
+    folderReadIdle
+  ) {
+    const handled = pendingFolderRead
+    setPendingFolderRead(undefined)
+    if (folderReadLatest._tag === "succeeded") {
+      const value = folderReadLatest.value
+      Effect.runFork(
+        Effect.yieldNow.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              const attachment = buildFolderFileAttachment({
+                folderId: handled.folderId,
+                path: handled.path,
+                src: value.src,
+                mediaType: value.mediaType,
+              })
+              openAttachment(attachment, undefined, undefined, {
+                fromSelf: false,
+                messageTaskId: handled.context?.messageTaskId,
+                thread: handled.context?.thread,
+              })
+            }),
+          ),
+        ),
+      )
+    } else if (folderReadLatest._tag === "expected-failure") {
+      const label = folderReadLatest.presentation.label
+      const looksLikeDir =
+        label.includes("not a regular file") || !hasFileExtension(handled.path)
+      const nextPath = looksLikeDir
+        ? handled.path
+        : folderLinkParentDir(handled.path)
+      const nextNotice = looksLikeDir ? undefined : label
+      Effect.runFork(
+        Effect.yieldNow.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              setDocumentPreview(undefined)
+              setPanelOpen(true)
+              setAwaitedTaskPanel(undefined)
+              rememberedPanelViews.set(space, "folders")
+              const folderPanelTarget: Types.Mutable<SpaceFolderPanelTarget> = {
+                folderId: handled.folderId,
+                path: nextPath,
+                nonce: Date.now(),
+              }
+              if (nextNotice !== undefined)
+                folderPanelTarget.notice = nextNotice
+              setPanelViewState({ folders: folderPanelTarget })
+            }),
+          ),
+        ),
+      )
+    }
+  }
+  const folderReadLatestRef = useRef(folderReadLatest)
+  folderReadLatestRef.current = folderReadLatest
+  const spaceFoldersRef = useRef(spaceFolders)
+  spaceFoldersRef.current = spaceFolders
+  const openFolderReference = useCallback<SpaceFolderOpenHandler>(
+    (target, context) => {
+      const folder = resolveSpaceFolder(spaceFoldersRef.current, target.handle)
+      if (folder === undefined) return
+      const cleanPath = target.path ?? ""
+      if (cleanPath === "" || target.directory === true) {
+        setDocumentPreview(undefined)
+        setPanelOpen(true)
+        setAwaitedTaskPanel(undefined)
+        rememberedPanelViews.set(space, "folders")
+        setPanelViewState({
+          folders: {
+            folderId: folder.id,
+            path: cleanPath,
+            nonce: Date.now(),
+          },
+        })
+        return
+      }
+      setPendingFolderRead({
+        before: folderReadLatestRef.current,
+        folderId: folder.id,
+        path: cleanPath,
+        context,
+      })
+      readFolderFile.execute({ folderId: folder.id, path: cleanPath })
+    },
+    [readFolderFile, setPanelOpen, space],
+  )
+  const folderOpenContextValue = useMemo<SpaceFolderOpenContextValue>(
+    () => ({
+      openFolder: openFolderReference,
+      hasFolder: (handle) =>
+        resolveSpaceFolder(spaceFolders, handle) !== undefined,
+    }),
+    [openFolderReference, spaceFolders],
+  )
   const spaceCatalog = useOuterClientSessionSpaceCatalog()
   const spacePlaces =
     listedComputers.status === "ready" ||
@@ -8798,20 +9269,22 @@ const SpaceThreadTranscriptView = ({
                 <SpaceTaskOpenerContext value={openTask}>
                   <SpaceMessageRevealContext value={revealAt}>
                     <SpaceBrowserOpenContext value={browserOpenContextValue}>
-                      <MarkdownFilePathContext
-                        value={
-                          installedDesktopShellBridge()?.pathReveal ===
-                          undefined
-                            ? undefined
-                            : localFileLink
-                        }
-                      >
-                        {pane}
-                        <span ref={syncHistoryScope} hidden />
-                        {!historyLoadingActive && heldHistoryLoading ? (
-                          <span ref={releaseHistoryLoading} hidden />
-                        ) : null}
-                      </MarkdownFilePathContext>
+                      <SpaceFolderOpenContext value={folderOpenContextValue}>
+                        <MarkdownFilePathContext
+                          value={
+                            installedDesktopShellBridge()?.pathReveal ===
+                            undefined
+                              ? undefined
+                              : localFileLink
+                          }
+                        >
+                          {pane}
+                          <span ref={syncHistoryScope} hidden />
+                          {!historyLoadingActive && heldHistoryLoading ? (
+                            <span ref={releaseHistoryLoading} hidden />
+                          ) : null}
+                        </MarkdownFilePathContext>
+                      </SpaceFolderOpenContext>
                     </SpaceBrowserOpenContext>
                   </SpaceMessageRevealContext>
                 </SpaceTaskOpenerContext>

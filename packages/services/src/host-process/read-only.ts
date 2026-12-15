@@ -61,6 +61,34 @@ type HostProcessMcpServers = {
 const MCP_CHANNEL_ON_LAUNCHER_DESCRIPTOR = 'exec 3<&4 4<&- "$@"'
 
 const PLACE_DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+const PROCESS_TOOLS_ENVIRONMENT = "OUTER_PROCESS_TOOLS"
+const USER_ZDOTDIR_ENVIRONMENT = "OUTER_USER_ZDOTDIR"
+
+export function withProcessToolsEnvironment(
+  tools: string | undefined,
+  environment: Readonly<Record<string, string>>,
+) {
+  if (tools === undefined) return environment
+  const existing = (environment.PATH ?? PLACE_DEFAULT_PATH)
+    .split(":")
+    .filter((entry) => entry.length > 0 && entry !== tools)
+  const base = {
+    ...environment,
+    PATH: [tools, ...existing].join(":"),
+    [PROCESS_TOOLS_ENVIRONMENT]: tools,
+  }
+  if (process.platform !== "darwin") return base
+  const zshDir = `${tools}/zsh`
+  return environment.ZDOTDIR !== undefined &&
+    environment.ZDOTDIR !== zshDir &&
+    environment[USER_ZDOTDIR_ENVIRONMENT] === undefined
+    ? {
+        ...base,
+        [USER_ZDOTDIR_ENVIRONMENT]: environment.ZDOTDIR,
+        ZDOTDIR: zshDir,
+      }
+    : { ...base, ZDOTDIR: zshDir }
+}
 
 function processToolPaths(
   server: HostExecServer,
@@ -76,14 +104,9 @@ function withProcessTools(
   prefix: SandboxPrefix | null,
   environment: Readonly<Record<string, string>>,
 ) {
-  const tools = prefix === null ? undefined : server.processTools
-  return tools === undefined ||
-    (environment.PATH ?? "").split(":").includes(tools)
+  return prefix === null
     ? environment
-    : {
-        ...environment,
-        PATH: `${tools}:${environment.PATH ?? PLACE_DEFAULT_PATH}`,
-      }
+    : withProcessToolsEnvironment(server.processTools, environment)
 }
 
 function launchOf(

@@ -2059,7 +2059,7 @@ const forwardedTurn = (turn: Pick<TaskTurn, "metadata">) =>
   Option.isSome(decodeForwardedTurn(turn.metadata))
 
 const deliveredByPerson = (turn: Pick<TaskTurn, "origin">) =>
-  turn.origin.from.kind === "channel" &&
+  (turn.origin.from.kind === "person" || turn.origin.from.kind === "channel") &&
   (turn.origin.kind === "user" || turn.origin.kind === "external")
 
 const channelMessageIdOf = (turn: Pick<TaskTurn, "origin">) =>
@@ -2275,7 +2275,7 @@ const threadOf = (
         turnId: item.turnId,
         submission: item.turn.submission,
         sentAt: item.turn.appendedAt,
-        fromPerson: item.person !== undefined,
+        fromPerson: item.person !== undefined || deliveredByPerson(item.turn),
         from: item.turn.origin.from,
       },
     ]
@@ -2399,7 +2399,12 @@ const linkImagesOf = (
   links: ReadonlyArray<MessageSentLink> | undefined,
 ): ReadonlyArray<StoredMessageFile> =>
   (links ?? []).flatMap((link) =>
-    link.kind === "web" && link.image !== null ? [link.image] : [],
+    link.kind === "web"
+      ? [
+          ...(link.image === null ? [] : [link.image]),
+          ...(link.icon === undefined ? [] : [link.icon]),
+        ]
+      : [],
   )
 
 const webLinkTitle = (url: string) =>
@@ -2425,6 +2430,9 @@ const messageLinks = (
     const image =
       link.image === null ? undefined : previews?.get(link.image.sha256)
     if (image !== undefined) projected.image = image
+    const icon =
+      link.icon === undefined ? undefined : previews?.get(link.icon.sha256)
+    if (icon !== undefined) projected.icon = icon
     return projected
   })
 

@@ -276,6 +276,12 @@ export function answerPlaceFromPeer(input: {
         hosted,
         bases: Option.isSome(folders)
           ? {
+              apply:
+                approved === undefined &&
+                input.request.claim !== undefined &&
+                refusal === null
+                  ? folders.value.applyHostedFolderBase
+                  : () => Effect.succeed(undefined),
               keep: folders.value.keepHostedFolderBase,
               used: folders.value.hostedFolderBasesUsed,
             }
@@ -322,6 +328,10 @@ export function answerPlaceFromPeer(input: {
               if (resolved.kind === "refused")
                 return { allowed: false, message: resolved.message }
               const choice = resolved.settings.choice
+              const unconfinedCommand =
+                "placeCheck" in resolved &&
+                resolved.placeCheck.managedPolicy?.limits.commandSandbox !==
+                  "workspace_write"
               const outside = asked.permission === OUTSIDE_SANDBOX_PERMISSION
               if (asked.permission === "bash" || outside) {
                 const decided = yield* commandPermission({
@@ -336,14 +346,28 @@ export function answerPlaceFromPeer(input: {
                 if (decided.decision === "allow")
                   return choice === "full_access" ||
                     (!outside && asked.review?.full !== true)
-                    ? { allowed: true }
-                    : { allowed: false, asks: choice }
+                    ? unconfinedCommand
+                      ? { allowed: true, outsideSandbox: true as const }
+                      : { allowed: true }
+                    : unconfinedCommand
+                      ? {
+                          allowed: false,
+                          asks: choice,
+                          outsideSandbox: true as const,
+                        }
+                      : { allowed: false, asks: choice }
                 if (choice === "full_access")
                   return {
                     allowed: false,
                     message: `Full access asks no one, so a command a command rule of ${asked.place.name} asks about is refused.`,
                   }
-                return { allowed: false, asks: choice }
+                return unconfinedCommand
+                  ? {
+                      allowed: false,
+                      asks: choice,
+                      outsideSandbox: true as const,
+                    }
+                  : { allowed: false, asks: choice }
               }
               if (choice === "full_access") return { allowed: true }
               return { allowed: false, asks: choice }

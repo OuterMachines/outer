@@ -19,6 +19,7 @@ import {
   hostKeptToolServer,
   hostProcess,
   hostReadOnlyProcess,
+  withProcessToolsEnvironment,
 } from "#services/host-process/read-only"
 import type {
   HostSandboxRules,
@@ -453,7 +454,10 @@ function openHostProcessTransport(input: {
         command: launch.command,
         args: launch.args,
         cwd: launch.cwd,
-        env: launch.env,
+        env:
+          confined?.kind === "wrapped"
+            ? withProcessToolsEnvironment(server.processTools, launch.env)
+            : launch.env,
         admission: launch.admission,
         role: "runner",
       }

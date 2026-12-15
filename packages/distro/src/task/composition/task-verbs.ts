@@ -1254,6 +1254,13 @@ function turnTask(
       taskQueries: deps.taskQueries,
       targetTaskId,
     })
+    const forwardedHere = forwarded.find(
+      (turn) => turn.from.taskId === target.taskId,
+    )
+    if (forwardedHere !== undefined)
+      return yield* refusal(
+        `forward_same_conversation: message ${forwardedHere.from.turnId} was sent in ${target.taskId}, so forwarding it there would post it a second time. Nothing was sent. Name the Task it is for in taskId; tools.tasks.search marks the conversation itself with conversation: true.`,
+      )
     if (
       conversationSender !== undefined &&
       conversationSender.account.personId !== target.identity.personId
@@ -6261,41 +6268,53 @@ function createElsewhere(input: {
     const resolvedTrees = yield* Effect.forEach(args.trees, (tree) =>
       resolveTargetDependencies(deps, invocation, spaceId, tree),
     )
-    const trees = yield* Effect.forEach(resolvedTrees, (tree) =>
-      tree.resultsTo === undefined
-        ? Effect.succeed(tree)
-        : resolveTaskResultsTo({
-            resultsTo: tree.resultsTo,
-            creator: input.creator,
-            ...(input.parentTask === undefined && args.roots === true
-              ? { newRoot: { spaceId } }
-              : {}),
-            taskOf: (taskId) =>
-              deps.taskQueries
-                .getTask(taskId)
-                .pipe(Effect.mapError(errorFromUnknown)),
-          }).pipe(
-            Effect.map(
-              (target): TaskCreateNode => ({
-                ...tree,
-                resultsTo: target.taskId,
-              }),
-            ),
-            Effect.catchTag("TaskResultsToRefused", (cause) =>
-              refusal(cause.message),
-            ),
-          ),
-    )
+    const targetConversation =
+      spaceId === input.creator.identity.spaceId ||
+      deps.defaultRoot === undefined
+        ? Option.none<DeclaredRoot>()
+        : yield* deps.defaultRoot({ spaceId, author: input.creator })
+    const trees = yield* Effect.forEach(resolvedTrees, (tree) => {
+      if (tree.resultsTo === undefined) return Effect.succeed(tree)
+      const resolveInput: Types.Mutable<
+        Parameters<typeof resolveTaskResultsTo<Error>>[0]
+      > = {
+        resultsTo: tree.resultsTo,
+        creator: input.creator,
+        taskOf: (taskId) =>
+          deps.taskQueries
+            .getTask(taskId)
+            .pipe(Effect.mapError(errorFromUnknown)),
+      }
+      if (spaceId !== input.creator.identity.spaceId)
+        resolveInput.targetSpace = {
+          spaceId,
+          conversationTaskId: Option.isSome(targetConversation)
+            ? targetConversation.value.taskId
+            : undefined,
+        }
+      if (input.parentTask === undefined && args.roots === true)
+        resolveInput.newRoot = { spaceId }
+      return resolveTaskResultsTo(resolveInput).pipe(
+        Effect.map(
+          (target): TaskCreateNode => ({
+            ...tree,
+            resultsTo: target.taskId,
+          }),
+        ),
+        Effect.catchTag("TaskResultsToRefused", (cause) =>
+          refusal(cause.message),
+        ),
+      )
+    })
     const defaultRoot =
       input.parentTask !== undefined ||
       args.roots === true ||
       spaceId === input.creator.identity.spaceId ||
       trees.every(
         (tree) => taskCreateNodeRecurring(tree) && taskCreateNodeDetached(tree),
-      ) ||
-      deps.defaultRoot === undefined
+      )
         ? Option.none<DeclaredRoot>()
-        : yield* deps.defaultRoot({ spaceId, author: input.creator })
+        : targetConversation
     const into = Option.isSome(defaultRoot)
       ? {
           rootId: defaultRoot.value.taskId,
@@ -6314,7 +6333,10 @@ function createElsewhere(input: {
       args.wait ??
       (spaceId === input.creator.identity.spaceId
         ? undefined
-        : trees.some((tree) => !taskCreateNodeDetached(tree)) || undefined)
+        : trees.some(
+            (tree) =>
+              !taskCreateNodeDetached(tree) && tree.resultsTo === undefined,
+          ) || undefined)
     const first = trees[0]!
     const single = trees.length === 1
     const request = single

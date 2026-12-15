@@ -2588,7 +2588,12 @@ export function createDistributionRunnerRpcHandler(
         const { placeId, ...request } = Schema.decodeUnknownSync(
           HostPermissionRequestSchema,
         )(payload)
-        if (placeId === undefined) return await authorizeHostPermission(request)
+        if (placeId === undefined) {
+          const decided = await authorizeHostPermission(request)
+          return decided.message === undefined
+            ? { allowed: decided.allowed }
+            : { allowed: decided.allowed, message: decided.message }
+        }
         const live = input.live
         if (live === undefined)
           return {
@@ -2649,7 +2654,9 @@ export function createDistributionRunnerRpcHandler(
               patterns: request.patterns ?? [],
             }),
           )
-        return decided
+        return decided.message === undefined
+          ? { allowed: decided.allowed }
+          : { allowed: decided.allowed, message: decided.message }
       }
       case "host.llm.admit":
         if (!hostOperationContext)

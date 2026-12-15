@@ -5,6 +5,7 @@ import {
 import {
   placeError,
   type PlaceCopies,
+  type PlaceError,
   type PlaceCopyAt,
   type PlaceCopyEntry,
   type PlaceCopyMade,
@@ -205,10 +206,16 @@ function withChanges(base: Map<string, PlaceCopyEntry>, changes: Changes) {
   for (const entry of changes.entries) base.set(entry.path, entry)
 }
 
+export const hostCopyRoot = Symbol("hostCopyRoot")
+
+export type LocalPlaceCopies = PlaceCopies & {
+  readonly [hostCopyRoot]?: (key: string) => Effect.Effect<string, PlaceError>
+}
+
 export const makeHostPlaceCopies = (input: {
   readonly folder: string
   readonly content: FolderContentStore
-}): PlaceCopies => {
+}): LocalPlaceCopies => {
   const held = new Map<string, HostCopy>()
   const hashedOf = (key: string) =>
     Effect.gen(function* () {
@@ -307,6 +314,12 @@ export const makeHostPlaceCopies = (input: {
       yield* recorded(copy, changes)
     })
   return {
+    [hostCopyRoot]: (key) =>
+      copyOf(key).pipe(
+        Effect.map((copy) => copy.root),
+        Effect.provide(platformLayer),
+        Effect.mapError(failed),
+      ),
     laysOutIn: () => true,
     open: (copy) =>
       Effect.gen(function* () {

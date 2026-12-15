@@ -910,6 +910,68 @@ I also left the Effect docs card below if you want to check the runtime primitiv
   links: [webInlineLink, webPreviewLink],
 }
 
+const fixtureSvg = (svg: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+
+const hackerNewsIcon = fixtureSvg(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#ff6600"/><path d="M10 8l6 10v7M22 8l-6 10" stroke="#fff" stroke-width="3" fill="none"/></svg>',
+)
+
+const searchIcon = fixtureSvg(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="16" fill="#fff"/><path d="M24 16.3h-8v3.4h4.6a5 5 0 1 1-1.4-5.6l2.4-2.4A8.4 8.4 0 1 0 24.4 16z" fill="#4285f4"/></svg>',
+)
+
+const viteGuideImage = fixtureSvg(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><defs><linearGradient id="v" x2="1" y2="1"><stop stop-color="#1b1530"/><stop offset="1" stop-color="#3b2a6b"/></linearGradient></defs><rect width="1200" height="630" fill="url(#v)"/><path d="M600 170l120 40-120 250-120-250z" fill="#bd34fe" opacity=".85"/><path d="M600 200l60 20-60 150z" fill="#ffd62e"/><text x="600" y="540" fill="#fff" font-size="54" font-family="system-ui,sans-serif" font-weight="700" text-anchor="middle">Getting Started</text></svg>',
+)
+
+const webFallbackHackerNews = {
+  id: "outer-web-fallback-hn",
+  kind: "web" as const,
+  title: "Hacker News",
+  url: "https://news.ycombinator.com/",
+  icon: hackerNewsIcon,
+}
+
+const webFallbackSearch = {
+  id: "outer-web-fallback-search",
+  kind: "web" as const,
+  title: "Google",
+  url: "https://www.google.com/",
+  icon: searchIcon,
+}
+
+const webFallbackGlobe = {
+  id: "outer-web-fallback-globe",
+  kind: "web" as const,
+  title: "app.traceroot.ai",
+  url: "https://app.traceroot.ai/",
+}
+
+const webFallbackImage = {
+  id: "outer-web-fallback-image",
+  kind: "web" as const,
+  title: "Getting Started | Vite",
+  url: "https://vite.dev/guide/",
+  image: viteGuideImage,
+}
+
+const webFallbackMessage: SpaceThreadMessage = {
+  id: "outer-web-link-fallbacks",
+  sender: outer,
+  sentAt: at(17, 4),
+  body: `Link cards without a preview image now stay compact. Hacker News and Google name no og:image, so they show their site icon. The traceroot page has no icon either, so it keeps the globe. The Vite guide has an og:image and keeps the large picture.
+
+![Hacker News front page](link:https://news.ycombinator.com/)`,
+  attachments: [],
+  links: [
+    webFallbackHackerNews,
+    webFallbackSearch,
+    webFallbackGlobe,
+    webFallbackImage,
+  ],
+}
+
 const longPrompt = [
   "Before the release, run a focused review of everything that landed on `main` in the last 24 hours. Don't fix anything yet, I want a report first.",
   "",
@@ -1412,6 +1474,7 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
     webLinkMessage,
     longPromptMessage,
     longPromptReply,
+    webFallbackMessage,
   ],
 })
 

@@ -502,6 +502,7 @@ export const SpaceExecutionModelSchema = Schema.Struct({
   modelKey: NonEmptyString,
   label: NonEmptyString,
   available: Schema.Boolean,
+  credentialProviderId: Schema.optional(NonEmptyString),
   modelRouteRef: EffortModelRouteRefSchema,
   variants: Schema.Array(NonEmptyString),
   speedTiers: Schema.Array(NonEmptyString),
@@ -865,6 +866,8 @@ const expandedSetup = (wire: SpaceExecutionSetupWire) =>
             variants,
             speedTiers: model.speedTiers ?? [],
           }
+          if (model.credentialProviderId !== undefined)
+            expanded.credentialProviderId = model.credentialProviderId
           if (model.liveCall === true) expanded.liveCall = true
           if (model.permissionOnly === true) expanded.permissionOnly = true
           if (model.voices !== undefined) expanded.voices = model.voices
@@ -1111,6 +1114,8 @@ const referencedSetup = (view: SpaceExecutionSetup) =>
               model.variants,
             )
           if (model.speedTiers.length > 0) wire.speedTiers = model.speedTiers
+          if (model.credentialProviderId !== undefined)
+            wire.credentialProviderId = model.credentialProviderId
           if (model.liveCall === true) wire.liveCall = true
           if (model.permissionOnly === true) wire.permissionOnly = true
           if (model.voices !== undefined) wire.voices = model.voices

@@ -306,6 +306,8 @@ export function spaceExecutionSetupProcessors(
         variants: route.variants,
         speedTiers: route.speedTiers,
       }
+      if (route.credentialProviderId !== undefined)
+        model.credentialProviderId = route.credentialProviderId
       if (route.processorLiveCall === true) model.liveCall = true
       if (route.permissionOnly === true) model.permissionOnly = true
       if (route.voices !== undefined) model.voices = route.voices

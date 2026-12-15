@@ -170,7 +170,11 @@ const config: KnipConfig = {
       entry: ["src/mcp-server.ts"],
     },
     "capabilities/plugins/opencode": {
-      ignoreDependencies: ["@cursor/sdk", "@opencode/cli"],
+      ignoreDependencies: [
+        "@anthropic-ai/claude-agent-sdk",
+        "@cursor/sdk",
+        "@opencode/cli",
+      ],
     },
     "capabilities/plugins/passwords": {
       entry: ["src/mcp-server.ts"],

@@ -2,7 +2,15 @@ import {
   makeHostProcessEnvironment,
   projectHostProcessEnvironment,
 } from "@outer/process-environment/host"
-import { Effect, FileSystem, Option, Path, Predicate, Schema } from "effect"
+import {
+  Cause,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  Predicate,
+  Schema,
+} from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 const RUNTIME_RELEASES_KEPT = 3
@@ -112,11 +120,13 @@ const bestEffort =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.asVoid,
-      Effect.catch((error) =>
-        Effect.logWarning(
-          `Skipped pruning ${description}; the build continues.`,
-          error,
-        ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logWarning(
+              `Skipped pruning ${description}; the build continues.`,
+              Cause.squash(cause),
+            ),
       ),
     )
 

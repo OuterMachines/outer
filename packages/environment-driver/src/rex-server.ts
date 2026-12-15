@@ -148,7 +148,9 @@ export const makeRexServer = (input: { readonly root: string }) =>
       purpose: "the environment's Rex server",
       environment: {
         HOME: home,
-        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        PATH: process.env.OUTER_PROCESS_TOOLS
+          ? `${process.env.OUTER_PROCESS_TOOLS}:/usr/bin:/bin:/usr/sbin:/sbin`
+          : "/usr/bin:/bin:/usr/sbin:/sbin",
         LANG: "C.UTF-8",
         SHELL: "/bin/zsh",
         TMPDIR: path.join(input.root, "tmp"),
@@ -343,7 +345,7 @@ export const makeRexServer = (input: { readonly root: string }) =>
             .pipe(Effect.orElseSucceed(() => "")))
             .split("\u0000")
             .includes(wanted)
-        const ran = yield* ranIn("/bin/ps", [
+        const ran = yield* ranIn("ps", [
           "-E",
           "-ww",
           "-p",

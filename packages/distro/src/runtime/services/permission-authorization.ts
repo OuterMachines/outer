@@ -153,6 +153,7 @@ export type OuterPermissionAuthorizeInput = Schema.Schema.Type<
 type OuterPermissionAuthorization = {
   readonly allowed: boolean
   readonly message?: string
+  readonly outsideSandbox?: true
 }
 
 class PermissionRequestDeliveryError extends Data.TaggedError(
@@ -1102,6 +1103,13 @@ export function authorizeOuterPermission(input: {
       TOOL_CALL_PERMISSIONS.has(permission) &&
       input.annotations !== undefined &&
       !toolCallNeedsApproval(input.annotations)
+    const unconfinedCommand =
+      command &&
+      placeCheck.managedPolicy?.limits.commandSandbox !== "workspace_write"
+    const allowCommand = (): OuterPermissionAuthorization =>
+      unconfinedCommand
+        ? { allowed: true, outsideSandbox: true }
+        : { allowed: true }
     if (ownerAsks !== undefined && callRunsUnasked) return { allowed: true }
     if (ownerAsks === undefined && input.asksAlways !== true && !handOver) {
       if (commandDecision !== null) {
@@ -1111,13 +1119,15 @@ export function authorizeOuterPermission(input: {
           )
         if (outside) {
           if (choice === "full_access" && commandDecision.decision === "allow")
-            return { allowed: true }
+            return allowCommand()
         } else if (
           (commandDecision.decision === "allow" ||
             (decidedByHarness && !commandDecision.byRule)) &&
           (!fullReview || (choice === "full_access" && !requirePerson))
         )
-          return { allowed: true }
+          return commandDecision.decision === "allow"
+            ? allowCommand()
+            : ({ allowed: true } satisfies OuterPermissionAuthorization)
       } else if (
         decidedByHarness ||
         choice === "full_access" ||
@@ -1143,7 +1153,7 @@ export function authorizeOuterPermission(input: {
         patterns,
       }))
     )
-      return { allowed: true }
+      return allowCommand()
     if (
       !handOver &&
       !fullReview &&
@@ -1155,7 +1165,7 @@ export function authorizeOuterPermission(input: {
         patterns,
       }))
     )
-      return { allowed: true }
+      return allowCommand()
     const commandScope =
       input.program &&
       shell &&
@@ -1194,7 +1204,7 @@ export function authorizeOuterPermission(input: {
       scriptGrant &&
       (yield* approvedForProgram(commandScope, scriptGrant))
     )
-      return { allowed: true }
+      return allowCommand()
     const author = personRef(request.personId)
     const now = yield* Clock.currentTimeMillis
     const remaining =
@@ -1446,7 +1456,7 @@ export function authorizeOuterPermission(input: {
       if (reused.value.approved) {
         if (reused.value.startScore)
           yield* scoreReusedCall({ ...reused.value, payload })
-        return { allowed: true }
+        return allowCommand()
       }
     }
     const asked = yield* (yield* TaskInteractionService).request({
@@ -1554,7 +1564,7 @@ export function authorizeOuterPermission(input: {
           )
       }
     }
-    return { allowed: true }
+    return allowCommand()
   }).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("Place authorization failed.", {

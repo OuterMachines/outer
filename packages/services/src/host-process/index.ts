@@ -28,3 +28,4 @@ export {
 } from "#services/host-process/kept-copies"
 export { keptSandboxProcesses } from "#services/host-process/sandbox-keeper"
 export * from "#services/host-process/local-places"
+export { withProcessToolsEnvironment } from "#services/host-process/read-only"

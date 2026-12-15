@@ -1,0 +1,748 @@
+{
+  "id": "forward-to-own-conversation-is-refused",
+  "lane": "L2",
+  "budgetMs": 150000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "messages",
+    "shows": "A root Task whose goal names quillmarrow settles. The person then writes to the Space's conversation with that word. The conversation's agent reads the history with tools.tasks.searchHistory, which waits until the person's message is indexed, then searches with tools.tasks.search, and the conversation, though its text names the word more often, is listed after the matching Task. The agent then forwards the person's message to its own conversation, once without taskId and once naming the conversation: both are refused with forward_same_conversation, naming the message and the conversation, and the conversation's transcript and turns still hold the person's message once"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "fo-main",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.bots.designate",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "look": {
+              "agentName": "Scenarios",
+              "avatar": null,
+              "color": null
+            },
+            "main": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "fo-found",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "fo-found",
+                "goal": {
+                  "statement": "Sort the quillmarrow notes, answer once, then finish.",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-found"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fo-found"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found-asks-to-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fo-found-request"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-found"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fo-found-after-settle"
+        },
+        "actions": [
+          {
+            "say": "The quillmarrow notes are sorted."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-found-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "settled": true,
+        "taskId": {
+          "$binding": "fo-found"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-says",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "turns.submit",
+        "input": {
+          "body": {
+            "idempotencyKey": "fo-says",
+            "to": {
+              "kind": "space",
+              "spaceId": {
+                "$binding": "space"
+              }
+            },
+            "submission": {
+              "kind": "prompt",
+              "parts": [
+                {
+                  "kind": "text",
+                  "text": "quillmarrow quillmarrow quillmarrow: keep the quillmarrow notes together, quillmarrow first. [fo-person]"
+                }
+              ]
+            },
+            "requestedAt": "2026-12-14T00:00:00.000Z"
+          }
+        },
+        "select": "/data/outcome"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "task_steered"
+          }
+        },
+        {
+          "pointer": "/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-conversation",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fo-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/task"
+      },
+      "assert": [
+        {
+          "pointer": "/declaration/key",
+          "expect": {
+            "equals": "conversation"
+          }
+        },
+        {
+          "pointer": "/rootRef/taskId",
+          "expect": {
+            "equals": {
+              "$binding": "fo-says",
+              "pointer": "/taskId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[fo-person]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-conversation-attempt",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-message",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fo-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/turn/submission/parts/0/text",
+          "equals": "quillmarrow quillmarrow quillmarrow: keep the quillmarrow notes together, quillmarrow first. [fo-person]"
+        }
+      },
+      "retain": "/0/turnId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "turn"
+          }
+        },
+        {
+          "pointer": "/0/person",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-search",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fo-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const marker = [\"fo\", \"search\"].join(\"-\"); try { await tools.tasks.searchHistory({ query: input.query }); const found = await tools.tasks.search(input); return `${marker}: ${found.items.map((item) => `${item.conversation ? \"conversation\" : \"task\"} ${item.taskRef.taskId}`).join(\" > \")}` } catch (error) { return `${marker} refused: ${error.message}` } }",
+              "input": {
+                "query": "quillmarrow"
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-search-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[fo-person]", "result: \"fo-search"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-searched",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "[fo-person]",
+            {
+              "$concat": [
+                "result: \"fo-search: task ",
+                {
+                  "$binding": "fo-found"
+                },
+                " > conversation ",
+                {
+                  "$binding": "fo-says",
+                  "pointer": "/taskId"
+                },
+                "\""
+              ]
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-forward-here",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fo-searched"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const answers = []; for (const taskId of [undefined, input.conversation]) { try { await tools.tasks.update({ action: \"message\", forward: [input.message], ...(taskId === undefined ? {} : { taskId }) }); answers.push(\"sent\") } catch (error) { answers.push(error.message) } } return `${[\"fo\", \"forward\"].join(\"-\")}: ${answers.join(\" | \")}` }",
+              "input": {
+                "message": {
+                  "$binding": "fo-message"
+                },
+                "conversation": {
+                  "$binding": "fo-says",
+                  "pointer": "/taskId"
+                }
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-forward-answered",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[fo-person]", "result: \"fo-forward: "],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-refused",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": [
+            "[fo-person]",
+            {
+              "$concat": [
+                "result: \"fo-forward: ",
+                "forward_same_conversation: message ",
+                {
+                  "$binding": "fo-message"
+                },
+                " was sent in ",
+                {
+                  "$binding": "fo-says",
+                  "pointer": "/taskId"
+                },
+                ", so forwarding it there would post it a second time. Nothing was sent."
+              ]
+            },
+            {
+              "$concat": [
+                " | ",
+                "forward_same_conversation: message ",
+                {
+                  "$binding": "fo-message"
+                },
+                " was sent in ",
+                {
+                  "$binding": "fo-says",
+                  "pointer": "/taskId"
+                },
+                ", so forwarding it there would post it a second time. Nothing was sent."
+              ]
+            }
+          ],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 5000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-message-once",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.transcript",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fo-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/items",
+        "filter": {
+          "pointer": "/turn/submission/parts/0/text",
+          "equals": "quillmarrow quillmarrow quillmarrow: keep the quillmarrow notes together, quillmarrow first. [fo-person]"
+        }
+      },
+      "retain": "/0/turnId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/kind",
+          "expect": {
+            "equals": "turn"
+          }
+        },
+        {
+          "pointer": "/0/person",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "fo-refused"
+        },
+        "actions": [
+          {
+            "say": "The quillmarrow notes stay together."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-turn-once",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "fo-says",
+              "pointer": "/taskId"
+            }
+          }
+        },
+        "select": "/data/task/content/turns",
+        "filter": {
+          "pointer": "/submission/parts/0/text",
+          "equals": "quillmarrow quillmarrow quillmarrow: keep the quillmarrow notes together, quillmarrow first. [fo-person]"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-quiet",
+      "operation": "wait",
+      "input": {
+        "kind": "attempt",
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "attemptId": {
+          "$binding": "fo-conversation-attempt"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/attempt/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fo-nothing-pending",
+      "operation": "model.pending",
+      "input": {
+        "taskId": {
+          "$binding": "fo-says",
+          "pointer": "/taskId"
+        },
+        "match": {
+          "messageIncludes": ["[fo-person]"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    }
+  ]
+}

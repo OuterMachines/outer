@@ -37,12 +37,15 @@ const LAUNCH_OVERRIDE_ENVIRONMENT_NAMES = new Set([
   "LANG",
   "LC_ALL",
   "NO_COLOR",
+  "OUTER_PROCESS_TOOLS",
+  "OUTER_USER_ZDOTDIR",
   "PATH",
   "TEMP",
   "TMP",
   "TMPDIR",
   "TZ",
   "XDG_CACHE_HOME",
+  "ZDOTDIR",
 ])
 const AMBIENT_ACCOUNT_OVERRIDE_ENVIRONMENT_NAMES = new Set([
   "LOGNAME",
@@ -171,7 +174,10 @@ const RUNTIME_ENVIRONMENT_CLASS_NAMES = {
     "OUTER_TASK_HTTP_PORT",
     "OUTER_TASK_FOLDER",
     "OUTER_WITH_TASK_FOLDER",
+    "OUTER_PROCESS_TOOLS",
+    "OUTER_USER_ZDOTDIR",
     "XDG_CACHE_HOME",
+    "ZDOTDIR",
     ...CELL_EGRESS_BROKER_ENVIRONMENT_NAMES,
   ]),
   ambient_login_shell_bootstrap: new Set([
@@ -185,6 +191,8 @@ const RUNTIME_ENVIRONMENT_CLASS_NAMES = {
     "OUTER_TASK_HTTP_PORT",
     "OUTER_TASK_FOLDER",
     "OUTER_WITH_TASK_FOLDER",
+    "OUTER_PROCESS_TOOLS",
+    "OUTER_USER_ZDOTDIR",
     "HOME",
     "LOGNAME",
     "PATH",
@@ -193,6 +201,7 @@ const RUNTIME_ENVIRONMENT_CLASS_NAMES = {
     "TMP",
     "TMPDIR",
     "USER",
+    "ZDOTDIR",
   ]),
 } satisfies Readonly<
   Record<RuntimeExecutableEnvironmentProjectionClass, ReadonlySet<string>>

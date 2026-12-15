@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path } from "effect"
 
 export const OPENING_ENVIRONMENT = "TERMINALS_OPENING"
 export const SHELL_ENVIRONMENT = "TERMINALS_SHELL"
-const PERSON_ZSH_ENV = `export TERMINALS_USER_ZDOTDIR="\${TERMINALS_USER_ZDOTDIR:-$HOME}"
+const PERSON_ZSH_ENV = `export TERMINALS_USER_ZDOTDIR="\${TERMINALS_USER_ZDOTDIR:-\${OUTER_USER_ZDOTDIR:-$HOME}}"
 TERMINALS_SHIM_ZDOTDIR="$ZDOTDIR"
 ZDOTDIR="$TERMINALS_USER_ZDOTDIR"
 [[ -f "$ZDOTDIR/.zshenv" ]] && source "$ZDOTDIR/.zshenv"
@@ -15,6 +15,10 @@ _terminals_shell="\${${SHELL_ENVIRONMENT}-zsh}"
 unset ${OPENING_ENVIRONMENT} ${SHELL_ENVIRONMENT}
 ZDOTDIR="$TERMINALS_USER_ZDOTDIR"
 [[ -f "$ZDOTDIR/.zshrc" ]] && source "$ZDOTDIR/.zshrc"
+if [[ -n "\${OUTER_PROCESS_TOOLS-}" ]]; then
+  path=( "$OUTER_PROCESS_TOOLS" \${path:#"$OUTER_PROCESS_TOOLS"} )
+  export PATH
+fi
 autoload -Uz add-zsh-hook add-zle-hook-widget
 typeset -g _terminals_marked=0
 _terminals_precmd() {
@@ -42,6 +46,15 @@ _terminals_open
 const PERSON_BASH_RC = `_terminals_opening="\${${OPENING_ENVIRONMENT}-}"
 unset ${OPENING_ENVIRONMENT} ${SHELL_ENVIRONMENT}
 [[ -f "$HOME/.bashrc" ]] && source "$HOME/.bashrc"
+if [ -n "\${OUTER_PROCESS_TOOLS-}" ]; then
+  _outer_p=":$PATH:"
+  _outer_p="\${_outer_p//:$OUTER_PROCESS_TOOLS:/:}"
+  _outer_p="\${_outer_p#:}"
+  _outer_p="\${_outer_p%:}"
+  PATH="$OUTER_PROCESS_TOOLS\${_outer_p:+:$_outer_p}"
+  export PATH
+  unset _outer_p
+fi
 _terminals_marked=0
 _terminals_armed=0
 _terminals_prompt() {

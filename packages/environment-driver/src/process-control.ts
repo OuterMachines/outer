@@ -27,7 +27,7 @@ type OwnedProcess = {
 const processTable = Effect.scoped(
   Effect.gen(function* () {
     const child = yield* spawnDriverChild(
-      { executable: "/bin/ps", args: ["-axo", "pid=,ppid="], cwd: "/" },
+      { executable: "ps", args: ["-axo", "pid=,ppid="], cwd: "/" },
       [],
     )
     yield* Effect.addFinalizer(() => terminateChild(child).pipe(Effect.orDie))

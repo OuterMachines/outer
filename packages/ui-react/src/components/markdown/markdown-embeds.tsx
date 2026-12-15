@@ -98,6 +98,7 @@ export type MarkdownMediaEmbed =
       readonly title: string
       readonly address: string
       readonly image?: string
+      readonly icon?: string
       readonly caption?: string
       readonly closed?: boolean
       readonly note?: string
@@ -329,6 +330,20 @@ function InlineLinkGlobe() {
   )
 }
 
+function InlineLinkSiteIcon({ icon }: { readonly icon: string | undefined }) {
+  const [failed, setFailed] = useState<string | undefined>(undefined)
+  if (icon === undefined || failed === icon) return <InlineLinkGlobe />
+  return (
+    <img
+      {...stylex.props(s0.linkSiteIcon)}
+      src={icon}
+      alt=""
+      decoding="async"
+      onError={() => setFailed(icon)}
+    />
+  )
+}
+
 const LINK_INTERACTIVE_CONTROLS = "button, a, input, textarea, select"
 
 export function InlineLinkEmbed({
@@ -407,7 +422,7 @@ export function InlineLinkEmbed({
       <div {...stylex.props(s0.linkRow)}>
         {embed.image === undefined ? (
           <div {...stylex.props(s0.linkIconBadge)}>
-            <InlineLinkGlobe />
+            <InlineLinkSiteIcon icon={embed.icon} />
           </div>
         ) : null}
         <div {...stylex.props(s0.linkText)}>

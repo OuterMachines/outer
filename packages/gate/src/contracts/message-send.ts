@@ -148,6 +148,10 @@ export const MessageSentLinkSchema = Schema.Union([
       description:
         "The page's preview image as stored with the message, read like a file the message carries; null when the page has none or it was not fetched.",
     }),
+    icon: Schema.optional(StoredMessageFileSchema).annotate({
+      description:
+        "The site's icon as stored with the message, read like a file the message carries: the page's apple-touch-icon, else its icon, else /favicon.ico. Present only when the page names no preview image and one of them could be read.",
+    }),
   }).annotate({
     description: "An ordinary web page a message links to.",
   }),

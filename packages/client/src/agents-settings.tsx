@@ -202,6 +202,54 @@ const harnessTile = (
   return tile
 }
 
+const multiProviderSignIns = (
+  connections: ReadonlyArray<{ readonly providerId: string }>,
+  providers: ReadonlyArray<Provider>,
+) =>
+  connections.length > 3 ||
+  new Set(
+    connections.map(
+      (connection) =>
+        providers.find((provider) => provider.id === connection.providerId)
+          ?.sourcePlugin?.id ?? connection.providerId,
+    ),
+  ).size > 1
+
+const harnessSignInStatus = (
+  entry: ProcessorSetupEntry | undefined,
+  harness: AccountAgentHarness,
+  providers: ReadonlyArray<Provider>,
+  compact: boolean,
+) => {
+  const connections = signInProviders(entry)
+  const active = usedFirst(connections, harness).flatMap((connection) => {
+    const logins = loginsFor(providers, connection.providerId)
+    const current = effectiveLogin(logins, harness)
+    if (current === undefined) return []
+    return [
+      {
+        providerName: connection.providerName,
+        label: compact
+          ? current.reconnectRequired
+            ? `${connection.providerName} sign-in expired`
+            : loginLabel(current, logins)
+          : loginLine(connection.providerName, current, logins),
+        reconnectRequired: current.reconnectRequired,
+      },
+    ]
+  })
+  if (active.length === 0) return undefined
+  if (active.length > 1 && multiProviderSignIns(connections, providers))
+    return active
+      .map((item) =>
+        item.reconnectRequired
+          ? `${item.providerName} sign-in expired`
+          : item.providerName,
+      )
+      .join(", ")
+  return active[0]?.label
+}
+
 const agentSummary = (
   agent: AccountAgent,
   harnesses: ReadonlyArray<ProcessorSetupEntry>,
@@ -213,17 +261,7 @@ const agentSummary = (
         (candidate) => candidate.processorId === harness.processorId,
       )
       const name = entry?.displayName ?? harness.processorId
-      const login = usedFirst(signInProviders(entry), harness)
-        .map((connection) => {
-          const logins = loginsFor(providers, connection.providerId)
-          const chosen = effectiveLogin(logins, harness)
-          return chosen === undefined
-            ? undefined
-            : chosen.reconnectRequired
-              ? `${connection.providerName} sign-in expired`
-              : loginLabel(chosen, logins)
-        })
-        .find((label) => label !== undefined)
+      const login = harnessSignInStatus(entry, harness, providers, true)
       return login === undefined ? name : `${name} · ${login}`
     })
     .join(", ")
@@ -511,6 +549,10 @@ export function AgentsPage({ agentId }: { readonly agentId?: string }) {
           harnesses={harnesses}
           providers={providers}
           catalog={execution?.processors ?? []}
+          catalogLoading={
+            (main.status === "pending" || main.status === "refreshing") &&
+            execution === null
+          }
           dictation={dictationSelection}
           imageServices={imageSelection}
           settingUpPlugins={settingUpPlugins}
@@ -926,6 +968,7 @@ function AgentDetail({
   harnesses,
   providers,
   catalog,
+  catalogLoading,
   dictation,
   imageServices,
   settingUpPlugins,
@@ -948,6 +991,7 @@ function AgentDetail({
   readonly harnesses: ReadonlyArray<ProcessorSetupEntry>
   readonly providers: ReadonlyArray<Provider>
   readonly catalog: Catalog
+  readonly catalogLoading: boolean
   readonly dictation: DictationSelection | undefined
   readonly imageServices: ImageSelection | undefined
   readonly settingUpPlugins: ReadonlySet<string>
@@ -1050,6 +1094,7 @@ function AgentDetail({
   const isSignedIn = (providerId: string) =>
     loginsFor(providers, providerId).length > 0
   const compactSignIns = declaredSignIns.length > 3
+  const multiProvider = multiProviderSignIns(declaredSignIns, providers)
   const signIns: ReadonlyArray<{
     readonly providerId: string
     readonly providerName: string
@@ -1199,15 +1244,7 @@ function AgentDetail({
               (candidate) => candidate.processorId === harness.processorId,
             )
             const name = entry?.displayName ?? harness.processorId
-            const login = usedFirst(signInProviders(entry), harness)
-              .map((connection) => {
-                const logins = loginsFor(providers, connection.providerId)
-                const current = effectiveLogin(logins, harness)
-                return current === undefined
-                  ? undefined
-                  : loginLine(connection.providerName, current, logins)
-              })
-              .find((label) => label !== undefined)
+            const login = harnessSignInStatus(entry, harness, providers, false)
             const image =
               entry === undefined ? undefined : images.get(entry.pluginId)
             const view: Types.Mutable<AgentHarnessEntry> = {
@@ -1402,7 +1439,7 @@ function AgentDetail({
                       />
                     )
                   })}
-                  {signedIn.length < 2 ? null : (
+                  {signedIn.length < 2 || multiProvider ? null : (
                     <SettingsPicker
                       label="Use"
                       description={`The sign-in ${selectedEntry?.displayName ?? "this harness"} runs on.`}
@@ -1519,7 +1556,18 @@ function AgentDetail({
                       enabled: offeredKeys.has(model.modelKey),
                     }))}
                     pending={pending}
-                    emptyMessage="Choose this agent for your Main Space to list this harness's models here."
+                    emptyMessage={
+                      catalogLoading
+                        ? "Loading models…"
+                        : selectedHarness !== undefined &&
+                            catalog.some(
+                              (processor) =>
+                                processor.processorId ===
+                                selectedHarness.processorId,
+                            )
+                          ? "No models are available for this harness yet. Try again shortly."
+                          : "Choose this agent for your Main Space to list this harness's models here."
+                    }
                     onConnect={(key) => {
                       const model = selectedModels.find(
                         (candidate) => candidate.modelKey === key,

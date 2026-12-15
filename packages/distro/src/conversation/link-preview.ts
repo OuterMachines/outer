@@ -4,7 +4,7 @@ import {
   ExecutionDestinationPolicySchema,
 } from "@outer/gate/contracts/execution-egress"
 import type { StoredMessageFile } from "@outer/gate/contracts/task-files"
-import { Effect, Option, Result, Schema } from "effect"
+import { Effect, Option, Predicate, Result, Schema } from "effect"
 import { HostHttpFetch } from "#outer/egress/host-http-fetch"
 import { MessageFileStore } from "#outer/conversation/message-file-store"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
@@ -13,6 +13,7 @@ import { attemptPlacePermission } from "#outer/runtime/services/permission-autho
 
 const LINK_PAGE_MOST_BYTES = 4 * 1024 * 1024
 const LINK_IMAGE_MOST_BYTES = 5 * 1024 * 1024
+const LINK_ICON_MOST_BYTES = 512 * 1024
 const LINK_FETCH_MOST_MS = 8_000
 const LINK_PREVIEW_USER_AGENT = "Mozilla/5.0 (compatible; OuterLinkPreview/1.0)"
 
@@ -22,6 +23,11 @@ const PREVIEW_IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
   ["image/gif", "gif"],
   ["image/webp", "webp"],
   ["image/avif", "avif"],
+])
+
+const SITE_ICON_TYPES: ReadonlyMap<string, string> = new Map([
+  ...PREVIEW_IMAGE_TYPES,
+  ["image/x-icon", "ico"],
 ])
 
 const previewPolicy = Schema.decodeUnknownSync(
@@ -41,9 +47,10 @@ const previewPolicy = Schema.decodeUnknownSync(
 type LinkPreview = {
   readonly title: string | null
   readonly image: StoredMessageFile | null
+  readonly icon: StoredMessageFile | null
 }
 
-const NO_PREVIEW: LinkPreview = { title: null, image: null }
+const NO_PREVIEW: LinkPreview = { title: null, image: null, icon: null }
 
 const ENTITIES: ReadonlyMap<string, string> = new Map([
   ["amp", "&"],
@@ -83,6 +90,37 @@ function tagAttributes(tag: string) {
   return attributes
 }
 
+function isSvgIcon(attributes: ReadonlyMap<string, string>, href: string) {
+  return (
+    attributes.get("type")?.toLowerCase() === "image/svg+xml" ||
+    /\.svg(?:[?#]|$)/iu.test(href)
+  )
+}
+
+function siteIcons(head: string) {
+  let touchIcon: string | undefined
+  let icon: string | undefined
+  for (const tag of head.match(/<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu) ??
+    []) {
+    const attributes = tagAttributes(tag)
+    const rel = (attributes.get("rel") ?? "").toLowerCase().split(/\s+/u)
+    const href = attributes.get("href")?.trim()
+    if (href === undefined || href === "" || isSvgIcon(attributes, href))
+      continue
+    if (
+      rel.includes("apple-touch-icon") ||
+      rel.includes("apple-touch-icon-precomposed")
+    )
+      touchIcon ??= href
+    else if (rel.includes("icon")) icon ??= href
+  }
+  return [
+    ...new Set(
+      [touchIcon, icon, "/favicon.ico"].filter((href) => href !== undefined),
+    ),
+  ]
+}
+
 function pageMetadata(html: string) {
   const head = html.slice(0, 512 * 1024)
   const meta = new Map<string, string>()
@@ -112,6 +150,7 @@ function pageMetadata(html: string) {
       meta.get("twitter:image") ??
       meta.get("twitter:image:src") ??
       null,
+    icons: siteIcons(head),
   }
 }
 
@@ -161,6 +200,8 @@ function imageKind(bytes: Uint8Array): string | undefined {
   )
     return "image/webp"
   if (isAvifBytes(bytes)) return "image/avif"
+  if (starts(0x00, 0x00, 0x01, 0x00) && bytes.byteLength > 6)
+    return "image/x-icon"
   return undefined
 }
 
@@ -302,10 +343,66 @@ export function fetchLinkPreview(input: {
         `the page is ${pageType === "" ? "of no stated type" : pageType}, not HTML`,
       )
     const metadata = pageMetadata(new TextDecoder().decode(page.body))
-    const titledOnly: LinkPreview = { title: metadata.title, image: null }
+    const titledOnly: LinkPreview = {
+      title: metadata.title,
+      image: null,
+      icon: null,
+    }
+    const iconAt = (href: string) =>
+      Effect.gen(function* () {
+        if (!URL.canParse(href, page.finalUrl))
+          return "its address cannot be read"
+        const iconUrl = new URL(href, page.finalUrl)
+        if (iconUrl.protocol !== "http:" && iconUrl.protocol !== "https:")
+          return `its address is ${iconUrl.protocol}, not http or https`
+        const icon = yield* get(
+          iconUrl.href,
+          "image/avif,image/webp,image/png,image/x-icon,image/*;q=0.8,*/*;q=0.5",
+          LINK_ICON_MOST_BYTES,
+          "icon",
+        ).pipe(Effect.result)
+        if (Result.isFailure(icon)) return icon.failure.message
+        if (icon.success.status < 200 || icon.success.status >= 300)
+          return `it answered ${icon.success.status}`
+        const mediaType = imageKind(icon.success.body)
+        const extension =
+          mediaType === undefined ? undefined : SITE_ICON_TYPES.get(mediaType)
+        if (mediaType === undefined || extension === undefined)
+          return "it is not PNG, JPEG, GIF, WebP, AVIF or ICO"
+        const stored = yield* store.value.put({
+          mediaType,
+          bytes: icon.success.body,
+        })
+        return {
+          name: `icon.${extension}`,
+          mediaType,
+          sizeBytes: stored.sizeBytes,
+          sha256: stored.sha256,
+        } satisfies StoredMessageFile
+      })
+    const siteIcon = Effect.gen(function* () {
+      const reasons: Array<string> = []
+      for (const href of metadata.icons) {
+        const read = yield* iconAt(href)
+        if (!Predicate.isString(read)) return read
+        reasons.push(`${href}: ${read}`)
+      }
+      yield* Effect.logInfo(
+        "A message's link was sent without its site's icon: none of the page's icons could be used.",
+        {
+          code: "message_link_icon_failed",
+          taskId: input.taskId,
+          origin: URL.canParse(page.finalUrl)
+            ? new URL(page.finalUrl).origin
+            : page.finalUrl,
+          reasons,
+        },
+      )
+      return null
+    })
     if (metadata.image === null)
       return yield* withoutPreview(
-        titledOnly,
+        { ...titledOnly, icon: yield* siteIcon },
         "page",
         page.finalUrl,
         "the page names no preview image",
@@ -367,6 +464,7 @@ export function fetchLinkPreview(input: {
         sizeBytes: stored.sizeBytes,
         sha256: stored.sha256,
       },
+      icon: null,
     }
   }).pipe(
     Effect.catch((cause) =>

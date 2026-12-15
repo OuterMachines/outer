@@ -1216,6 +1216,7 @@ function forwardedMessage(input: {
   readonly deps: MessageSendDependencies
   readonly sender: StoredTask
   readonly contactOf: (taskId: string) => Effect.Effect<string | undefined>
+  readonly senderSpaceConversation: string | undefined
   readonly forward: { readonly task: string; readonly message: string }
   readonly inChat: boolean
 }) {
@@ -1228,11 +1229,20 @@ function forwardedMessage(input: {
       (item) =>
         item.kind === "message" && item.entry.entryId === forward.message,
     )
-    if (
-      found === undefined ||
-      found.kind !== "message" ||
-      (yield* input.contactOf(forward.task)) !== input.sender.taskId
-    )
+    const ownsForward = yield* Effect.gen(function* () {
+      if ((yield* input.contactOf(forward.task)) === input.sender.taskId)
+        return true
+      if (input.senderSpaceConversation !== input.sender.taskId) return false
+      const writer = yield* deps.taskQueries
+        .getTask(forward.task)
+        .pipe(Effect.orElseSucceed(() => Option.none<TaskView>()))
+      return (
+        Option.isSome(writer) &&
+        writer.value.identity.spaceId === input.sender.identity.spaceId &&
+        writer.value.identity.personId === input.sender.identity.personId
+      )
+    })
+    if (found === undefined || found.kind !== "message" || !ownsForward)
       return yield* refusal(
         `forward_not_yours: message ${forward.message} of Task ${forward.task} is not one written for the person that came to you, so nothing was sent.`,
       )
@@ -1399,9 +1409,14 @@ function treeFileNamed(input: {
       found.value.identity.personId !== input.sender.identity.personId
     )
       return yield* unreadable
+    const sameSpaceConversation =
+      input.sender.declaration?.default === true &&
+      input.sender.declaration.withoutGoal === true &&
+      found.value.identity.spaceId === input.sender.identity.spaceId
     const elsewhere =
       found.value.identity.spaceId !== input.sender.identity.spaceId ||
-      found.value.rootRef.taskId !== input.sender.rootRef.taskId
+      (!sameSpaceConversation &&
+        found.value.rootRef.taskId !== input.sender.rootRef.taskId)
     if (
       elsewhere &&
       !(yield* startedFromRoot({
@@ -2052,17 +2067,33 @@ export function sendDecodedMessage(
     })
     const contact = yield* contactOfSender({ deps, sender })
     const ownContact = contact === undefined || contact === sender.taskId
+    const senderSpaceConversation = yield* spaceConversationOf({
+      deps,
+      sender,
+    }).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+    const targetsSpaceConversation =
+      destination.kind === "conversation" &&
+      destination.taskId !== sender.taskId &&
+      destination.taskId === senderSpaceConversation
+    const contactTask =
+      contact === undefined || !targetsSpaceConversation
+        ? Option.none<TaskView>()
+        : yield* deps.taskQueries
+            .getTask(contact)
+            .pipe(Effect.orElseSucceed(() => Option.none<TaskView>()))
+    const contactInAnotherSpace =
+      Option.isSome(contactTask) &&
+      contactTask.value.identity.spaceId !== sender.identity.spaceId
     const relayed =
       !ownContact &&
       (destination.kind === "channel" ||
         (destination.kind === "conversation" &&
           destination.taskId !== sender.taskId &&
-          (destination.taskId === contact ||
-            destination.taskId ===
-              (yield* spaceConversationOf({ deps, sender }).pipe(
-                Effect.option,
-                Effect.map(Option.getOrUndefined),
-              )))))
+          (destination.taskId === contact || targetsSpaceConversation)))
+    const relayTarget =
+      targetsSpaceConversation && contactInAnotherSpace
+        ? senderSpaceConversation
+        : contact
     const sendTo = relayed ? ownThread : destination
     clearDestination = sendTo.kind === "channel" ? sendTo : { kind: "app" }
     if (sendTo.kind !== "channel" && !appShowsQuestion(args.question))
@@ -2082,6 +2113,7 @@ export function sendDecodedMessage(
                     .contactOf(taskId)
                     .pipe(Effect.orElseSucceed(() => undefined)),
               }),
+            senderSpaceConversation,
             forward: args.forward,
             inChat: sendTo.kind === "channel",
           })
@@ -2189,15 +2221,15 @@ export function sendDecodedMessage(
         at: entry.authoredAt,
       })
     const relayedTo =
-      relayed && asked === null && contact !== undefined
+      relayed && asked === null && relayTarget !== undefined
         ? (yield* relayToContact({
             deps,
             sender,
-            contact,
+            contact: relayTarget,
             text: args.text,
             messageId: entry.entryId,
           }))
-          ? contact
+          ? relayTarget
           : undefined
         : undefined
     if (sendTo.kind === "channel" && Option.isSome(deps.delivering))
@@ -2270,7 +2302,9 @@ export function sendDecodedMessage(
     const sent = relayed
       ? relayedTo === undefined
         ? `${sentTo}. It was meant for the person, who hears only from the Task they talk to, so it stays in your thread.`
-        : `${sentTo}. It was meant for the person, so it went to the Task they talk to, which decides what they read.`
+        : targetsSpaceConversation && contactInAnotherSpace
+          ? `${sentTo}. It was meant for this Space's conversation, so it went to this Space's conversation agent, which decides what the person reads.`
+          : `${sentTo}. It was meant for the person, so it went to the Task they talk to, which decides what they read.`
       : asked === null
         ? woken
           ? `${sentTo} and woke that Task with it.`

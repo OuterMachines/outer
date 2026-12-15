@@ -182,6 +182,12 @@ export const modelProvider = <Provider extends { readonly id: string }>(
   providers: ReadonlyArray<Provider>,
   model: AgentModel,
 ) => {
+  if (model.credentialProviderId !== undefined) {
+    const credential = providers.find(
+      (provider) => provider.id === model.credentialProviderId,
+    )
+    if (credential !== undefined) return credential
+  }
   const prefix = model.modelRouteRef.routeId.split(":")[0]
   return (
     providers.find((provider) => provider.id === prefix) ??

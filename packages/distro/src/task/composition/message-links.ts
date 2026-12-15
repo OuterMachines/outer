@@ -140,6 +140,7 @@ export function resolveMessageLinks(input: {
                 url: link.url,
                 title: link.title ?? preview.title,
                 image: preview.image,
+                ...(preview.icon === null ? {} : { icon: preview.icon }),
               }),
             ),
           ),

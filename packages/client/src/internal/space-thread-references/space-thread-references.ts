@@ -1,4 +1,5 @@
 import { taskLabel } from "@outer/gate/contracts/task"
+import type { Types } from "effect"
 import type {
   SpaceThreadCitation,
   SpaceThreadDelegation,
@@ -17,9 +18,11 @@ const SPACE_THREAD_SPACE_LINK_PATTERN = /\[space:([^\]\s]+)\](?!\()/g
 
 const SPACE_LINK_SCHEME = "outer-space:"
 
-const SPACE_THREAD_FOLDER_LINK_PATTERN = /\[folder:([^\]\s]+)\](?!\()/g
+const SPACE_THREAD_FOLDER_LINK_PATTERN =
+  /\[folder:([^\]/\s]+)(?:\/([^\]\r\n]+))?\](?!\()/g
 
 const FOLDER_LINK_SCHEME = "outer-folder:"
+const INLINE_FOLDER_LINK_SCHEME = "folder:"
 
 const SPACE_THREAD_PLACE_LINK_PATTERN = /\[place:([^\]\s]+)\](?!\()/g
 
@@ -33,7 +36,41 @@ export interface SpaceThreadReferenceNames {
 const folderName = (
   handle: string,
   names: SpaceThreadReferenceNames | undefined,
-) => names?.folders.get(handle) ?? `@${handle}`
+) => {
+  const exact = names?.folders.get(handle)
+  if (exact !== undefined) return exact
+  if (names !== undefined) {
+    const lowered = handle.toLowerCase()
+    for (const [key, value] of names.folders) {
+      if (key.toLowerCase() === lowered || value.toLowerCase() === lowered)
+        return value
+    }
+  }
+  return `@${handle}`
+}
+
+const normalizeFolderLinkPath = (
+  raw: string | undefined,
+): { readonly path: string; readonly directory: boolean } | undefined => {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return undefined
+  const directory = trimmed.endsWith("/")
+  const parts = trimmed.split("/").filter((part) => part.length > 0)
+  if (parts.length === 0) return undefined
+  if (parts.some((part) => part === "." || part === "..")) return undefined
+  return { path: parts.join("/"), directory }
+}
+
+const encodeLinkComponent = (value: string): string =>
+  encodeURIComponent(value).replace(/[()]/g, (character) =>
+    character === "(" ? "%28" : "%29",
+  )
+
+const folderPathBaseName = (path: string): string => {
+  const slash = path.lastIndexOf("/")
+  return slash < 0 ? path : path.slice(slash + 1)
+}
 
 const environmentName = (
   placeId: string,
@@ -188,7 +225,11 @@ export const citationPlainText = (
             )
             .replace(
               SPACE_THREAD_FOLDER_LINK_PATTERN,
-              (_match: string, handle: string) => folderName(handle, names),
+              (_match: string, handle: string, rawPath: string | undefined) => {
+                const name = folderName(handle, names)
+                const parsed = normalizeFolderLinkPath(rawPath)
+                return parsed === undefined ? name : `${name}/${parsed.path}`
+              },
             )
             .replace(
               SPACE_THREAD_PLACE_LINK_PATTERN,
@@ -262,36 +303,90 @@ const namedReferenceMarkdown = (
   text
     .replace(
       SPACE_THREAD_FOLDER_LINK_PATTERN,
-      (_match: string, handle: string) =>
-        `[${escapeLinkText(folderName(handle, names))}](${FOLDER_LINK_SCHEME}${encodeURIComponent(handle)})`,
+      (match: string, handle: string, rawPath: string | undefined) => {
+        if (rawPath === undefined) {
+          return `[${escapeLinkText(folderName(handle, names))}](${FOLDER_LINK_SCHEME}${encodeLinkComponent(handle)})`
+        }
+        const parsed = normalizeFolderLinkPath(rawPath)
+        if (parsed === undefined) return match
+        const label = folderPathBaseName(parsed.path)
+        const encodedPath = encodeLinkComponent(
+          parsed.directory ? `${parsed.path}/` : parsed.path,
+        )
+        return `[${escapeLinkText(label)}](${FOLDER_LINK_SCHEME}${encodeLinkComponent(handle)}/${encodedPath})`
+      },
     )
     .replace(
       SPACE_THREAD_PLACE_LINK_PATTERN,
       (_match: string, placeId: string) =>
-        `[${escapeLinkText(environmentName(placeId, names))}](${PLACE_LINK_SCHEME}${encodeURIComponent(placeId)})`,
+        `[${escapeLinkText(environmentName(placeId, names))}](${PLACE_LINK_SCHEME}${encodeLinkComponent(placeId)})`,
     )
+
+type CitedFolderReference = {
+  readonly kind: "folder"
+  readonly key: string
+  readonly name: string
+  readonly path?: string
+  readonly directory?: boolean
+  readonly customLabel?: boolean
+}
 
 export const citedReference = (
   href: string,
   names: SpaceThreadReferenceNames | undefined,
 ):
+  | CitedFolderReference
   | {
-      readonly kind: "folder" | "place"
+      readonly kind: "place"
       readonly key: string
       readonly name: string
     }
   | undefined => {
-  const scheme = href.startsWith(FOLDER_LINK_SCHEME)
+  const folderScheme = href.startsWith(FOLDER_LINK_SCHEME)
     ? FOLDER_LINK_SCHEME
-    : href.startsWith(PLACE_LINK_SCHEME)
-      ? PLACE_LINK_SCHEME
+    : href.startsWith(INLINE_FOLDER_LINK_SCHEME)
+      ? INLINE_FOLDER_LINK_SCHEME
       : undefined
-  if (scheme === undefined) return undefined
+  if (folderScheme !== undefined) {
+    try {
+      const rest = href.slice(folderScheme.length)
+      const slash = rest.indexOf("/")
+      const rawKey = slash < 0 ? rest : rest.slice(0, slash)
+      const key = decodeURIComponent(rawKey).trim()
+      if (key.length === 0) return undefined
+      const rawPath =
+        slash < 0 ? undefined : decodeURIComponent(rest.slice(slash + 1))
+      const parsed =
+        rawPath === undefined || rawPath.trim() === ""
+          ? undefined
+          : normalizeFolderLinkPath(rawPath)
+      if (
+        rawPath !== undefined &&
+        rawPath.trim() !== "" &&
+        parsed === undefined
+      )
+        return undefined
+      const reference: Types.Mutable<CitedFolderReference> = {
+        kind: "folder",
+        key,
+        name: folderName(key, names),
+      }
+      if (parsed !== undefined) {
+        reference.path = parsed.path
+        if (parsed.directory) reference.directory = true
+      }
+      if (folderScheme === INLINE_FOLDER_LINK_SCHEME) {
+        reference.customLabel = true
+      }
+      return reference
+    } catch {
+      return undefined
+    }
+  }
+  if (!href.startsWith(PLACE_LINK_SCHEME)) return undefined
   try {
-    const key = decodeURIComponent(href.slice(scheme.length))
-    return scheme === FOLDER_LINK_SCHEME
-      ? { kind: "folder", key, name: folderName(key, names) }
-      : { kind: "place", key, name: environmentName(key, names) }
+    const key = decodeURIComponent(href.slice(PLACE_LINK_SCHEME.length))
+    return { kind: "place", key, name: environmentName(key, names) }
   } catch {
     return undefined
   }

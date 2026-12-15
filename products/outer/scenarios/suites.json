@@ -87,7 +87,8 @@
         "twice-typed-root-sends-message",
         "person-message-reactions",
         "child-speaks-in-its-thread",
-        "artifact-sent-from-its-folder"
+        "artifact-sent-from-its-folder",
+        "forward-to-own-conversation-is-refused"
       ]
     },
     "delegation": {

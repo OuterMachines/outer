@@ -169,6 +169,45 @@ function fileKindOf(entry: {
   return undefined
 }
 
+export function buildFolderFileAttachment(input: {
+  readonly folderId: string
+  readonly version?: string | undefined
+  readonly path: string
+  readonly name?: string | undefined
+  readonly src: string
+  readonly mediaType: string
+  readonly sizeBytes?: number | undefined
+  readonly producerTaskId?: string | undefined
+}): SpaceThreadAttachment {
+  const name = input.name ?? baseNameOf(input.path)
+  const effectiveType = input.mediaType || "application/octet-stream"
+  const kind = fileKindOf({ name, mediaType: effectiveType })
+  const isImage = effectiveType.startsWith("image/")
+  const isVideo = effectiveType.startsWith("video/")
+  const description = [
+    fileTypeLabel(name, effectiveType),
+    input.sizeBytes === undefined ? "" : formatFileSize(input.sizeBytes),
+  ]
+    .filter((part) => part !== "")
+    .join(" · ")
+  const attachment: Types.Mutable<SpaceThreadAttachment> = {
+    id: `explorer:${input.folderId}:${input.version ?? "current"}:${input.path}`,
+    name,
+    description,
+  }
+  if (isImage) {
+    attachment.preview = { src: input.src, alt: name }
+  } else if (isVideo) {
+    attachment.video = { src: input.src }
+  } else {
+    attachment.document = { src: input.src, mediaType: effectiveType }
+  }
+  if (kind !== undefined) attachment.fileKind = kind
+  if (input.producerTaskId !== undefined)
+    attachment.sourceTaskId = input.producerTaskId
+  return attachment
+}
+
 function buildLoadedAttachment(input: {
   readonly folderId: string
   readonly version: string | undefined
@@ -176,39 +215,24 @@ function buildLoadedAttachment(input: {
   readonly src: string
   readonly mediaType: string
 }): SpaceThreadAttachment {
-  const effectiveType =
-    input.mediaType || input.entry.mediaType || "application/octet-stream"
-  const kind = fileKindOf({ name: input.entry.name, mediaType: effectiveType })
-  const isImage = effectiveType.startsWith("image/")
-  const isVideo = effectiveType.startsWith("video/")
-  const description = [
-    fileTypeLabel(input.entry.name, effectiveType),
-    formatFileSize(input.entry.sizeBytes),
-  ]
-    .filter((part) => part !== "")
-    .join(" · ")
-  const attachment: Types.Mutable<SpaceThreadAttachment> = {
-    id: `explorer:${input.folderId}:${input.version ?? "current"}:${input.entry.path}`,
+  return buildFolderFileAttachment({
+    folderId: input.folderId,
+    version: input.version,
+    path: input.entry.path,
     name: input.entry.name,
-    description,
-  }
-  if (isImage) {
-    attachment.preview = { src: input.src, alt: input.entry.name }
-  } else if (isVideo) {
-    attachment.video = { src: input.src }
-  } else {
-    attachment.document = { src: input.src, mediaType: effectiveType }
-  }
-  if (kind !== undefined) attachment.fileKind = kind
-  if (input.entry.producerTaskId !== undefined)
-    attachment.sourceTaskId = input.entry.producerTaskId
-  return attachment
+    src: input.src,
+    mediaType: input.mediaType || input.entry.mediaType || "",
+    sizeBytes: input.entry.sizeBytes,
+    producerTaskId: input.entry.producerTaskId,
+  })
 }
 
 export function OuterFolderContentsExplorer({
   variant,
   rootLabel,
   folder,
+  initialPath,
+  initialNotice,
   externalQuery,
   taskTitles,
   onBackToRoot,
@@ -218,6 +242,8 @@ export function OuterFolderContentsExplorer({
   readonly variant: "compact" | "full"
   readonly rootLabel?: string | undefined
   readonly folder: ExplorerFolderTarget
+  readonly initialPath?: string | undefined
+  readonly initialNotice?: string | undefined
   readonly externalQuery?: string | undefined
   readonly taskTitles?: ReadonlyMap<string, string> | undefined
   readonly onBackToRoot?: (() => void) | undefined
@@ -232,7 +258,7 @@ export function OuterFolderContentsExplorer({
     element?: HTMLElement,
   ) => void
 }) {
-  const [currentPath, setCurrentPath] = useState("")
+  const [currentPath, setCurrentPath] = useState(initialPath ?? "")
   const [selected, setSelected] = useState<FolderCopy>()
   const copy = selected?.folderId === folder.id ? selected : undefined
   const version = copy?.reviewVersion ?? copy?.pendingVersion
@@ -256,7 +282,7 @@ export function OuterFolderContentsExplorer({
     readonly error?: string
   }>()
   const [confirmingDelete, setConfirmingDelete] = useState<string>()
-  const [notice, setNotice] = useState<string>()
+  const [notice, setNotice] = useState(initialNotice)
 
   const query = externalQuery ?? internalQuery
   const setQuery = setInternalQuery
