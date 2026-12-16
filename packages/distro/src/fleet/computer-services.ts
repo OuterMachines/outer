@@ -36,6 +36,11 @@ type ComputerServiceReply<N extends ComputerServiceCallName> = PeerWireType<
 export class ComputerServiceCalls extends Context.Service<
   ComputerServiceCalls,
   {
+    readonly offers: (input: {
+      readonly personId: string
+      readonly computerId: string
+      readonly service: ComputerServiceName
+    }) => Effect.Effect<boolean>
     readonly ask: <N extends ComputerServiceCallName>(
       input: ComputerServiceAsk<N>,
     ) => Effect.Effect<ComputerServiceReply<N>, ComputerServiceUnavailable>

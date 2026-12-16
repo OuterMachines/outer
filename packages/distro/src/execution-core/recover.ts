@@ -36,8 +36,9 @@ function wakeLostRoot(taskId: string) {
   return Effect.gen(function* () {
     const tasks = yield* ExecutionCoreTasks
     if (!(yield* readsRunning(taskId))) {
-      if ((yield* tasks.parent(taskId)) !== null) return false
-      if (yield* crashedTwiceInARow(taskId)) return false
+      if (yield* tasks.crashLeftToParent(taskId)) return false
+      if (yield* crashedTwiceInARow(taskId))
+        return yield* tasks.startHeldByCrash(taskId)
     }
     yield* tasks.restart(taskId)
     return true

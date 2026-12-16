@@ -5,7 +5,10 @@ import {
   type ImageServiceRecord,
 } from "@outer/gate/contracts/images"
 import { Effect, Schema, type Types } from "effect"
-import { listActiveGatewayPluginRuntimeSourcesForUser } from "#outer/plugins/plugin-sources"
+import {
+  listActiveGatewayPluginRuntimeSourcesForUser,
+  pluginScopeForSpace,
+} from "#outer/plugins/plugin-sources"
 import {
   type GatewayPluginRuntimeSource,
   metadataString,
@@ -46,43 +49,25 @@ export function resolveSelectedImageService<
   readonly services: ReadonlyArray<Service>
 }): Service | null {
   if (input.state.selectionMode === "none") return null
-  const chosen =
-    input.state.service === null
-      ? undefined
-      : input.services.find(
-          (service) =>
-            service.imageServiceId === input.state.service &&
-            service.available !== false,
-        )
   return (
-    chosen ??
-    input.services.find((service) => service.available !== false) ??
-    null
+    input.services.find(
+      (service) =>
+        service.available !== false &&
+        (input.state.selectionMode === "auto" ||
+          service.imageServiceId === input.state.service),
+    ) ?? null
   )
 }
 
-export function imageSelection(
+function imageSelection(
   state: ImageState,
   services: ReadonlyArray<ImageServiceRecord>,
 ): ImageSelection {
   const selected = resolveSelectedImageService({ state, services })
-  const chosen =
-    state.service === null
-      ? undefined
-      : services.find((service) => service.imageServiceId === state.service)
-  const fellBack =
-    chosen !== undefined &&
-    selected !== null &&
-    selected.imageServiceId !== chosen.imageServiceId
   return {
     selectedImageServiceId: selected?.imageServiceId ?? null,
     selectionMode: state.selectionMode,
     services,
-    ...(fellBack
-      ? {
-          fallback: `${chosen.displayName} is unavailable${chosen.reason === undefined ? "" : `: ${chosen.reason}`}, so images use ${selected.displayName} instead.`,
-        }
-      : {}),
   }
 }
 
@@ -119,14 +104,32 @@ export function spaceAgentImages(input: {
   })
 }
 
-export function readSpaceImageState(input: {
+export function spaceImageCatalog(input: {
+  readonly personId: string
+  readonly spaceId: string
+}) {
+  return Effect.gen(function* () {
+    const scope = yield* pluginScopeForSpace(input)
+    const sources = yield* listActiveGatewayPluginRuntimeSourcesForUser(
+      input.personId,
+      { scope },
+    )
+    return { spaceId: input.spaceId, sources }
+  })
+}
+
+export function readSpaceImageSelection(input: {
   readonly personId: string
   readonly spaceSlug: string | null
 }) {
   return Effect.gen(function* () {
-    const spaceId = yield* spaceIdOrMain(input.personId, input.spaceSlug)
-    return imageStateOf(
-      (yield* spaceAgentImages({ personId: input.personId, spaceId })).images,
+    const { personId } = input
+    const spaceId = yield* spaceIdOrMain(personId, input.spaceSlug)
+    const agent = yield* spaceAgentImages({ personId, spaceId })
+    const catalog = yield* spaceImageCatalog({ personId, spaceId })
+    return imageSelection(
+      imageStateOf(agent.images),
+      yield* listImageServices({ personId, catalog }),
     )
   })
 }
@@ -137,6 +140,7 @@ const decodeServiceModels = Schema.decodeUnknownOption(
 
 function imageAvailability(input: {
   readonly personId: string
+  readonly spaceId: string | undefined
   readonly source: GatewayPluginRuntimeSource
   readonly imageServiceId: string
   readonly sources: ReadonlyArray<GatewayPluginRuntimeSource>
@@ -145,8 +149,8 @@ function imageAvailability(input: {
     const read = {
       kind: "image" as const,
       personId: input.personId,
-      spaceId: yield* spaceIdOrMain(input.personId, null),
-      spaceSlug: yield* spaceSlugOrMain(input.personId, null),
+      spaceId: input.spaceId ?? (yield* spaceIdOrMain(input.personId, null)),
+      spaceSlug: yield* spaceSlugOrMain(input.personId, input.spaceId),
       id: input.imageServiceId,
       sources: input.sources,
     }
@@ -163,11 +167,17 @@ function imageAvailability(input: {
   })
 }
 
-export function listImageServices(input: { readonly personId: string }) {
+export function listImageServices(input: {
+  readonly personId: string
+  readonly catalog?: {
+    readonly spaceId: string
+    readonly sources: readonly GatewayPluginRuntimeSource[]
+  }
+}) {
   return Effect.gen(function* () {
-    const sources = yield* listActiveGatewayPluginRuntimeSourcesForUser(
-      input.personId,
-    )
+    const sources =
+      input.catalog?.sources ??
+      (yield* listActiveGatewayPluginRuntimeSourcesForUser(input.personId))
     const services = new Map<string, ImageServiceRecord>()
     for (const source of sources) {
       for (const record of sourceProviderCapabilities(
@@ -178,6 +188,7 @@ export function listImageServices(input: { readonly personId: string }) {
         if (imageServiceId === null || services.has(imageServiceId)) continue
         const availability = yield* imageAvailability({
           personId: input.personId,
+          spaceId: input.catalog?.spaceId,
           source,
           imageServiceId,
           sources,

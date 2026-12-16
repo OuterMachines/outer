@@ -72,7 +72,11 @@ import {
   hydrateCurrentOutput,
   newestTaskOutputIds,
 } from "#outer/task/outputs/task-outputs"
-import type { StoredTask } from "#outer/task/persistence/task-attempts"
+import {
+  readAttemptUsageMetrics,
+  type AttemptUsageMetrics,
+  type StoredTask,
+} from "#outer/task/persistence/task-attempts"
 import { TaskExistenceQueryService } from "#outer/task/queries/existence"
 import {
   readProgressRows,
@@ -121,6 +125,13 @@ type TaskSnapshot = {
 }
 type TaskOwnerQueryEffect<A> = Effect.Effect<A, TaskOwnerQueryFailure>
 
+export type TaskUsageMetadata = {
+  readonly taskId: string
+  readonly rootId: string
+  readonly title: string | undefined
+  readonly status: TaskView["status"]
+}
+
 export type TaskListWhere = {
   readonly rootsOnly: boolean
   readonly status: TaskView["status"] | null
@@ -152,6 +163,12 @@ export type TaskQueryApi = {
     readonly identity: TaskIdentityContext
   }) => TaskQueryEffect<Option.Option<TaskView>>
   readonly listTask: () => TaskQueryEffect<ReadonlyArray<TaskView>>
+  readonly listTaskUsageMetadata: (
+    taskIds: ReadonlyArray<string>,
+  ) => TaskQueryEffect<ReadonlyArray<TaskUsageMetadata>>
+  readonly listAttemptUsageMetrics: (
+    attemptIds: ReadonlyArray<string>,
+  ) => TaskQueryEffect<ReadonlyArray<AttemptUsageMetrics>>
   readonly listTaskForIdentity: (input: {
     readonly identity: TaskIdentityContext
   }) => TaskQueryEffect<ReadonlyArray<TaskView>>
@@ -359,6 +376,14 @@ export const TaskQueries: TaskQueryFacade = {
     ),
   listTask: () =>
     Effect.flatMap(TaskQueryService, (queries) => queries.listTask()),
+  listTaskUsageMetadata: (taskIds: ReadonlyArray<string>) =>
+    Effect.flatMap(TaskQueryService, (queries) =>
+      queries.listTaskUsageMetadata(taskIds),
+    ),
+  listAttemptUsageMetrics: (attemptIds: ReadonlyArray<string>) =>
+    Effect.flatMap(TaskQueryService, (queries) =>
+      queries.listAttemptUsageMetrics(attemptIds),
+    ),
   listTaskForIdentity: (input: { readonly identity: TaskIdentityContext }) =>
     Effect.flatMap(TaskQueryService, (queries) =>
       queries.listTaskForIdentity(input),
@@ -1122,6 +1147,49 @@ export const taskQueryServiceLayer = Layer.effect(
       getTaskForIdentity: (input) =>
         projectOption(repository.getTaskForIdentity(input)),
       listTask: () => projectArray(repository.listTask()),
+      listTaskUsageMetadata: (taskIds) =>
+        taskIds.length === 0
+          ? Effect.succeed([])
+          : consistentRead(
+              repository.listTaskSummaryRecordsForIds(taskIds).pipe(
+                Effect.flatMap((listed) => {
+                  const tasks = listed.map((entry) => entry.task)
+                  return heldProgressRows(tasks).pipe(
+                    Effect.map((rows) => ({ tasks, rows })),
+                  )
+                }),
+              ),
+              database,
+            ).pipe(
+              Effect.flatMap(({ tasks, rows }) =>
+                Effect.gen(function* () {
+                  const reads =
+                    rows === undefined
+                      ? undefined
+                      : yield* withRepositoryBoundary(
+                          "readTaskUsageMetadata",
+                          taskProgressReadsOf({ database, rows }),
+                        )
+                  return yield* Effect.forEach(tasks, (task) =>
+                    taskStatusOf(task, reads).pipe(
+                      Effect.map((derived) => ({
+                        taskId: task.taskId,
+                        rootId: task.rootRef.taskId,
+                        title: task.title,
+                        status: derived.status,
+                      })),
+                    ),
+                  )
+                }),
+              ),
+            ),
+      listAttemptUsageMetrics: (attemptIds) =>
+        attemptIds.length === 0
+          ? Effect.succeed([])
+          : withRepositoryBoundary(
+              "listAttemptUsageMetrics",
+              readAttemptUsageMetrics({ database, attemptIds }),
+            ),
       listTaskForIdentity: (input) =>
         projectArray(repository.listTaskForIdentity(input)),
       listTaskForPerson: (personId) =>

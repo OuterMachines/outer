@@ -161,8 +161,15 @@ export function withRunnerSpaceProjection<A, E>(
   })
 }
 
+export type AuthorizedCommandLaunch = {
+  readonly placeId?: string | undefined
+  readonly command: string
+  readonly requestTaskId?: string | undefined
+}
+
 export type DistributionRunnerRpcHandlerContext = {
   readonly serviceOperationBinding?: RunnerServiceOperationBinding
+  readonly authorizedCommandLaunches?: Map<string, AuthorizedCommandLaunch>
   readonly hostEffects?: RunnerHostEffectBinding
   readonly hostOperationSignal?: AbortSignal
   readonly plan: GatewayRuntimePlan

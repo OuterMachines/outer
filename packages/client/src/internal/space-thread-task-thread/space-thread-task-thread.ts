@@ -1,7 +1,9 @@
-import type {
-  OuterSpaceThreadSurfaceInput,
-  SpaceThreadMessage,
-  SpaceThreadRoot,
+import {
+  spaceThreadAutoApproveTask,
+  type OuterSpaceThreadSurfaceInput,
+  type SpaceThreadDelegation,
+  type SpaceThreadMessage,
+  type SpaceThreadRoot,
 } from "#internal/space-thread-contract"
 
 const TASK_QUESTION_SENT_WITHIN_MS = 10_000
@@ -87,6 +89,9 @@ export const projectSpaceThreadTaskThread = (input: {
         reply: turn.reply,
         reactions: turn.reactions,
         imageReactions: turn.imageReactions,
+        ...(turn.forwardedNote === undefined
+          ? {}
+          : { forwardedNote: turn.forwardedNote }),
       })),
     ...(root.messages ?? [])
       .filter((message) => !askedBodies.has(message.body.trim()))
@@ -152,25 +157,34 @@ export const projectSpaceThreadTaskThread = (input: {
     })),
   ]
     .sort((left, right) => left.sentAt.localeCompare(right.sentAt))
-    .reduce<Array<SpaceThreadMessage>>(foldCommandRows, [])
+    .reduce<Array<SpaceThreadMessage>>(foldStartedRows, [])
 }
 
-const onlyCommands = (message: SpaceThreadMessage) =>
+const foldedRowKinds: ReadonlyArray<
+  (delegation: SpaceThreadDelegation) => boolean
+> = [
+  (delegation) => delegation.commandState !== undefined,
+  spaceThreadAutoApproveTask,
+]
+
+const onlyStarts = (
+  message: SpaceThreadMessage,
+  kind: (delegation: SpaceThreadDelegation) => boolean,
+) =>
   message.body === "" &&
   (message.delegations?.length ?? 0) > 0 &&
-  (message.delegations ?? []).every(
-    (delegation) => delegation.commandState !== undefined,
-  )
+  (message.delegations ?? []).every(kind)
 
-const foldCommandRows = (
+const foldStartedRows = (
   folded: Array<SpaceThreadMessage>,
   message: SpaceThreadMessage,
 ) => {
   const previous = folded.at(-1)
   if (
     previous === undefined ||
-    !onlyCommands(previous) ||
-    !onlyCommands(message)
+    !foldedRowKinds.some(
+      (kind) => onlyStarts(previous, kind) && onlyStarts(message, kind),
+    )
   ) {
     folded.push(message)
     return folded

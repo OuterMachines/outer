@@ -544,7 +544,8 @@ export const UpdateTaskInputSchema = Schema.Struct({
     description: "The task, by id or short id; yourself when omitted.",
   }),
   text: Schema.optional(NonEmptyStringSchema).annotate({
-    description: "message: what to say; not needed with forward.",
+    description:
+      "message: what to say. With forward, omit text completely whenever the person's message is self-explanatory; supply text only for genuinely new context or constraints their words do not already say (never a summary or retelling).",
   }),
   key: Schema.optional(NonEmptyStringSchema).annotate({
     description:
@@ -560,7 +561,7 @@ export const UpdateTaskInputSchema = Schema.Struct({
   }),
   forward: Schema.optional(ForwardedMessageIdsSchema).annotate({
     description:
-      "message: the person's own messages to forward, by the Message id shown with each, up to 8 from your own conversation. Each reaches the task as the person's own message, word for word with its files, and text, when you give it, is your note beneath it in the same message: only what their words do not say, never a retelling.",
+      "message: the person's own messages to forward, by the Message id shown with each, up to 8 from your own conversation. Delivered atomically in one turn as the person's own words with their files. Omit text completely whenever their message is self-explanatory; supply text only for genuinely new context or constraints their words do not say, attached beneath it in the same turn, never a retelling or paraphrase.",
   }),
   runsAs: Schema.optional(TaskRunsAsSchema).annotate({
     description:

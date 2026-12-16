@@ -12,6 +12,7 @@ import type { TaskIdentityContext } from "@outer/gate/contracts/task"
 import type { TaskClosure } from "@outer/gate/contracts/task-authority"
 import { Data, Effect, Context, Layer, Option } from "effect"
 import { ConversationReader } from "#outer/conversation/conversation-reader"
+import type { RootUsageMetadata } from "#outer/roots/authority-query-service"
 import {
   OuterRootRepository,
   type OuterRootRepositoryApi,
@@ -49,6 +50,9 @@ export type RootQueryApi = {
     readonly identity: TaskIdentityContext
   }) => TaskServiceEffect<Option.Option<TaskSnapshot>>
   readonly listRoots: () => TaskServiceEffect<ReadonlyArray<TaskSnapshot>>
+  readonly listRootUsageMetadata: (
+    rootIds: ReadonlyArray<string>,
+  ) => TaskServiceEffect<ReadonlyArray<RootUsageMetadata>>
   readonly listRootsForIdentity: (input: {
     readonly identity: TaskIdentityContext
   }) => TaskServiceEffect<ReadonlyArray<TaskSnapshot>>
@@ -247,6 +251,7 @@ export const taskServiceLayer = Layer.effect(
       getRootClosureForOwner,
       getSubtreeForOwner,
       listRoots: repository.listRoots,
+      listRootUsageMetadata: repository.listRootUsageMetadata,
       listRootsForIdentity,
       listRootsForOwner,
       assertRootOwner,

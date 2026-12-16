@@ -888,11 +888,13 @@ function reconnectMcpClientWithBackoff(input: {
 function shouldKeepExistingMcpClient(input: {
   readonly matchesConfig: boolean
   readonly status: Pick<McpClientStatus, "authUrl" | "state">
+  readonly reconnecting?: boolean
 }): boolean {
   return (
     input.matchesConfig &&
     (["ready", "connecting"].includes(input.status.state) ||
-      !!input.status.authUrl)
+      !!input.status.authUrl ||
+      input.reconnecting === true)
   )
 }
 
@@ -1872,12 +1874,20 @@ function configureClientScope(input: {
     for (const server of activeServers) {
       const existing = input.scope.get(server.serverId)
       const existingStatus = existing?.getStatus()
+      const currentState = yield* Ref.get(input.stateRef)
       if (
         existing &&
         existingStatus &&
         shouldKeepExistingMcpClient({
           matchesConfig: existing.matchesConfig(server),
           status: existingStatus,
+          reconnecting: currentState.reconnecting.has(
+            reconnectKey({
+              kind: input.kind,
+              scopeKey: input.scopeKey,
+              serverId: server.serverId,
+            }),
+          ),
         })
       ) {
         continue

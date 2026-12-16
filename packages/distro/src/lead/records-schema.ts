@@ -29,6 +29,10 @@ export const CONVERSATION_PROJECTED_VALUES = [
   "$.taskId",
 ] as const
 
+export const RECORD_RECEIPT_INDEX = "outer_records_receipt_idx"
+export const RECORD_FAMILY_SUBJECT_POSITION_INDEX =
+  "outer_records_family_subject_position_idx"
+
 export const CONVERSATION_PROJECTION_INDEX =
   "outer_records_conversation_projection_idx"
 
@@ -115,7 +119,7 @@ export const outerRecords = sqliteTable(
       table.recordFamily,
       table.recordRef,
     ),
-    index("outer_records_family_subject_position_idx").on(
+    index(RECORD_FAMILY_SUBJECT_POSITION_INDEX).on(
       table.scopeKind,
       table.scopeIdentityId,
       table.recordFamily,
@@ -151,16 +155,15 @@ export const outerRecords = sqliteTable(
     index("outer_records_set_aside_idx")
       .on(table.scopeKind, table.scopeIdentityId, table.recordRef)
       .where(sql`${table.state} = 'set_aside'`),
+    index("outer_records_pending_owner_ref_idx")
+      .on(table.owner, table.recordRef, table.stream, table.recordId)
+      .where(sql`${table.state} = 'pending'`),
     index("outer_records_task_idx").on(
       table.rootId,
       table.recordSchemaVersion,
       table.recordRef,
     ),
-    index("outer_records_receipt_idx").on(
-      table.recordId,
-      table.revision,
-      table.state,
-    ),
+    index(RECORD_RECEIPT_INDEX).on(table.recordId, table.revision, table.state),
     index(CONVERSATION_PROJECTION_INDEX)
       .on(
         table.scopeKind,
@@ -263,6 +266,12 @@ export const recordsTables = {
 
 export const recordTakesEffect = ne(outerRecords.state, "set_aside")
 
+export const recordIsPending = sql`${outerRecords.state} = 'pending'`
+
+export const recordReceiptAbsent = (itemId: SQLWrapper, revision: SQLWrapper) =>
+  sql`not exists (select 1 from ${outerRecords} indexed by ${sql.identifier(RECORD_RECEIPT_INDEX)} where ${outerRecords.recordId} = ${itemId} and ${outerRecords.revision} = ${revision})`
+
+export const TAKEN_AFTER_SET_ASIDE = "taken after it was set aside"
 export const REFUSED_BY_ITS_KIND = "refused_by_its_kind"
 export const REFUSED_BY_ITS_STREAM = "refused_by_its_stream"
 

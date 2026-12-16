@@ -323,15 +323,18 @@ function beforeToolCall(input: {
       ? yield* handles.value.hasHookWork(input.scope.taskId)
       : false
     const afterHooks = hooks.afterHooks || handleWork
+    const afterHooksRequired = hooks.afterHooks
     return changed
       ? ({
           kind: "changed",
           input: call.input,
           afterHooks,
+          afterHooksRequired,
         } satisfies BeforeToolCallOutcome)
       : ({
           kind: "unchanged",
           afterHooks,
+          afterHooksRequired,
         } satisfies BeforeToolCallOutcome)
   })
 }
@@ -375,7 +378,11 @@ function afterToolCall(input: {
           given: result,
           left: { error: message },
         })
-        return { kind: "failed", message } satisfies AfterToolCallOutcome
+        return {
+          kind: "failed",
+          message,
+          pluginId: plugin.pluginId,
+        } satisfies AfterToolCallOutcome
       }
       const decided = answer.success
       if (
@@ -397,7 +404,10 @@ function afterToolCall(input: {
     }
     const trailers =
       Option.isSome(handles) && input.acceptTrailers !== false
-        ? yield* handles.value.drainTrailers(input.scope.taskId)
+        ? yield* handles.value.drainTrailers(
+            input.scope.taskId,
+            input.call.toolCallId ?? undefined,
+          )
         : []
     const trailerField = trailers.length === 0 ? {} : { trailers }
     return changedBy === null

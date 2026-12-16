@@ -25,7 +25,7 @@ import {
   ExecutionSurfaceReservationReceiptSchema,
   ExecutionSurfaceOfferSchema,
 } from "@outer/gate/contracts/execution-surface-placement"
-import { Effect, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 
 type Check<A, R = never> = Effect.Effect<A, SpaceResourceFailure, R>
 type Recovery<R> = {
@@ -152,10 +152,16 @@ export function recoverJobOutput<R>(
       output,
     })
     const { computerId, folder } = yield* host.custodian(output)
-    const status = yield* exact(
-      FolderCommitStatusSchema,
-      yield* folder.getCommit(scope, commitId),
-    )
+    const stageOnly = input.stageVolume && folder.mode === "volume"
+    const decision = yield* folder
+      .getCommit(scope, commitId)
+      .pipe(Effect.result)
+    if (Result.isFailure(decision)) {
+      if (stageOnly && decision.failure.code === "conflict")
+        return { receipt, commitId, retained: true as const }
+      return yield* Effect.fail(decision.failure)
+    }
+    const status = yield* exact(FolderCommitStatusSchema, decision.success)
     const expected = folder.mode === "versioned" ? "task_change" : "published"
     if (
       ["task_change", "published"].includes(status.kind) &&
@@ -164,7 +170,6 @@ export function recoverJobOutput<R>(
       return yield* Effect.fail(mismatch())
     if (status.kind !== "absent") return { receipt, commitId, status }
     let staged = output
-    const stageOnly = input.stageVolume && folder.mode === "volume"
     if (stageOnly || output.computerId !== computerId) {
       const transferId = "output-" + commitId
       if (output.computerId !== computerId)

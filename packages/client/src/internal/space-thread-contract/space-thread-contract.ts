@@ -512,6 +512,11 @@ const SpaceThreadUsageLimitSchema = Schema.Struct({
 })
 export type SpaceThreadUsageLimit = typeof SpaceThreadUsageLimitSchema.Type
 
+const SpaceThreadForwardedNoteSchema = Schema.Struct({
+  text: NonEmptyString,
+  author: Schema.optional(NonEmptyString),
+})
+
 export const SpaceThreadMessageSchema = Schema.Struct({
   id: NonEmptyString,
   taskId: Schema.optional(NonEmptyString),
@@ -549,6 +554,7 @@ export const SpaceThreadMessageSchema = Schema.Struct({
     ),
   ),
   forwardedTo: Schema.optional(Schema.Array(SpaceThreadTaskLinkSchema)),
+  forwardedNote: Schema.optional(SpaceThreadForwardedNoteSchema),
   reactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
   imageReactions: Schema.optional(Schema.Array(SpaceThreadReactionSchema)),
   attachments: Schema.Array(SpaceThreadAttachmentSchema),
@@ -905,6 +911,14 @@ export const spaceThreadStartedTasks = (
   message.delegations?.filter(
     (delegation) => delegation.command === "create_task",
   ) ?? []
+
+const autoApproveTaskTitle = /^Auto Approve #\d+$/u
+
+export const spaceThreadAutoApproveTask = (
+  delegation: SpaceThreadDelegation,
+): boolean =>
+  delegation.command === "create_task" &&
+  autoApproveTaskTitle.test(delegation.target.title ?? "")
 
 export const spaceThreadReportedDelegations = (
   message: SpaceThreadMessage,
@@ -1352,6 +1366,7 @@ const SpaceThreadTaskTurnSchema = Schema.Struct({
   sentAt: IsoTimestampSchema,
   fromPerson: Schema.Boolean,
   writer: Schema.optional(NonEmptyString),
+  forwardedNote: Schema.optional(SpaceThreadForwardedNoteSchema),
   attachments: Schema.optional(Schema.Array(SpaceThreadAttachmentSchema)),
   clientMessageId: Schema.optional(NonEmptyString),
   seen: Schema.optional(Schema.Boolean),

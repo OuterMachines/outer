@@ -9,13 +9,17 @@ import {
   type TurnAttachedFile,
 } from "#outer/conversation/turn-attachments"
 import { recordValue } from "#outer/task/invocation/scheduler-internal/coerce"
+import {
+  hasCancelledTurnEndSettle,
+  TURN_END_SETTLE_CANCELLED_NOTICE,
+} from "#outer/execution-core/turn-end-requests"
 import type { TaskDependencyResult } from "@outer/invocation-kernel/scheduler/internal/task-dependencies"
 import { Effect, Predicate } from "effect"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import type { ConsumedInput } from "#outer/execution-core/ports"
 import { raiseTurnStatuses } from "#outer/task/core/raise-turn-status"
 import {
-  forwardedTurnLines,
+  forwardedTurnBody,
   turnMessageIdLines,
   turnText,
 } from "#outer/conversation/turn-text"
@@ -40,8 +44,10 @@ export function consumedTurnLine(
       ? steeringNote({ commandKey, text, from: consumed.turn.origin.from })
       : text
   return [
-    ...forwardedTurnLines(consumed.turn),
-    said,
+    ...forwardedTurnBody(consumed.turn, said),
+    ...(hasCancelledTurnEndSettle(consumed.turn.metadata)
+      ? [TURN_END_SETTLE_CANCELLED_NOTICE]
+      : []),
     ...attachedFileLines(consumed.attached),
     ...turnMessageIdLines(consumed.turn),
   ].join("\n")

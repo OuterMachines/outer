@@ -88,7 +88,7 @@ import {
   placesWaitTurnText,
 } from "#outer/task/invocation/places-wait"
 import {
-  forwardedTurnLines,
+  forwardedTurnBody,
   turnForwarding,
   turnMessageIdLines,
   turnPlaceShift,
@@ -319,6 +319,7 @@ import {
   accept as acceptExecutionAttempt,
   acceptEvent,
   acceptTurn,
+  startHeldByCrash,
   steerRefused,
   steerUntaken,
   type AcceptDecision,
@@ -378,6 +379,11 @@ import {
   hasUnreadInputs,
   latestAttemptOf,
 } from "#outer/execution-core/rows"
+import {
+  hasCancelledTurnEndSettle,
+  TURN_END_SETTLE_CANCELLED_NOTICE,
+  turnEndRequestOf,
+} from "#outer/execution-core/turn-end-requests"
 import {
   consumedInputsOf,
   executorOutcomeOf,
@@ -4612,7 +4618,11 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           )
         if (Option.isSome(attemptWakes))
           yield* attemptWakes.value.wake(["room"])
-        const endedHere: Array<{ taskId: string; why: string }> = []
+        const endedHere: Array<{
+          taskId: string
+          why: string
+          handleOutcome?: "settled" | "canceled"
+        }> = []
         for (const taskId of released.touched) {
           const task = yield* taskRecords
             .getTask(taskId)
@@ -4623,10 +4633,24 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
               endedHere.push({ taskId, why: "its run failed" })
             continue
           }
-          endedHere.push({ taskId, why: "its Task ended" })
+          endedHere.push({
+            taskId,
+            why: "its Task ended",
+            handleOutcome:
+              task.value.settlement.terminalOutcome?.kind === "canceled"
+                ? "canceled"
+                : "settled",
+          })
           yield* closedWorkspaceChild(taskId)
           yield* forgetJournalSubjectReads(sqlite, taskId)
         }
+        if (Option.isSome(handles) && endedHere.length > 0)
+          for (const ended of endedHere)
+            if (ended.handleOutcome !== undefined)
+              yield* handles.value.onTaskEnded(
+                ended.taskId,
+                ended.handleOutcome,
+              )
         if (Option.isSome(places) && endedHere.length > 0)
           yield* Effect.forEach(
             endedHere,
@@ -4901,18 +4925,21 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         const turnId = steered.turnId
         const turns = [...above, steered]
         const guidance = turns
-          .map(({ turn, attached }) =>
-            [
-              ...forwardedTurnLines(turn),
-              ...turn.submission.parts.flatMap((part) =>
-                part.kind === "text" ? [part.text] : [],
-              ),
+          .map(({ turn, attached }) => {
+            const body = turn.submission.parts
+              .flatMap((part) => (part.kind === "text" ? [part.text] : []))
+              .join("\n")
+            return [
+              ...forwardedTurnBody(turn, body),
+              ...(hasCancelledTurnEndSettle(turn.metadata)
+                ? [TURN_END_SETTLE_CANCELLED_NOTICE]
+                : []),
               ...attachedFileLines(attached),
               ...turnMessageIdLines(turn),
             ]
               .join("\n")
-              .trim(),
-          )
+              .trim()
+          })
           .join("\n\n")
         yield* sendSteer(attempt, {
           steerId: turnId,
@@ -6429,9 +6456,62 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
                 found.closesPlaces === undefined
                   ? Option.isNone(handles)
                     ? Effect.void
-                    : handles.value.flushTrailersOnAttemptEnd(
-                        runningAttempt.taskId,
-                      )
+                    : Effect.gen(function* () {
+                        const endedTask = yield* taskQueries
+                          .getTask(runningAttempt.taskId)
+                          .pipe(Effect.orElseSucceed(() => Option.none()))
+                        const terminal =
+                          Option.isSome(endedTask) &&
+                          endedTask.value.settlement?.lifecycle === "terminal"
+                        const canceled =
+                          Option.isSome(endedTask) &&
+                          endedTask.value.settlement?.terminalOutcome?.kind ===
+                            "canceled"
+                        if (
+                          terminal ||
+                          preliminary.terminalOutcome?.kind === "canceled"
+                        ) {
+                          yield* handles.value.onTaskEnded(
+                            runningAttempt.taskId,
+                            canceled ||
+                              preliminary.terminalOutcome?.kind === "canceled"
+                              ? "canceled"
+                              : "settled",
+                          )
+                          return
+                        }
+                        const settlesOwn =
+                          Option.isSome(endedTask) &&
+                          !(
+                            endedTask.value.standing === true &&
+                            endedTask.value.declaration !== undefined
+                          ) &&
+                          ((preliminary.terminalOutcome?.kind === "failed" &&
+                            endedTask.value.standing !== true) ||
+                            (preliminary.terminalOutcome?.kind ===
+                              "succeeded" &&
+                              (yield* turnEndRequestOf(
+                                runningAttempt.attemptId,
+                              ).pipe(
+                                Effect.provideService(
+                                  SqliteGatewayDatabase,
+                                  sqlite,
+                                ),
+                                Effect.map(
+                                  (request) => request?.settle === true,
+                                ),
+                                Effect.orElseSucceed(() => false),
+                              ))))
+                        if (settlesOwn) {
+                          yield* handles.value.onTaskSettling(
+                            runningAttempt.taskId,
+                          )
+                          return
+                        }
+                        yield* handles.value.flushTrailersOnAttemptEnd(
+                          runningAttempt.taskId,
+                        )
+                      })
                   : Effect.gen(function* () {
                       const placesOpt = yield* Effect.serviceOption(TaskPlaces)
                       if (Option.isSome(placesOpt))
@@ -7221,6 +7301,22 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           ifHeld: told.ifHeld === undefined ? undefined : placed(told.ifHeld),
         }
       })
+    const crashNoteOf = (
+      crashed: Pick<TaskView["attempts"][number], "settlement">,
+    ) => {
+      const summary = crashed.settlement?.terminalOutcome?.summary
+      return summary === undefined
+        ? "This Task's last Attempt ended crashed."
+        : `This Task's last Attempt ended crashed: ${summary.replace(/^Stopped: /, "")}`
+    }
+    const crashNoteBefore = (task: TaskView, attemptId: string) => {
+      const before = latestOwnAttempt({
+        attempts: task.attempts.filter(
+          (attempt) => attempt.attemptId !== attemptId,
+        ),
+      })
+      return before?.condition === "crashed" ? crashNoteOf(before) : undefined
+    }
     const harnessTurnBody = (input: {
       readonly attempt: AttemptRow
       readonly session: HarnessSession
@@ -7335,15 +7431,20 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         }
         const said = yield* harnessTurnSaid(input)
         const afterGoal = afterGoalPrompt(said, input.task)
+        const crash = crashNoteBefore(input.task, input.attempt.attemptId)
+        const toldCrash = (text: string) =>
+          crash === undefined ? text : [text, crash].join("\n\n")
         return input.goalHeld === true &&
           input.continuesThread &&
           toldOnMove(input.task).length === 0 &&
           afterGoal !== undefined
           ? {
-              text: composed(said),
-              ifHeld: composed(`${GOAL_HELD_IN_SESSION}${afterGoal}`),
+              text: composed(toldCrash(said)),
+              ifHeld: composed(
+                toldCrash(`${GOAL_HELD_IN_SESSION}${afterGoal}`),
+              ),
             }
-          : { text: composed(said) }
+          : { text: composed(toldCrash(said)) }
       })
     const inputsText = (
       task: TaskView,
@@ -10281,6 +10382,23 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
         keys(latest.attemptId).includes(key)
       )
     }
+    const restartsPending = new Set<string>()
+    const startHeld = (taskId: string) =>
+      startHeldByCrash(taskId).pipe(
+        coreServices,
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logError(
+                "A standing Task held by its crash could not start the occurrence it holds; its next occurrence starts it.",
+                {
+                  code: "crash_held_start_failed",
+                  taskId,
+                  cause: Cause.pretty(cause),
+                },
+              ).pipe(Effect.as(false)),
+        ),
+      )
     const heldByItsCrash = (task: TaskView) =>
       crashedWith(task, (attemptId) => [
         crashCommandKey(attemptId),
@@ -10294,8 +10412,25 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
       )?.taskRef
       return parent?.kind === "task" ? parent.taskId : undefined
     }
+    const parentHeldElsewhereUnwaiting = (
+      crashedTaskId: string,
+      parentTaskId: string,
+    ) =>
+      Effect.gen(function* () {
+        const holder = yield* heldOnOtherComputer(parentTaskId)
+        if (Option.isNone(holder)) return holder
+        const parent = yield* taskRecords.getTask(parentTaskId)
+        return Option.exists(parent, (held) =>
+          held.dependsOn.some(
+            (dependency) => dependency.taskId === crashedTaskId,
+          ),
+        )
+          ? Option.none<string>()
+          : holder
+      })
     const agentParentWaitsOn = (crashed: TaskView) =>
       Effect.gen(function* () {
+        if (crashed.standing === true) return
         const parentTaskId = parentTaskIdOf(crashed)
         if (parentTaskId === undefined) return
         const parent = yield* taskRecords.getTask(parentTaskId)
@@ -10308,6 +10443,19 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
           )
         )
           return
+        const elsewhere = yield* heldOnOtherComputer(parentTaskId)
+        if (Option.isSome(elsewhere)) {
+          yield* Effect.logInfo(
+            "A crashed Task's agent parent is held by another computer, which alone can make it wait, so the crashed Task is woken here as a root is.",
+            {
+              code: "crash_woken_without_parent",
+              taskId: crashed.taskId,
+              parentTaskId,
+              holder: elsewhere.value,
+            },
+          )
+          return
+        }
         yield* kernel.addDependencies({
           taskId: parentTaskId,
           dependsOn: [{ taskId: crashed.taskId }],
@@ -10737,54 +10885,91 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             ),
           ),
         ),
-      parent: (taskId) =>
-        taskQueries.getTask(taskId).pipe(
-          Effect.map((task) =>
-            Option.isSome(task) ? (parentTaskIdOf(task.value) ?? null) : null,
-          ),
+      crashLeftToParent: (taskId) =>
+        Effect.gen(function* () {
+          const task = yield* taskQueries.getTask(taskId)
+          if (Option.isNone(task) || task.value.standing === true) return false
+          const parentTaskId = parentTaskIdOf(task.value)
+          if (parentTaskId === undefined) return false
+          return Option.isNone(
+            yield* parentHeldElsewhereUnwaiting(taskId, parentTaskId),
+          )
+        }).pipe(
           Effect.mapError(
             coreTaskError(`Task ${taskId}'s parent is unreadable.`),
           ),
         ),
       restart: (taskId, told) =>
-        Effect.gen(function* () {
-          const task = yield* taskQueries.getTask(taskId)
-          if (Option.isNone(task) || !heldByItsCrash(task.value)) return
-          yield* ownerPluginsLoaded(task.value.identity.personId)
-          const latest = latestOwnAttempt(task.value)
-          if (latest === undefined) return
-          yield* carryOn({
-            task: task.value,
-            attemptId: latest.attemptId,
-            why: "crash",
-            told: told ?? "This Task's last Attempt ended crashed.",
-            resumesSession: false,
-          })
+        Effect.sync(() => {
+          restartsPending.add(taskId)
         }).pipe(
-          Effect.provide(schedulerConstructionContext),
-          Effect.provideService(SqliteGatewayDatabase, sqlite),
-          Effect.sandbox,
-          Effect.retry({
-            schedule: TAKE_ON_AGAIN,
-            while: (cause) =>
-              !Cause.hasInterruptsOnly(cause) &&
-              diskIsFull(Cause.squash(cause)),
-          }),
-          Effect.catch((cause) =>
-            Effect.logError(
-              "A crashed root could not wake itself; its next message starts it.",
-              { code: "crash_wake_failed", taskId, cause: Cause.pretty(cause) },
-            ).pipe(
-              Effect.andThen(
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.void
-                  : startsAgainNoMore(taskId),
+          Effect.andThen(
+            Effect.gen(function* () {
+              const task = yield* taskQueries.getTask(taskId)
+              if (Option.isNone(task) || !heldByItsCrash(task.value)) return
+              yield* ownerPluginsLoaded(task.value.identity.personId)
+              const latest = latestOwnAttempt(task.value)
+              if (latest === undefined) return
+              yield* carryOn({
+                task: task.value,
+                attemptId: latest.attemptId,
+                why: "crash",
+                told: told ?? crashNoteOf(latest),
+                resumesSession: false,
+              })
+            }).pipe(
+              Effect.provide(schedulerConstructionContext),
+              Effect.provideService(SqliteGatewayDatabase, sqlite),
+              Effect.sandbox,
+              Effect.retry({
+                schedule: TAKE_ON_AGAIN,
+                while: (cause) =>
+                  !Cause.hasInterruptsOnly(cause) &&
+                  diskIsFull(Cause.squash(cause)),
+              }),
+              Effect.catch((cause) =>
+                Effect.logError(
+                  "A crashed root could not wake itself; its next message starts it.",
+                  {
+                    code: "crash_wake_failed",
+                    taskId,
+                    cause: Cause.pretty(cause),
+                  },
+                ).pipe(
+                  Effect.andThen(
+                    Cause.hasInterruptsOnly(cause)
+                      ? Effect.void
+                      : startsAgainNoMore(taskId),
+                  ),
+                ),
               ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  restartsPending.delete(taskId)
+                }).pipe(Effect.andThen(startHeld(taskId))),
+              ),
+              Effect.forkIn(serviceScope),
+              Effect.asVoid,
             ),
           ),
-          Effect.forkIn(serviceScope),
-          Effect.asVoid,
         ),
+      crashHoldGivesWay: (taskId) =>
+        Effect.gen(function* () {
+          if (restartsPending.has(taskId)) return false
+          const task = yield* taskQueries.getTask(taskId)
+          return (
+            Option.isSome(task) &&
+            task.value.standing === true &&
+            heldByItsCrash(task.value)
+          )
+        }).pipe(
+          Effect.mapError(
+            coreTaskError(
+              `Whether Task ${taskId}'s crash still holds it is unreadable.`,
+            ),
+          ),
+        ),
+      startHeldByCrash: startHeld,
       heldBy,
       heldElsewhere,
       keptCallsRunning: (taskId) => keptCallsRunning(sqlite, taskId),
@@ -11517,6 +11702,8 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
             ),
           ),
         ),
+      startHeldByCrash: (taskId) =>
+        runtimeState.bootstrap.wait.pipe(Effect.andThen(startHeld(taskId))),
       restartTask: (input) =>
         Effect.gen(function* () {
           const task = yield* taskQueries.getTask(input.taskId)
@@ -11898,6 +12085,30 @@ export const attemptSchedulerServiceLayerBase = Layer.effect(
     if (Option.isSome(handles)) {
       yield* handles.value.setTurnDelivery((notice) =>
         Effect.gen(function* () {
+          const targetTask = yield* taskQueries
+            .getTask(notice.taskId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (
+            Option.isNone(targetTask) ||
+            targetTask.value.settlement?.lifecycle === "terminal"
+          )
+            return false
+          if (
+            !(
+              targetTask.value.standing === true &&
+              targetTask.value.declaration !== undefined
+            )
+          ) {
+            const latest = latestOwnAttempt(targetTask.value)
+            if (latest !== undefined) {
+              const settling = yield* turnEndRequestOf(latest.attemptId).pipe(
+                Effect.provideService(SqliteGatewayDatabase, sqlite),
+                Effect.map((request) => request?.settle === true),
+                Effect.orElseSucceed(() => false),
+              )
+              if (settling) return false
+            }
+          }
           const at = new Date(yield* Clock.currentTimeMillis).toISOString()
           if (notice.mode === "interrupt")
             yield* service

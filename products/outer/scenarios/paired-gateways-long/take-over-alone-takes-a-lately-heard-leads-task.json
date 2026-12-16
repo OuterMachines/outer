@@ -1,0 +1,699 @@
+{
+  "id": "take-over-alone-takes-a-lately-heard-leads-task",
+  "lane": "L2",
+  "budgetMs": 600000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways-long",
+    "shows": "Two computers. Second led once with first following, then first leads and holds a standing Task mid-turn. The link is cut and the person takes over on second at once. Second heard first in the last minute, so it keeps first stated connected; once first has gone unheard for 60 s while second's own tries to reach it fail, second states first's connection ended, takes the Task over after the grace, ends the cut-off Attempt and wakes the Task on itself.",
+    "guards": "On 2026-12-16 a person's take-over made within a minute of last hearing the old lead kept the old lead stated connected for good, since the count of failed tries it waited for was never kept: the old lead's Tasks were never taken over and a Task held mid-turn there ran nowhere."
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer",
+    "harness"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "freshEnvironment": true,
+  "steps": [
+    {
+      "id": "lone-order-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "select": "/data/lead/order",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-second-computer"
+              },
+              {
+                "$binding": "paired-first-computer"
+              }
+            ]
+          }
+        }
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "lone-second-led",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-first-followed",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "lone-order-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "select": "/data/lead/order",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-first-computer"
+              },
+              {
+                "$binding": "paired-second-computer"
+              }
+            ]
+          }
+        }
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "lone-first-leads",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "lone-second-follows",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "lone-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "lone-task",
+                "goal": {
+                  "statement": "lone-goal: answer each message. [lone-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                },
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "future-reminder",
+                    "source": {
+                      "kind": "schedule",
+                      "schedule": {
+                        "kind": "once",
+                        "at": "2099-01-01T00:00:00.000Z"
+                      },
+                      "timezone": "UTC"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-turn",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "lone-task"
+            }
+          },
+          "body": {
+            "text": "lone first message",
+            "whenBusy": "followUp",
+            "key": "lone-turn"
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "oneOf": [200, 202]
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "lone-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-task"
+        },
+        "match": {
+          "messageIncludes": ["lone first message"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-running-on-first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "running"
+          }
+        },
+        "pointer": "/0/place/host/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0/place/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "lone-journal-on-second",
+      "operation": "env.compare",
+      "input": {
+        "taskId": {
+          "$binding": "lone-task"
+        },
+        "target": "second",
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/status",
+          "expect": {
+            "equals": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-second-sees-run",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "running"
+          }
+        },
+        "pointer": "/0/place/host/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0/place/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-cut",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "from": "second"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-second-takes-over",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.takeOver",
+        "input": {
+          "body": {
+            "mode": "permanent"
+          }
+        },
+        "select": "/data/lead"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/acting",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-second-leads",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-held-by-second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.inspection.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-task"
+              }
+            }
+          },
+          "select": "/data/holder"
+        },
+        "pointer": "/computer",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 150000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/computer",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-cut-off",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/condition",
+            "equals": "crashed"
+          }
+        },
+        "pointer": "/0/place/host/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0/place/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "lone-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "lone first message",
+            "stopped answering while it ran this Attempt"
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-woken-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-woken"
+        },
+        "actions": [
+          {
+            "say": "lone woken answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-woken-ends",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "lone-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/place/host/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "lone-held-answers",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "lone-held"
+        },
+        "actions": [
+          {
+            "say": "lone first answer"
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lone-restore",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "from": "second"
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    }
+  ]
+}

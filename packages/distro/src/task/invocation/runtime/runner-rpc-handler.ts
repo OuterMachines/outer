@@ -8,7 +8,9 @@ import {
 } from "#outer/task/invocation/runtime/program-resource-scope"
 import type { ProgramDispatch } from "#outer/execution-host/declared-job-peer"
 import { jobFailure } from "#outer/execution-host/declared-job-store"
-import type { TaskRecord } from "@outer/gate/contracts/task"
+import { managedToolExecution } from "#outer/apps/services/managed-tool-execution"
+import { runnerToolJob } from "#outer/task/invocation/runtime/runner-tool-job"
+import type { TaskRecord, TaskView } from "@outer/gate/contracts/task"
 import {
   withdrawnProgramTools,
   currentDynamicTool,
@@ -18,6 +20,7 @@ import {
   selectProgramCommand,
   planProgramCommand,
 } from "#outer/task/invocation/runtime/program-command"
+import { RequestTaskService } from "#outer/task/core/request-task"
 import {
   commandAdoptionKey,
   isCommandChildOf,
@@ -78,6 +81,7 @@ import {
   RunnerRpcResponseResultSchemaByMethod,
 } from "@outer/services/sandbox"
 import {
+  Clock,
   Context as EffectContext,
   Effect,
   Option,
@@ -128,6 +132,7 @@ import { decodeProviderProtocolPayload } from "#outer/runtime/services/plugin-ru
 import { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
 import { assertProcessorHostBridgeIsStaged } from "#outer/task/invocation/runtime/processor-host-crossing"
 import {
+  type AuthorizedCommandLaunch,
   type DistributionRunnerRpcHandlerContext,
   nonEmptyString,
   spaceTenancyUserIdFor,
@@ -235,12 +240,14 @@ function deriveHarnessToolServerJudge(
     if (operation.name === "Read")
       return {
         permission: "read",
-        path: nonEmptyString(args.file_path) ?? ".",
+        path:
+          nonEmptyString(args.file_path) ?? nonEmptyString(args.path) ?? ".",
       }
     if (operation.name === "Edit" || operation.name === "Write")
       return {
         permission: "edit",
-        path: nonEmptyString(args.file_path) ?? ".",
+        path:
+          nonEmptyString(args.file_path) ?? nonEmptyString(args.path) ?? ".",
       }
     if (operation.name === "NotebookEdit")
       return {
@@ -264,12 +271,20 @@ function deriveHarnessToolServerJudge(
     )
       return {
         permission: "read",
-        path: nonEmptyString(toolInput.path) ?? ".",
+        path:
+          nonEmptyString(toolInput.path) ??
+          nonEmptyString(toolInput.filePath) ??
+          nonEmptyString(toolInput.file_path) ??
+          ".",
       }
     if (operation.name === "edit" || operation.name === "write")
       return {
         permission: "edit",
-        path: nonEmptyString(toolInput.path) ?? ".",
+        path:
+          nonEmptyString(toolInput.path) ??
+          nonEmptyString(toolInput.filePath) ??
+          nonEmptyString(toolInput.file_path) ??
+          ".",
       }
     if (operation.name === "patch") {
       const folderPath = nonEmptyString(args.folder) ?? "/"
@@ -571,8 +586,32 @@ export function invokeSelectedRunnerCallable(
         admittedPayload.arguments,
       ).pipe(Effect.provide(hostOperationContext))
     }
+    const distributed =
+      publisher.kind === "dynamic_source" &&
+      publisher.sourceKind === "mcp_server" &&
+      managedToolExecution(
+        context.pluginRuntimeSources ?? [],
+        publisher.sourceId,
+        callable.name,
+      )?.route === "job"
+    const invocation = distributed
+      ? {
+          ...context,
+          callMcpTool: runnerToolJob(context, callable, (request, signal) =>
+            createDistributionRunnerRpcHandler(
+              { ...context, hostOperationSignal: signal },
+              hostOperationContext,
+              callable.address,
+            )("host.job.invoke", request).then(
+              Schema.decodeUnknownSync(
+                RunnerRpcResponseResultSchemaByMethod["host.job.invoke"],
+              ),
+            ),
+          ),
+        }
+      : context
     return yield* context.hostEffects.callableInvocation
-      .invoke({ context, payload: admittedPayload })
+      .invoke({ context: invocation, payload: admittedPayload })
       .pipe(
         Effect.provideService(Crypto.Crypto, context.hostEffects.hostCrypto),
       )
@@ -869,6 +908,7 @@ function directChild(child: TaskRecord, parent: TaskRecord) {
 export function createDistributionRunnerRpcHandler(
   input: DistributionRunnerRpcHandlerContext,
   hostOperationContext?: EffectContext.Context<DistributionRunnerHostOperationServices>,
+  invokingTool?: string,
 ) {
   const placeOf = async (taskId: string, placeId: string) => {
     const places = input.places
@@ -931,6 +971,14 @@ export function createDistributionRunnerRpcHandler(
           ),
         )
 
+  const authorizedCommandLaunches =
+    input.authorizedCommandLaunches ??
+    new Map<string, AuthorizedCommandLaunch>()
+  const commandLaunchKey = (callId: string) =>
+    input.live === undefined
+      ? callId
+      : `${input.live.attempt.taskId}\0${input.live.attempt.attemptId}\0${callId}`
+
   const authorizeHostPermission = async (
     request: HostPermissionRequest,
     place?: {
@@ -958,9 +1006,14 @@ export function createDistributionRunnerRpcHandler(
     }
     const permission = nonEmptyString(request.permission) ?? ""
     const permissionMetadata = { ...metadata }
+    const commandChildLaunch = permissionMetadata.commandChild === true
+    delete permissionMetadata.commandChild
     const programCommand = Schema.decodeUnknownOption(ProgramCommand, {
       onExcessProperty: "error",
     })(permissionMetadata.programCommand)
+    const programCallId = Option.isSome(programCommand)
+      ? programCommand.value.callId
+      : nonEmptyString(permissionMetadata.toolCallId)
     delete permissionMetadata.programCommand
     delete permissionMetadata.scriptGrant
     if (
@@ -1070,12 +1123,64 @@ export function createDistributionRunnerRpcHandler(
       if (judged.reused) authorization.reusesReviewsOf = placeTool.serverId
     }
     if (say !== undefined) outerRequest.message = say
-    return await runHostOperation(
+    let approvedOneShotRequestTaskId: string | undefined
+    authorization.onApproved = (grant) => {
+      if (grant.optionId === "approve")
+        approvedOneShotRequestTaskId = grant.requestTaskId
+    }
+    const decided = await runHostOperation(
       input,
       authorizeOuterPermission(authorization).pipe(
         Effect.provideService(Crypto.Crypto, hostCrypto),
         Effect.provide(hostOperationContext),
       ),
+    )
+    const launchPattern = outerRequest.patterns[0]
+    if (
+      decided.allowed &&
+      commandChildLaunch &&
+      permission === "bash" &&
+      outerRequest.patterns.length === 1 &&
+      launchPattern !== undefined &&
+      programCallId !== undefined
+    ) {
+      authorizedCommandLaunches.set(commandLaunchKey(programCallId), {
+        placeId: place?.placeId,
+        command: launchPattern,
+        ...(approvedOneShotRequestTaskId === undefined
+          ? {}
+          : { requestTaskId: approvedOneShotRequestTaskId }),
+      })
+    }
+    return decided
+  }
+  const admitsTool = (address: string) => {
+    const live = input.live
+    if (!hostOperationContext || !live) return Effect.succeed(false)
+    return Effect.gen(function* () {
+      const callable = input.committedPublishedCallables?.find(
+        (tool) => tool.address === address,
+      )
+      const publisher = callable?.provenance.publisher
+      if (
+        !callable ||
+        publisher?.kind !== "dynamic_source" ||
+        publisher.sourceKind !== "mcp_server"
+      )
+        return false
+      const caller = yield* mcpCallerOf({
+        attemptId: live.attempt.attemptId,
+        grantId: live.grant.grantId,
+      })
+      const current = yield* requireAdmittedMcpTool({
+        caller,
+        serverId: publisher.sourceId,
+        toolName: callable.name,
+      })
+      return canonicalJson(current.callable) === canonicalJson(callable)
+    }).pipe(
+      Effect.provide(hostOperationContext),
+      Effect.orElseSucceed(() => false),
     )
   }
   const programDispatch = (
@@ -1085,6 +1190,7 @@ export function createDistributionRunnerRpcHandler(
     bindings: ProgramDispatch["bindings"],
   ): ProgramDispatch => ({
     bindings,
+    admitsTool,
     places: (id, opts) =>
       input.places?.describe(id, opts) ??
       Effect.fail(new Error("This Task has no Places.")),
@@ -1208,16 +1314,9 @@ export function createDistributionRunnerRpcHandler(
             yield* check
             return { work, nextCursor: position(work[work.length - 1]!.taskId) }
           }
-          const settled = upstreamOf(child.value, taskId).settlement
-            ?.terminalOutcome
           work.push({
             taskId: id,
-            state:
-              settled?.kind ??
-              (child.value.status === "stopped" &&
-              commandAdoptionKey(child.value.origin.metadata?.taskLabel)
-                ? "cancel_pending"
-                : (child.value.attempts.at(-1)?.status ?? "queued")),
+            state: childTaskState(child.value, taskId),
           })
         }
         yield* check
@@ -1353,8 +1452,18 @@ export function createDistributionRunnerRpcHandler(
         )(payload)
         const held = heldProgram(input, request.executionId)
         if (
-          request.resourceScope !== undefined &&
-          request.resourceScope !== held?.token
+          (request.resourceScope !== undefined &&
+            request.resourceScope !== held?.token) ||
+          (request.input.kind === "tool" &&
+            request.input.callableAddress !== invokingTool) ||
+          (invokingTool !== undefined &&
+            (!held ||
+              request.resourceScope !== held.token ||
+              (request.input.kind !== "tool" &&
+                request.input.kind !== "wait") ||
+              !input.committedPublishedCallables?.some(
+                (tool) => tool.address === invokingTool,
+              )))
         )
           return {
             ok: false as const,
@@ -1391,9 +1500,11 @@ export function createDistributionRunnerRpcHandler(
             ),
           )
         }
-        const allowed = isProgramResourceRead(request.input)
-          ? input.resourceReading
-          : input.commandPlanning
+        const allowed =
+          invokingTool !== undefined ||
+          (isProgramResourceRead(request.input)
+            ? input.resourceReading
+            : input.commandPlanning)
         const live = input.live
         const jobHost = input.jobHost
         const physical = input.jobPhysical
@@ -1416,7 +1527,19 @@ export function createDistributionRunnerRpcHandler(
             },
           }
         const { taskId, attemptId } = live.attempt
-        return await runHostOperation(
+        const admitted =
+          invokingTool === undefined
+            ? Effect.succeed(true)
+            : admitsTool(invokingTool)
+        const withdrawn = {
+          ok: false as const,
+          error: jobFailure(
+            "denied",
+            "This Attempt no longer admits the selected tool.",
+          ),
+        }
+        if (!(await runHostOperation(input, admitted))) return withdrawn
+        const result = await runHostOperation(
           input,
           jobHost
             .invoke({
@@ -1435,14 +1558,26 @@ export function createDistributionRunnerRpcHandler(
                 held?.folders,
               ),
               authorize: (asked) =>
-                Effect.tryPromise(() =>
-                  authorizeHostPermission(
+                Effect.tryPromise(async () => {
+                  const scratch =
+                    asked.permission === "bash" &&
+                    asked.place !== undefined &&
+                    input.places !== undefined
+                      ? await runHostOperation(
+                          input,
+                          input.places.scratchScope({
+                            taskId,
+                            placeId: asked.place.placeId,
+                          }),
+                        )
+                      : undefined
+                  return await authorizeHostPermission(
                     {
                       permission: asked.permission,
                       patterns: [asked.pattern],
-                      toolName: "run",
+                      toolName: asked.tool?.toolName ?? "run",
                       metadata: {
-                        toolName: "run",
+                        toolName: asked.tool?.toolName ?? "run",
                         executionId: request.executionId,
                         callId: request.callId,
                         programCommand: {
@@ -1453,7 +1588,7 @@ export function createDistributionRunnerRpcHandler(
                       },
                     },
                     asked.place,
-                    undefined,
+                    asked.tool,
                     asked.message,
                     asked.reviewReceipt
                       ? {
@@ -1472,9 +1607,12 @@ export function createDistributionRunnerRpcHandler(
                             },
                           }
                         : undefined,
+                    scratch,
+                  )
+                }).pipe(
+                  Effect.flatMap((decision) =>
+                    decision.allowed ? admitted : Effect.succeed(false),
                   ),
-                ).pipe(
-                  Effect.map((decision) => decision.allowed),
                   Effect.orElseSucceed(() => false),
                 ),
             })
@@ -1484,6 +1622,7 @@ export function createDistributionRunnerRpcHandler(
               ),
             ),
         )
+        return (await runHostOperation(input, admitted)) ? result : withdrawn
       }
       case "host.program.catalog": {
         Schema.decodeUnknownSync(RunnerRpcRequestPayloadSchemaByMethod[method])(
@@ -1505,9 +1644,12 @@ export function createDistributionRunnerRpcHandler(
       case "host.task.wait": {
         const taskId = input.live?.attempt.taskId
         const queries = input.taskQueries
-        const ids = Schema.decodeUnknownSync(
+        const waitRequest = Schema.decodeUnknownSync(
           RunnerRpcRequestPayloadSchemaByMethod["host.task.wait"],
         )(payload)
+        const ids = "taskIds" in waitRequest ? waitRequest.taskIds : waitRequest
+        const boundedMs =
+          "taskIds" in waitRequest ? waitRequest.timeoutMs : undefined
         const reader = input.committedPublishedCallables?.find(
           (c) =>
             c.address === outerTaskToolAddress(OuterTaskToolNames.readTask),
@@ -1531,12 +1673,22 @@ export function createDistributionRunnerRpcHandler(
               ),
             )
             yield* canRead
-            for (let poll = 0; poll < 24; poll++) {
+            const sliceMs =
+              boundedMs === undefined
+                ? undefined
+                : Math.min(4_800, Math.max(0, Math.ceil(boundedMs)))
+            const deadline =
+              sliceMs === undefined
+                ? undefined
+                : (yield* Clock.currentTimeMillis) + sliceMs
+            for (let poll = 0; ; poll++) {
+              if (deadline === undefined && poll >= 24) return null
               const parent: Effect.Success<ReturnType<typeof queries.getTask>> =
                 yield* queries.getTask(taskId)
               if (Option.isNone(parent))
                 return yield* Effect.fail(new Error("Task unavailable."))
               const outcomes = []
+              let firstChild: TaskView | undefined
               for (const id of new Set(ids)) {
                 const found = yield* queries.getTask(id)
                 if (
@@ -1546,6 +1698,7 @@ export function createDistributionRunnerRpcHandler(
                   return yield* Effect.fail(
                     new Error("This child is not available to this Task."),
                   )
+                if (id === ids[0]) firstChild = found.value
                 const settled = upstreamOf(found.value, taskId).settlement
                   ?.terminalOutcome
                 if (settled)
@@ -1563,9 +1716,25 @@ export function createDistributionRunnerRpcHandler(
                     a.taskId.localeCompare(b.taskId),
                 )[0]!
               }
-              yield* Effect.sleep(200)
+              if (deadline !== undefined) {
+                const remaining = deadline - (yield* Clock.currentTimeMillis)
+                if (remaining <= 0) {
+                  yield* canRead
+                  if (!firstChild)
+                    return yield* Effect.fail(
+                      new Error("This child is not available to this Task."),
+                    )
+                  return {
+                    timedOut: true as const,
+                    taskId: ids[0],
+                    state: childTaskState(firstChild, taskId),
+                  }
+                }
+                yield* Effect.sleep(Math.min(200, remaining))
+              } else {
+                yield* Effect.sleep(200)
+              }
             }
-            return null
           }),
         )
       }
@@ -1710,18 +1879,150 @@ export function createDistributionRunnerRpcHandler(
             }
           adoptionKey = handed
         }
-        const created = await invoke(
-          OuterTaskToolNames.createTask,
-          commandChildNode({
-            toolCallId: request.toolCallId,
-            placeId: adoptionKey
-              ? `${target.placeId}@${target.computerId}`
-              : target.named,
-            adoptionKey,
-            command: request.command,
-            title: request.title,
-          }),
-        )
+        let launchRequestTaskId: string | undefined
+        if (request.action === "start") {
+          const launchKey = commandLaunchKey(request.toolCallId)
+          const preAuthorized = authorizedCommandLaunches.get(launchKey)
+          authorizedCommandLaunches.delete(launchKey)
+          const preAuthorizedMatches =
+            preAuthorized !== undefined &&
+            (preAuthorized.placeId === undefined ||
+              preAuthorized.placeId === target.placeId) &&
+            preAuthorized.command.trim() === request.command.trim()
+          if (preAuthorizedMatches) {
+            launchRequestTaskId = preAuthorized.requestTaskId
+          } else {
+            const beyond =
+              input.places === undefined
+                ? null
+                : await runHostOperation(
+                    input,
+                    input.places.beyondReach({
+                      taskId,
+                      placeId: target.placeId,
+                      computerId: target.computerId,
+                      permission: "bash",
+                      patterns: [request.command],
+                    }),
+                  )
+            if (beyond !== null) return { ok: false, message: beyond }
+            const scratch =
+              input.places === undefined
+                ? undefined
+                : await runHostOperation(
+                    input,
+                    input.places.scratchScope({
+                      taskId,
+                      placeId: target.placeId,
+                    }),
+                  )
+            const authorized = await authorizeHostPermission(
+              {
+                permission: "bash",
+                patterns: [request.command],
+                toolName: "run",
+                metadata: {
+                  toolName: "run",
+                  commandChild: true,
+                  toolCallId: request.toolCallId,
+                },
+              },
+              target,
+              undefined,
+              undefined,
+              undefined,
+              scratch,
+            )
+            const recordedKey = commandLaunchKey(request.toolCallId)
+            const recorded = authorizedCommandLaunches.get(recordedKey)
+            authorizedCommandLaunches.delete(recordedKey)
+            if (!authorized.allowed)
+              return {
+                ok: false,
+                message:
+                  authorized.message ??
+                  "The place did not approve this command.",
+              }
+            launchRequestTaskId = recorded?.requestTaskId
+          }
+        }
+        let reservationToken: string | undefined
+        if (
+          request.action === "start" &&
+          launchRequestTaskId !== undefined &&
+          hostOperationContext !== undefined
+        ) {
+          const requestTaskId = launchRequestTaskId
+          reservationToken = await runHostOperation(
+            input,
+            Effect.gen(function* () {
+              const requests = yield* RequestTaskService
+              return yield* requests.reserveCommandChildApproval({
+                requestTaskId,
+                parentTaskId: taskId,
+                childKey: adoptionKey ?? "command",
+                spaceId: input.space.space.id,
+                rootId: input.rootTaskId ?? taskId,
+                personId: input.personId,
+                placeId: target.placeId,
+                computerId: target.computerId,
+                command: request.command,
+              })
+            }).pipe(Effect.provide(hostOperationContext)),
+          )
+        }
+        let created: Awaited<ReturnType<typeof invoke>>
+        try {
+          created = await invoke(
+            OuterTaskToolNames.createTask,
+            commandChildNode({
+              toolCallId: request.toolCallId,
+              placeId: adoptionKey
+                ? `${target.placeId}@${target.computerId}`
+                : target.named,
+              adoptionKey,
+              command: request.command,
+              title: request.title,
+            }),
+          )
+          const boundChildId = created.ok
+            ? createdTaskIdOf(created.result)
+            : undefined
+          if (
+            boundChildId !== undefined &&
+            reservationToken !== undefined &&
+            launchRequestTaskId !== undefined &&
+            hostOperationContext !== undefined
+          ) {
+            const boundToken = reservationToken
+            const boundRequestTaskId = launchRequestTaskId
+            await runHostOperation(
+              input,
+              Effect.gen(function* () {
+                const requests = yield* RequestTaskService
+                yield* requests.bindCommandChildApproval({
+                  reservationToken: boundToken,
+                  requestTaskId: boundRequestTaskId,
+                  childTaskId: boundChildId,
+                })
+              }).pipe(Effect.provide(hostOperationContext)),
+            )
+          }
+        } finally {
+          if (
+            reservationToken !== undefined &&
+            hostOperationContext !== undefined
+          ) {
+            const tokenToRelease = reservationToken
+            await runHostOperation(
+              input,
+              Effect.gen(function* () {
+                const requests = yield* RequestTaskService
+                yield* requests.releaseCommandChildReservation(tokenToRelease)
+              }).pipe(Effect.provide(hostOperationContext)),
+            )
+          }
+        }
         const childId = created.ok ? createdTaskIdOf(created.result) : undefined
         if (childId === undefined) {
           if (adoptionKey && input.places !== undefined)
@@ -2176,6 +2477,7 @@ export function createDistributionRunnerRpcHandler(
                 input,
                 places.handleOf({
                   taskId,
+                  attemptId,
                   server: asked.server,
                   name: asked.name,
                   arguments: asked.arguments ?? {},
@@ -2420,6 +2722,33 @@ export function createDistributionRunnerRpcHandler(
             (asked.kind === "mcp.call" && "serverId" in asked.server
               ? { serverId: asked.server.serverId, toolName: asked.name }
               : undefined)
+          const execution =
+            target &&
+            managedToolExecution(
+              input.pluginRuntimeSources ?? [],
+              target.serverId,
+              target.toolName,
+            )
+          const route = execution?.route
+          if (
+            route === "refused" ||
+            (route &&
+              route !== "device" &&
+              request.placeId !== undefined &&
+              !request.placeInUse)
+          )
+            return {
+              ok: false,
+              code: "refused",
+              message:
+                "Use this tool in its declared environment through Code Mode.",
+            }
+          if (route && route !== "device" && route !== "current")
+            return {
+              ok: false,
+              code: "local",
+              message: "Use this tool's admitted execution route.",
+            }
           const isCurrent = target
             ? currentDynamicTool(input, target.serverId, target.toolName).pipe(
                 Effect.provide(hostOperationContext),
@@ -2448,6 +2777,7 @@ export function createDistributionRunnerRpcHandler(
               taskId,
               toolCallId: request.toolCallId,
               placeId,
+              localOnly: execution?.localOnly,
               operation,
               pluginServer,
               pluginPack,
@@ -2469,6 +2799,9 @@ export function createDistributionRunnerRpcHandler(
                         toolName: request.toolName,
                         metadata: {
                           toolName: request.toolName,
+                          ...(asked.permission === "bash"
+                            ? { commandChild: true }
+                            : {}),
                           programCommand: {
                             callId: request.toolCallId,
                             inputDigest:
@@ -2861,4 +3194,15 @@ function placesWithTool(input: {
     Effect.map((found) => found.flat()),
     Effect.provideService(HeldMcpPreparations, new Map()),
   )
+}
+
+function childTaskState(child: TaskView, parentTaskId: string) {
+  const settled = upstreamOf(child, parentTaskId).settlement?.terminalOutcome
+  if (settled) return settled.kind
+  if (
+    child.status === "stopped" &&
+    commandAdoptionKey(child.origin.metadata?.taskLabel)
+  )
+    return "cancel_pending"
+  return child.attempts.at(-1)?.status ?? "queued"
 }

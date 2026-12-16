@@ -39,6 +39,7 @@ import { pullTaskOnDemand } from "#outer/lead/lead-sync-signals"
 import {
   outerJournalHolds,
   outerRecords,
+  recordIsPending,
   REFUSED_BY_ITS_KIND,
   REFUSED_BY_ITS_STREAM,
 } from "#outer/lead/records-schema"
@@ -254,7 +255,7 @@ const isTaskQuiescent = (
         and(
           eq(outerRecords.owner, ownerId),
           eq(outerRecords.recordRef, taskId),
-          eq(outerRecords.state, "pending"),
+          recordIsPending,
         ),
       )
       .limit(1)

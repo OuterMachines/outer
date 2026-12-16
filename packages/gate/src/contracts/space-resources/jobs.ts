@@ -34,6 +34,11 @@ import {
   StagedFolderFileSchema,
 } from "#space-resources/files.js"
 import { ResourceBindingStampSchema } from "#space-resources/library.js"
+import {
+  checkToolFiles,
+  JobToolProviderRefSchema,
+  JobToolWorkloadSchema,
+} from "#space-resources/tool-workload.js"
 
 const Place = Schema.Struct({
   computerId: ComputerIdSchema,
@@ -87,7 +92,7 @@ const Require = Schema.Struct({
     }),
   ),
 })
-const Workload = Schema.Union([
+const CommandWorkload = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("command"),
     argv: Schema.NonEmptyArray(
@@ -109,12 +114,12 @@ const Workload = Schema.Union([
     ),
   }),
 ])
-export const DeclaredJobRequirementsSchema = Schema.Struct({
+const commandJob = Schema.Struct({
   schemaVersion: Schema.Literal("outer.job-requirements.v2"),
   operationId: Id,
   spaceId: SpaceIdSchema,
   bindings: Schema.Array(ResourceBindingStampSchema),
-  workload: Workload,
+  workload: CommandWorkload,
   inputs: Schema.Record(Path, ResolvedFolderFileSchema),
   outputs: Schema.Record(Path, FolderPublishFileSchema),
   require: Require,
@@ -127,52 +132,74 @@ export const DeclaredJobRequirementsSchema = Schema.Struct({
   ]),
   policy: DeclaredJobPolicySchema,
   policyDigest: Digest,
-}).check(
-  Schema.makeFilter((job) => {
-    if (job.policyDigest !== jobPolicyDigestV1(job.policy))
-      return "Job policy digest mismatch."
-    const { accelerator, devices } = job.require
-    if (accelerator && !devices?.includes(accelerator.device))
-      return "Required GPU must also appear in devices."
-    if (
-      job.placement.kind === "pinned" &&
-      job.policy.residency.kind === "allow" &&
-      !job.policy.residency.computers.includes(job.placement.place.computerId)
-    )
-      return "Pinned Place violates residency."
-    const inputs = new Set(Object.keys(job.inputs))
-    const outputs = new Set(Object.keys(job.outputs))
-    const paths = new Set([...inputs, ...outputs])
-    if (
-      paths.size !== inputs.size + outputs.size ||
-      [...paths].some((path) => {
-        const parts = path.split("/")
+})
+const toolBinding = Schema.Struct({
+  ...ResourceBindingStampSchema.fields,
+  resource: JobToolProviderRefSchema,
+})
+const jobRequirements = Schema.Struct({
+  ...commandJob.fields,
+  bindings: Schema.Array(
+    Schema.Union([ResourceBindingStampSchema, toolBinding]),
+  ),
+  workload: Schema.Union([...CommandWorkload.members, JobToolWorkloadSchema]),
+})
+
+function validateJob(job: typeof jobRequirements.Type) {
+  if (job.policyDigest !== jobPolicyDigestV1(job.policy))
+    return "Job policy digest mismatch."
+  const { accelerator, devices } = job.require
+  if (accelerator && !devices?.includes(accelerator.device))
+    return "Required GPU must also appear in devices."
+  if (
+    job.placement.kind === "pinned" &&
+    job.policy.residency.kind === "allow" &&
+    !job.policy.residency.computers.includes(job.placement.place.computerId)
+  )
+    return "Pinned Place violates residency."
+  const inputs = new Set(Object.keys(job.inputs))
+  const outputs = new Set(Object.keys(job.outputs))
+  const paths = new Set([...inputs, ...outputs])
+  if (
+    paths.size !== inputs.size + outputs.size ||
+    [...paths].some((path) => {
+      const parts = path.split("/")
+      parts.pop()
+      while (parts.length) {
+        if (paths.has(parts.join("/"))) return true
         parts.pop()
-        while (parts.length) {
-          if (paths.has(parts.join("/"))) return true
-          parts.pop()
-        }
-        return false
-      })
-    )
-      return "Workspace file paths must be disjoint."
-    const stamps = job.bindings.map((binding) =>
-      canonicalJson(binding.resource),
-    )
-    if (
-      sortedUnique(stamps) ||
-      job.bindings.some((binding) => binding.spaceId !== job.spaceId)
-    )
-      return "Expected one ordered binding per resource in this Space."
-    const refs = [
-      ...Object.values(job.inputs).map((input) => input.file.folder),
-      ...Object.values(job.outputs).map((output) => output.folder),
-    ]
-    const bound = new Set(stamps)
-    if (refs.some((ref) => !bound.has(canonicalJson(ref))))
-      return "Missing input or output binding."
-    return undefined
-  }),
+      }
+      return false
+    })
+  )
+    return "Workspace file paths must be disjoint."
+  const stamps = job.bindings.map((binding) => canonicalJson(binding.resource))
+  if (
+    sortedUnique(stamps) ||
+    job.bindings.some((binding) => binding.spaceId !== job.spaceId)
+  )
+    return "Expected one ordered binding per resource in this Space."
+  const provider =
+    job.workload.kind === "tool" ? job.workload.provider : undefined
+  const refs = [
+    ...Object.values(job.inputs).map((input) => input.file.folder),
+    ...Object.values(job.outputs).map((output) => output.folder),
+    ...(provider ? [provider] : []),
+  ]
+  const bound = new Set(stamps)
+  if (refs.some((ref) => !bound.has(canonicalJson(ref))))
+    return "Missing input or output binding."
+  if (job.workload.kind === "tool") {
+    if (new Set(refs.map((ref) => canonicalJson(ref))).size !== bound.size)
+      return "Unreferenced tool binding."
+    return checkToolFiles(job.workload.input, inputs, outputs)
+  }
+  if (job.bindings.some((stamp) => stamp.resource.kind !== "folder"))
+    return "A command only binds Folders."
+  return undefined
+}
+export const DeclaredJobRequirementsSchema = jobRequirements.check(
+  Schema.makeFilter(validateJob),
 )
 export type DeclaredJobRequirements = Schema.Schema.Type<
   typeof DeclaredJobRequirementsSchema
@@ -184,30 +211,36 @@ const jobIdentity = {
   attempt: ExecutionSurfaceAttemptBindingSchema,
   executor: Place,
 }
-export const DeclaredJobRequestSchema = Schema.Struct({
+const requestSchema = Schema.Struct({
   ...jobIdentity,
   job: DeclaredJobRequirementsSchema,
-}).check(
-  Schema.makeFilter((request) => {
-    const { job, executor } = request
-    if (
-      request.attempt.operationRef.operationId !== job.operationId ||
-      request.spaceId !== job.spaceId
-    )
-      return "Job identity mismatch."
-    if (
-      job.placement.kind === "pinned" &&
-      canonicalJson(job.placement.place) !== canonicalJson(executor)
-    )
-      return "Executor differs from the pinned Place."
-    if (
-      job.policy.residency.kind === "allow" &&
-      !job.policy.residency.computers.includes(executor.computerId)
-    )
-      return "Executor violates residency."
-    return undefined
-  }),
+})
+function validateJobRequest(request: typeof requestSchema.Type) {
+  const { job, executor } = request
+  if (
+    request.attempt.operationRef.operationId !== job.operationId ||
+    request.spaceId !== job.spaceId
+  )
+    return "Job identity mismatch."
+  if (
+    job.placement.kind === "pinned" &&
+    canonicalJson(job.placement.place) !== canonicalJson(executor)
+  )
+    return "Executor differs from the pinned Place."
+  if (
+    job.policy.residency.kind === "allow" &&
+    !job.policy.residency.computers.includes(executor.computerId)
+  )
+    return "Executor violates residency."
+  return undefined
+}
+export const DeclaredJobRequestSchema = requestSchema.check(
+  Schema.makeFilter(validateJobRequest),
 )
+export const DeclaredCommandJobRequestSchema = Schema.Struct({
+  ...jobIdentity,
+  job: commandJob.check(Schema.makeFilter(validateJob)),
+}).check(Schema.makeFilter(validateJobRequest))
 export type DeclaredJobRequest = Schema.Schema.Type<
   typeof DeclaredJobRequestSchema
 >

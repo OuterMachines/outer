@@ -2,8 +2,16 @@ import { outerUserSpaces } from "#outer/database/space-ownership-schema"
 import {
   storedTaskOfRow,
   storedTasksOfRows,
+  type TaskRow,
 } from "#outer/execution-core/task-rows"
-import { withTaskAttempts } from "#outer/task/persistence/task-attempts"
+import { dependenciesOf } from "#outer/execution-core/dependencies"
+import {
+  readSummaryAttempts,
+  readTaskAttempts,
+  type StoredTask,
+  type TaskAttempts,
+  withTaskAttempts,
+} from "#outer/task/persistence/task-attempts"
 import { TaskGoalRefSchema } from "@outer/gate/contracts/root-goal"
 import {
   derivedStatusForTask,
@@ -28,8 +36,10 @@ import {
 import { TaskFolderScopeRevisionSchema } from "@outer/gate/contracts/space-folders"
 import {
   TaskEvidenceRefSchema,
+  taskLabel,
   type TaskIdentityContext,
   type TaskEvidenceRef,
+  type TaskRecord,
 } from "@outer/gate/contracts/task"
 import {
   and,
@@ -82,6 +92,19 @@ import {
 import { cachedTaskRow } from "#outer/task/persistence/task-row-cache"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
 import * as NodeCrypto from "@outer/utils/node-crypto"
+
+export type RootUsageMetadata = {
+  readonly rootId: string
+  readonly rootTitle: string
+  readonly rootStatus:
+    | "canceled"
+    | "failed"
+    | "completed"
+    | "running"
+    | "blocked"
+    | "waiting"
+    | "open"
+}
 
 export class TaskAuthorityQueryError extends Data.TaggedError(
   "TaskAuthorityQueryError",
@@ -766,6 +789,238 @@ export const makeTaskAuthorityQuery = Effect.gen(function* () {
         })
       }),
     )
+  const listRootUsageMetadata = (rootIds: ReadonlyArray<string>) =>
+    boundary(
+      "root:usage-metadata",
+      Effect.gen(function* () {
+        const unique = [...new Set(rootIds)]
+        if (unique.length === 0) return []
+        return yield* consistentRead(
+          Effect.gen(function* () {
+            const rootRows: Array<TaskRow> = []
+            for (let at = 0; at < unique.length; at += 256) {
+              const batch = yield* db
+                .select()
+                .from(taskRows)
+                .where(
+                  and(
+                    isRootRow,
+                    inArray(taskRows.rootId, unique.slice(at, at + 256)),
+                  ),
+                )
+                .all()
+              rootRows.push(...batch)
+            }
+            if (rootRows.length === 0) return []
+            const amongSpaces = spacesOnce(shortIds)
+            const resolved: Array<RootUsageMetadata> = []
+            const openRoots: Array<{
+              readonly rootId: string
+              readonly rootTitle: string
+              readonly rootTask: StoredTask
+            }> = []
+            for (const row of rootRows) {
+              const rootTask = yield* storedTaskOfRow(database, row)
+              const among = yield* amongSpaces(row.spaceId)
+              const name = yield* shortIds.nameOf({
+                task: rootTask,
+                spaceId: row.spaceId,
+                among,
+              })
+              const rootTitle = taskLabel({
+                title: rootTask.title ?? null,
+                shortId: name.shortId,
+              })
+              const closed = taskClosureOfRoot(rootTask)
+              if (closed?.outcome === "canceled") {
+                resolved.push({
+                  rootId: row.rootId,
+                  rootTitle,
+                  rootStatus: "canceled",
+                })
+                continue
+              }
+              if (closed?.outcome === "failed") {
+                resolved.push({
+                  rootId: row.rootId,
+                  rootTitle,
+                  rootStatus: "failed",
+                })
+                continue
+              }
+              if (closed?.outcome === "settled") {
+                resolved.push({
+                  rootId: row.rootId,
+                  rootTitle,
+                  rootStatus: "completed",
+                })
+                continue
+              }
+              openRoots.push({ rootId: row.rootId, rootTitle, rootTask })
+            }
+            if (openRoots.length === 0) return resolved
+            const openRootIds = openRoots.map((entry) => entry.rootId)
+            const treeRows: Array<TaskRow> = []
+            const rootsWithPendingInteraction = new Set<string>()
+            for (let at = 0; at < openRootIds.length; at += 256) {
+              const chunk = openRootIds.slice(at, at + 256)
+              const batch = yield* db
+                .select()
+                .from(taskRows)
+                .where(inArray(taskRows.rootId, chunk))
+                .orderBy(asc(taskRows.createdAt), asc(taskRows.taskId))
+                .all()
+              treeRows.push(...batch)
+              const pending = yield* db
+                .select({ rootId: outerRequestTaskProjection.rootId })
+                .from(outerRequestTaskProjection)
+                .where(
+                  and(
+                    inArray(outerRequestTaskProjection.rootId, chunk),
+                    eq(outerRequestTaskProjection.status, "pending"),
+                  ),
+                )
+                .all()
+              for (const entry of pending)
+                rootsWithPendingInteraction.add(entry.rootId)
+            }
+            const stored = yield* storedTasksOfRows(database, treeRows)
+            const allTaskIds = stored.map((task) => task.taskId)
+            const sources = new Set<string>()
+            for (let at = 0; at < allTaskIds.length; at += 256) {
+              const batch = yield* dependenciesOf(
+                allTaskIds.slice(at, at + 256),
+              ).pipe(Effect.provideService(SqliteGatewayDatabase, database))
+              for (const dependency of batch)
+                sources.add(dependency.sourceTaskId)
+            }
+            const whole = yield* readTaskAttempts({
+              database,
+              taskIds: allTaskIds.filter((taskId) => sources.has(taskId)),
+            })
+            const narrowed = yield* readSummaryAttempts({
+              database,
+              taskIds: allTaskIds.filter((taskId) => !sources.has(taskId)),
+            })
+            const spaceByTask = new Map(
+              treeRows.map((row) => [row.taskId, row.spaceId] as const),
+            )
+            const tasksByRoot = new Map<string, Array<TaskRecord>>()
+            const allRecords: Array<{
+              readonly spaceId: string
+              readonly task: TaskRecord
+            }> = []
+            for (const task of stored) {
+              const summary = narrowed.get(task.taskId)
+              const attempts: TaskAttempts = whole.get(task.taskId) ??
+                summary ?? { attempts: [] }
+              const record: TaskRecord = {
+                ...task,
+                attempts: attempts.attempts,
+                ...(attempts.withheldAttempts === undefined
+                  ? {}
+                  : { withheldAttempts: attempts.withheldAttempts }),
+              }
+              allRecords.push({
+                spaceId: spaceByTask.get(task.taskId) ?? task.identity.spaceId,
+                task: record,
+              })
+              const list = tasksByRoot.get(task.rootRef.taskId)
+              if (list === undefined)
+                tasksByRoot.set(task.rootRef.taskId, [record])
+              else list.push(record)
+            }
+            const upstreamRootIds = new Set<string>()
+            for (const { rootId, rootTask } of openRoots) {
+              const inTree = new Set(
+                (tasksByRoot.get(rootId) ?? []).map((task) => task.taskId),
+              )
+              for (const dependency of rootTask.dependsOn) {
+                if (!inTree.has(dependency.taskId))
+                  upstreamRootIds.add(dependency.taskId)
+              }
+            }
+            const openUpstream = new Set(upstreamRootIds)
+            if (openUpstream.size > 0) {
+              const upstreamList = [...openUpstream]
+              for (let at = 0; at < upstreamList.length; at += 256) {
+                const chunk = upstreamList.slice(at, at + 256)
+                const erased = yield* db
+                  .select({ taskId: outerTaskErasures.taskId })
+                  .from(outerTaskErasures)
+                  .where(inArray(outerTaskErasures.taskId, chunk))
+                  .all()
+                for (const row of erased) openUpstream.delete(row.taskId)
+                const upstreamRows = yield* db
+                  .select()
+                  .from(taskRows)
+                  .where(inArray(taskRows.taskId, chunk))
+                  .all()
+                for (const row of upstreamRows) {
+                  const upstream = yield* storedTaskOfRow(database, row)
+                  if (upstream.settlement?.lifecycle === "terminal")
+                    openUpstream.delete(upstream.taskId)
+                }
+              }
+            }
+            const gateReads = yield* treeGateReads({
+              database,
+              tasks: allRecords,
+            })
+            const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+            for (const { rootId, rootTitle, rootTask } of openRoots) {
+              const rootTasks = tasksByRoot.get(rootId) ?? []
+              const inTree = new Set(rootTasks.map((task) => task.taskId))
+              const hasOpenUpstream = rootTask.dependsOn.some(
+                (dependency) =>
+                  !inTree.has(dependency.taskId) &&
+                  openUpstream.has(dependency.taskId),
+              )
+              let hasRunning = false
+              let hasFailed = false
+              let hasWaiting = false
+              for (const task of rootTasks) {
+                const { gates } = yield* startGatesOf({
+                  database,
+                  task,
+                  at,
+                  reads: gateReads,
+                })
+                const derived = derivedStatusForTask({
+                  task,
+                  gates,
+                  openChildren: openChildrenAmong(task, rootTasks),
+                })
+                if (derived.status === "running") {
+                  hasRunning = true
+                  break
+                }
+                if (derived.status === "failed") hasFailed = true
+                if (
+                  derived.status === "waiting" ||
+                  derived.status === "stopped" ||
+                  derived.status === "done"
+                )
+                  hasWaiting = true
+              }
+              const rootStatus: RootUsageMetadata["rootStatus"] = hasRunning
+                ? "running"
+                : rootsWithPendingInteraction.has(rootId) ||
+                    hasOpenUpstream ||
+                    hasFailed
+                  ? "blocked"
+                  : hasWaiting
+                    ? "waiting"
+                    : "open"
+              resolved.push({ rootId, rootTitle, rootStatus })
+            }
+            return resolved
+          }),
+          database,
+        )
+      }),
+    )
+
   return {
     snapshot,
     getRoot,
@@ -774,6 +1029,7 @@ export const makeTaskAuthorityQuery = Effect.gen(function* () {
     getRootForIdentity,
     getRootClosure,
     getTaskIdentity,
+    listRootUsageMetadata,
     getFolderScopeRevision: (rootId: string) =>
       boundary(
         rootId,

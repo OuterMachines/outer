@@ -156,6 +156,45 @@ const at = (hour: number, minute: number): string =>
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60_000).toISOString()
 
+const fixtureAutoApprove = (
+  parent: string,
+  number: number,
+  minute: number,
+  status: SpaceThreadTaskStatus = "finished",
+): SpaceThreadTask => ({
+  id: `${parent}-approve-${number}`,
+  shortId: `a${number}`,
+  title: `Auto Approve #${number}`,
+  detail:
+    status === "failed"
+      ? "Could not decide on the request"
+      : status === "running"
+        ? "Reviewing the request"
+        : "Approved the request",
+  elapsed: "4s",
+  status,
+  startedAt: at(16, minute),
+  processor: "Kernel loop",
+  model: "Claude Sonnet 5",
+  effort: "low",
+})
+
+const fixtureWorkspaceCommand = (
+  parent: string,
+  index: number,
+  minute: number,
+  command: string,
+): SpaceThreadTask => ({
+  id: `${parent}-command-${index}`,
+  shortId: `c${index}`,
+  title: "Workspace command",
+  detail: "bun run check",
+  elapsed: "12s",
+  status: command.startsWith("running") ? "running" : "finished",
+  command,
+  startedAt: at(16, minute),
+})
+
 const activityAt = (daysAgo: number, hour: number, minute: number) => {
   const date = new Date()
   date.setDate(date.getDate() - daysAgo)
@@ -1636,6 +1675,16 @@ const outerTranscript: SpaceThreadTranscript = decodeTranscript({
       tokens: { input: 42_880, output: 3_150 },
       cost: "$0.21",
       tasks: [
+        fixtureWorkspaceCommand("outer-task-2", 0, 20, "exit 0"),
+        fixtureWorkspaceCommand("outer-task-2", 1, 21, "running 1m 12s"),
+        ...[37, 39, 41, 43, 45, 47, 48, 49, 50, 52, 55, 56].map(
+          (number, index) =>
+            fixtureAutoApprove("outer-task-2", number, 22 + index),
+        ),
+        fixtureWorkspaceCommand("outer-task-2", 2, 34, "exit 1"),
+        fixtureAutoApprove("outer-task-2", 57, 35),
+        fixtureAutoApprove("outer-task-2", 58, 36, "failed"),
+        fixtureAutoApprove("outer-task-2", 59, 37, "running"),
         {
           id: "outer-task-2-task-1",
           shortId: "c8a2",

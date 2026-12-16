@@ -1,10 +1,11 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, desc, eq, isNull } from "drizzle-orm"
+import { and, desc, eq, isNotNull, isNull } from "drizzle-orm"
 import { Effect } from "effect"
 import {
   outerHandleAttachments,
   outerHandles,
 } from "#outer/database/handle-schema"
+import { taskRows } from "#outer/execution-core/task-row-schema"
 import { withSqliteTransaction } from "#outer/database/sqlite-transaction"
 
 export type HandleRow = typeof outerHandles.$inferSelect
@@ -107,6 +108,31 @@ export function liveGatewayHandlesOfTask(
   taskId: string,
 ) {
   return gatewayHandlesOfTask(database, taskId, true)
+}
+
+export function settledGatewayTasks(database: SqliteGatewayDatabaseService) {
+  return database.db
+    .selectDistinct({ taskId: outerHandleAttachments.taskId })
+    .from(outerHandleAttachments)
+    .innerJoin(
+      outerHandles,
+      and(
+        eq(outerHandles.serverId, outerHandleAttachments.serverId),
+        eq(outerHandles.handleId, outerHandleAttachments.handleId),
+      ),
+    )
+    .innerJoin(taskRows, eq(taskRows.taskId, outerHandleAttachments.taskId))
+    .where(
+      and(
+        eq(outerHandles.locationKind, "gateway"),
+        isNull(outerHandleAttachments.detachedReason),
+        isNull(outerHandles.goneAtMillis),
+        isNull(outerHandles.endedReason),
+        isNotNull(taskRows.settlementJson),
+      ),
+    )
+    .limit(64)
+    .all()
 }
 
 export function hadGatewayAttachment(
@@ -272,6 +298,7 @@ export function upsertHandleAttachment(
         role: row.role,
         inherit: row.inherit,
         releaseOn: row.releaseOn,
+        attachedAtMillis: row.attachedAtMillis,
         usedAtMillis: row.usedAtMillis,
         detachedReason: null,
         stopOwedWhy: null,

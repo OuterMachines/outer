@@ -1,0 +1,617 @@
+{
+  "id": "maintenance-recovers-invalid-plan",
+  "lane": "L2",
+  "budgetMs": 120000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "memory",
+    "shows": "The declared Memory Task recovers via one bounded repair pass when the model emits an invalid note kind or a single-Task workflow, still enforces the two-Task workflow rule, accepts omitted empty workflows, and persists all maintained notes"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mm-rec-seed-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-rec-seed-1",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-rec-seed-1",
+                "goal": {
+                  "statement": "Seed existing note and first task history [mm-rec-seed-1]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { await tools.memory.remember({ id: 'rec-existing', kind: 'handbook', text: 'Existing note whose stored fact carries null expiresAt' }); await tools.tasks.sendMessage({ text: '[mm-rec-seed-1] first procedure step one' }); return 'seed-1-done'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-seed-1-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-rec-seed-1"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-memory-task",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/declaration/plugin",
+            "equals": "memory"
+          }
+        },
+        "pointer": "/0/taskId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-trigger-1",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mm-rec-memory-task"
+            }
+          },
+          "body": {
+            "text": "Run memory maintenance batch 1.",
+            "key": "mm-rec-run-1"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-llm-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mm-rec-memory-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Maintain this Space memory",
+            "[mm-rec-seed-1]",
+            "\"expiresAt\":null"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-answer-1-bad-kind",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mm-rec-llm-1"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"rec-null-expiry-note\",\"kind\":\"project\",\"text\":\"Recovered from invalid kind with null expiry\",\"expiresAt\":null},\"sources\":[\"",
+                { "$binding": "mm-rec-seed-1" },
+                "@0\"]}],\"workflows\":[],\"consumed\":[\"",
+                { "$binding": "mm-rec-seed-1" },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-llm-1-repair",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mm-rec-memory-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Your previous Memory maintenance JSON plan was rejected",
+            "notes[0].note.kind"
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-answer-1-repaired",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mm-rec-llm-1-repair"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"rec-null-expiry-note\",\"kind\":\"handbook\",\"text\":\"Recovered from invalid kind with null expiry\",\"expiresAt\":null},\"sources\":[\"",
+                { "$binding": "mm-rec-seed-1" },
+                "@0\"]}],\"consumed\":[\"",
+                { "$binding": "mm-rec-seed-1" },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-attempt-1-done",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mm-rec-memory-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/settlement/terminalOutcome"
+        },
+        "pointer": "/kind",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "equals": "Memory updated."
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-seed-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-rec-seed-2",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-rec-seed-2",
+                "goal": {
+                  "statement": "Seed second task history for single-task workflow recovery [mm-rec-seed-2]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { await tools.tasks.sendMessage({ text: '[mm-rec-seed-2] repeated procedure step one' }); return 'seed-2-done'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-seed-2-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-rec-seed-2"
+        },
+        "timeoutMs": 60000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-trigger-2",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mm-rec-memory-task"
+            }
+          },
+          "body": {
+            "text": "Run memory maintenance batch 2.",
+            "key": "mm-rec-run-2"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-llm-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mm-rec-memory-task"
+        },
+        "match": {
+          "messageIncludes": ["Maintain this Space memory", "[mm-rec-seed-2]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-answer-2-single-task-workflow",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mm-rec-llm-2"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"rec-workflow-note\",\"kind\":\"preference\",\"text\":\"Workflow batch note with null expiry\",\"expiresAt\":null},\"sources\":[\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\"]}],\"workflows\":[{\"name\":\"rec-deploy-check\",\"source\":\"export default async function main() { return 'ok'; }\",\"sources\":[\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\",\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\"]}],\"consumed\":[\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-llm-2-repair",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mm-rec-memory-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Your previous Memory maintenance JSON plan was rejected",
+            "A saved procedure must repeat in at least two Tasks."
+          ]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-answer-2-repaired",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mm-rec-llm-2-repair"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"rec-workflow-note\",\"kind\":\"preference\",\"text\":\"Workflow batch note with null expiry\",\"expiresAt\":null},\"sources\":[\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\"]},{\"note\":{\"id\":\"rec-procedure-handbook\",\"kind\":\"handbook\",\"text\":\"Single-task procedure recorded as handbook note\",\"expiresAt\":null},\"sources\":[\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\"]}],\"workflows\":[],\"consumed\":[\"",
+                { "$binding": "mm-rec-seed-2" },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-attempt-2-done",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mm-rec-memory-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/1/settlement/terminalOutcome"
+        },
+        "pointer": "/kind",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "equals": "Memory updated."
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-verify",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mm-rec-verify",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mm-rec-verify",
+                "goal": {
+                  "statement": "Verify recovered notes from both maintenance batches [mm-rec-verify]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { const n1 = await tools.memory.search_memory({ query: 'Recovered from invalid kind' }); const n2 = await tools.memory.search_memory({ query: 'Workflow batch note' }); const n3 = await tools.memory.search_memory({ query: 'Single-task procedure recorded as handbook' }); return JSON.stringify({ n1, n2, n3 }); }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-verify-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mm-rec-verify"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mm-rec-verify-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mm-rec-verify"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "rec-null-expiry-note"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "rec-workflow-note"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "rec-procedure-handbook"
+          }
+        }
+      ]
+    }
+  ]
+}

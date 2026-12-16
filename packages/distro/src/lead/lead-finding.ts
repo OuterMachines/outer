@@ -212,6 +212,7 @@ const dialOne = (input: {
   readonly heard: LeadCursor
   readonly terms: ReadonlyArray<LeadTerm>
   readonly declines: boolean
+  readonly displaces?: boolean
   readonly within: Duration.Duration
 }) =>
   Effect.gen(function* () {
@@ -222,16 +223,20 @@ const dialOne = (input: {
         computer: input.computer,
         why: `${input.computer} is not a computer this computer can reach yet`,
       } satisfies Reached
+    const greeting = {
+      protocol: LEAD_PROTOCOLS_SPOKEN,
+      computer: input.self,
+      owner: input.owner,
+      heard: input.heard,
+      terms: input.terms,
+    }
+    const declined = input.declines
+      ? { ...greeting, declinesHandOff: true }
+      : greeting
     const dialed = yield* dialLead({
       pair,
-      hello: {
-        protocol: LEAD_PROTOCOLS_SPOKEN,
-        computer: input.self,
-        owner: input.owner,
-        heard: input.heard,
-        terms: input.terms,
-        ...(input.declines ? { declinesHandOff: true } : {}),
-      },
+      hello:
+        input.displaces === true ? { ...declined, displaces: true } : declined,
     }).pipe(
       Effect.timeoutOption(input.within),
       Effect.flatMap((result) =>
@@ -308,6 +313,40 @@ const dialOne = (input: {
     )
     return dialed
   }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.succeed<Reached>({
+            kind: "unreached",
+            computer: input.computer,
+            why: `${input.computer}: ${Cause.pretty(cause).split("\n")[0]}`,
+          }),
+    ),
+  )
+
+export const tellDisplaced = (input: {
+  readonly owner: LeadOwner
+  readonly self: string
+  readonly computer: string
+  readonly heard: LeadCursor
+  readonly terms: ReadonlyArray<LeadTerm>
+}) =>
+  dialOne({
+    ...input,
+    declines: false,
+    displaces: true,
+    within: SURVEY_WITHIN,
+  }).pipe(
+    Effect.flatMap(
+      (answer): Effect.Effect<Reached> =>
+        answer.kind === "leads"
+          ? answer.link
+              .close(
+                "this computer only told that computer that it took the lead from it",
+              )
+              .pipe(Effect.as(answer))
+          : Effect.succeed(answer),
+    ),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)

@@ -8,6 +8,7 @@ import {
   Effect,
   FiberMap,
   Layer,
+  Option,
   PubSub,
   Queue,
   Semaphore,
@@ -732,13 +733,6 @@ const makeComputerAvailability = Effect.gen(function* () {
         new Set(computerIds.filter((computerId) => unreached.has(computerId))),
     )
 
-  const unreachedSince = (computerId: string) =>
-    Effect.sync(() =>
-      unreached.has(computerId)
-        ? (unansweredSince.get(computerId) ?? null)
-        : null,
-    )
-
   const attendComputer = (computerId: string, now: number) =>
     Effect.sync(() => {
       attendedUntil.set(computerId, now + COMPUTER_ATTENDED_FOR_MILLIS)
@@ -868,6 +862,22 @@ const makeComputerAvailability = Effect.gen(function* () {
     const last = heardFrom.get(computerId)
     return last !== undefined && now <= last.at + SEAT_TAKEOVER_SILENCE_MILLIS
   }
+
+  const goneUnanswered = (computerId: string) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      const standing = peerDial.computerStanding(computerId)
+      const lastHeard = Math.max(
+        heardFrom.get(computerId)?.at ?? 0,
+        standing?.answeredAt ?? 0,
+      )
+      return standing !== null &&
+        standing.unreachableSince !== null &&
+        standing.failedAt !== null &&
+        standing.failedAt > lastHeard &&
+        now > lastHeard + SEAT_TAKEOVER_SILENCE_MILLIS
+        ? Option.some(lastHeard)
+        : Option.none<number>()
+    })
 
   const standings = (computerIds: ReadonlyArray<string>) =>
     Effect.gen(function* () {
@@ -1157,7 +1167,7 @@ const makeComputerAvailability = Effect.gen(function* () {
     calling,
     knowsNoAddressFor,
     unreachedAmong,
-    unreachedSince,
+    goneUnanswered,
     attend,
     attendAgain,
     attendedAmong,

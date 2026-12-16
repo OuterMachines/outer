@@ -79,11 +79,18 @@ export type ForwardedFrom = {
   readonly sentAt: string
 }
 
+export type ForwardedMessage = {
+  readonly from: ForwardedFrom
+  readonly text: string
+}
+
 export type MessageInput = {
   readonly actorTaskId: string
   readonly from?: TurnSender
   readonly steeredBy?: JournalPersonAuthor
   readonly forwardedFrom?: ForwardedFrom
+  readonly forwarded?: ReadonlyArray<ForwardedMessage>
+  readonly forwardedNote?: string
   readonly passesOnFiles?: false
   readonly asks?: TaskSteeringAsk
   readonly delivered?: TaskSteeringDelivered
@@ -221,6 +228,9 @@ export type AttemptSchedulerServiceApi = {
     EventAccepted,
     import("#outer/task/errors").TaskShellError | E
   >
+  readonly startHeldByCrash: (
+    taskId: string,
+  ) => Effect.Effect<boolean, import("#outer/task/errors").TaskShellError>
   readonly pauseForAway: (
     reason: string,
     taskIds: ReadonlySet<string>,

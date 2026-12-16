@@ -1,3 +1,4 @@
+import { offersHandles } from "#outer/handles/peer"
 import { withWorkflowOperationChecks } from "#outer/spaces/workflow-requirements"
 import { automaticChild } from "#outer/task/core/agent-child"
 import { checkAgentChildReaders } from "#outer/task/core/agent-child-readers"
@@ -1371,10 +1372,38 @@ export const taskGraphAdmissionServiceLayer = Layer.effect(
             )
           const permitted = yield* freshPlacement(input)
           const gateway = input.command.origin.metadata?.childGatewayComputerId
-          const list = permitted?.list?.filter(
+          const candidates = permitted?.list ?? []
+          const who = input.parent.identity.personId
+          const supported = new Set<string>()
+          if (
+            typeof gateway === "string" &&
+            (yield* offersHandles(who, gateway).pipe(
+              Effect.provide(childResources),
+            ))
+          ) {
+            const computers = new Set(
+              candidates.flatMap((entry) =>
+                entry.host ? [entry.host.computerId] : [],
+              ),
+            )
+            const allowed = yield* Effect.forEach(
+              computers,
+              (computerId) =>
+                offersHandles(who, computerId).pipe(
+                  Effect.map((ok) => (ok ? computerId : null)),
+                  Effect.provide(childResources),
+                ),
+              { concurrency: 4 },
+            )
+            for (const computer of allowed)
+              if (computer) supported.add(computer)
+          }
+          const list = candidates.filter(
             (entry) =>
               entry.host !== undefined &&
-              (gateway === undefined || entry.host.computerId === gateway),
+              (gateway === undefined ||
+                entry.host.computerId === gateway ||
+                supported.has(entry.host.computerId)),
           )
           if (!list?.length)
             return yield* refusedPlacement(

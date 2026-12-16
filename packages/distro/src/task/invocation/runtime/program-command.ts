@@ -57,7 +57,15 @@ export function planProgramCommand(input: CommandSelection) {
   })
 }
 
-export function programCommandPlan(compute: ProgramCommand) {
+export function programCommandPlan(
+  compute:
+    | ProgramCommand
+    | {
+        readonly tool: string
+        readonly catalogFingerprint: string
+        readonly require: ProgramCommand["require"]
+      },
+) {
   return Effect.gen(function* () {
     const {
       runtimePacks: requirements = [],
@@ -68,9 +76,12 @@ export function programCommandPlan(compute: ProgramCommand) {
     const placeRequirements = jobPlaceRequirements(compute.require ?? {})
     const sourceFingerprint =
       "sha256:" +
-      (yield* durableIdentityDigest("outer.program-command.v1", [
-        canonicalJson(compute),
-      ]))
+      (yield* durableIdentityDigest(
+        "tool" in compute
+          ? "outer.program-tool.v1"
+          : "outer.program-command.v1",
+        [canonicalJson(compute)],
+      ))
     const body = { sourceFingerprint, requirements, placeRequirements }
     const planFingerprint =
       "sha256:" +

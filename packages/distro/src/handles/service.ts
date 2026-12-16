@@ -2,6 +2,15 @@ import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
+import {
+  handleFileView,
+  activeFiles,
+  observedPaths,
+} from "#outer/handles/file-access"
+import { makeHandleNotices } from "#outer/handles/notices"
+import { routeGatewayHandles } from "#outer/handles/routing"
+import { managedToolExecution } from "#outer/apps/services/managed-tool-execution"
+import { sourceAppliesInSpace } from "#outer/plugins/plugin-scope"
 import { gatewayHandleDigest } from "#outer/handles/child-attachments"
 import {
   afterSqliteTransactionCommit,
@@ -16,6 +25,8 @@ import {
 } from "@outer/gate/contracts/classifier"
 import {
   HANDLE_ACTIVITY_MCP_METHOD,
+  HANDLE_FILES_MCP_METHOD,
+  HandleFilesAskSchema,
   type HandleAttachedAsk,
   HANDLE_ATTACHED_MCP_METHOD,
   HANDLE_CLOSED_MCP_METHOD,
@@ -32,7 +43,6 @@ import {
   HandleMetaSchema,
   HandleNotifyAskSchema,
   HandleNotifyClearAskSchema,
-  type HandleNotifyFallback,
   type HandleNotifyMode,
   OUTER_JOB_HANDLE_SERVER_ID,
   OUTER_PORT_HANDLE_SERVER_ID,
@@ -113,13 +123,15 @@ import { TaskQueryService } from "#outer/task/queries/service"
 const CONTEXT_TIMEOUT = Duration.millis(2_500)
 const LIFECYCLE_TIMEOUT = Duration.seconds(10)
 const CALL_TIMEOUT = Duration.seconds(60)
-const MAX_TRAILERS_PER_TASK = 16
 
 const GatewayHandleCapabilitySchema = Schema.Struct({
   serverId: Schema.NonEmptyString,
   name: Schema.optional(Schema.String),
   runs: Schema.optional(Schema.Literal("gateway")),
   targets: Schema.optional(Schema.Array(ManagedMcpServerTargetSchema)),
+  tools: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.NonEmptyString })),
+  ),
   handles: Schema.optional(HandleDeclarationSchema),
   commands: Schema.optional(
     Schema.Array(
@@ -140,6 +152,7 @@ const McpToolCallResultSchema = Schema.Struct({
       mimeType: Schema.optional(Schema.String),
     }),
   ),
+  structuredContent: Schema.optional(Schema.JsonObject),
   isError: Schema.optional(Schema.Boolean),
   _meta: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
 })
@@ -158,15 +171,6 @@ const decodeCommandAnswer = Schema.decodeUnknownOption(
 )
 const decodePluginDataAsk = Schema.decodeUnknownOption(PluginDataRequestSchema)
 
-type PendingTrailer = {
-  readonly serverId: string
-  readonly handleId: string
-  readonly key: string
-  readonly text: string
-  readonly fallback: HandleNotifyFallback
-  readonly updatedAtMillis: number
-}
-
 type GatewayHandleOffer = {
   readonly source: GatewayPluginArtifactRuntimeSource
   readonly pluginId: string
@@ -176,6 +180,7 @@ type GatewayHandleOffer = {
     Schema.Schema.Type<typeof ManagedMcpServerTargetSchema>
   >
   readonly handles: HandleDeclaration
+  readonly tools: ReadonlyArray<string>
   readonly resolved: ResolvedHandleDefaults
   readonly commands: ReadonlyArray<{
     readonly command: string
@@ -215,6 +220,7 @@ export type HandleTurnDelivery = (input: {
 }) => Effect.Effect<boolean>
 
 export type GatewayHandleToolCallResult = {
+  readonly structuredContent?: Schema.JsonObject
   readonly content: ReadonlyArray<{
     readonly type: string
     readonly text?: string | undefined
@@ -324,6 +330,9 @@ export interface HandleServiceApi {
     readonly override: TaskHandlesOverride | undefined
     readonly restricted: boolean
   }) => Effect.Effect<string | undefined>
+  readonly gatewayHome: (
+    taskId: string,
+  ) => Effect.Effect<string | undefined, Error>
   readonly childGatewayHandleDigest: (
     input: ChildHandleSelection,
   ) => Effect.Effect<string | null, Error>
@@ -334,6 +343,7 @@ export interface HandleServiceApi {
     readonly expectedGatewayDigest?: string | null
   }) => Effect.Effect<void, Error>
   readonly callGatewayHandleTool: (input: {
+    readonly explicitHandle?: boolean
     readonly personId: string
     readonly spaceId: string
     readonly taskId: string
@@ -357,6 +367,7 @@ export interface HandleServiceApi {
   readonly hasHookWork: (taskId: string) => Effect.Effect<boolean>
   readonly drainTrailers: (
     taskId: string,
+    operationId?: string,
   ) => Effect.Effect<ReadonlyArray<string>>
   readonly flushTrailersOnAttemptEnd: (taskId: string) => Effect.Effect<void>
   readonly observeToolActivity: (input: {
@@ -368,6 +379,7 @@ export interface HandleServiceApi {
     taskId: string,
     reason: string,
   ) => Effect.Effect<void>
+  readonly onTaskSettling: (taskId: string) => Effect.Effect<void>
   readonly onTaskEnded: (
     taskId: string,
     reason: "settled" | "canceled",
@@ -441,6 +453,7 @@ function gatewayHandleOffersOf(
           name: value.name ?? value.serverId,
           targets: value.targets,
           handles: value.handles,
+          tools: value.tools?.map((tool) => tool.name) ?? [],
           resolved,
           commands: (value.commands ?? []).map((entry) => ({
             command: entry.command,
@@ -452,15 +465,8 @@ function gatewayHandleOffersOf(
   )
 }
 
-const FILE_TOOL_PATH_KEYS = ["path", "file", "file_path", "filePath", "target"]
-const FILE_TOOL_PATHS_KEYS = ["paths", "files"]
 const WRITE_TOOL_NAME_PATTERN =
-  /(?:write|edit|remove|delete|merge|patch|create|save)/iu
-
-type ExtractedToolPaths = {
-  readonly paths: ReadonlyArray<string>
-  readonly write: boolean
-}
+  /(?:write|edit|remove|delete|merge|patch|create|save|stage|publish)/iu
 
 type GatewayHandleCallMeta = {
   "outer/task": string
@@ -469,37 +475,6 @@ type GatewayHandleCallMeta = {
   "outer/parent_task"?: string
   "outer/task_title"?: string
   "outer/task_goal"?: string
-}
-
-function extractPathsFromToolInput(
-  toolName: string,
-  input: Readonly<Record<string, Schema.Json>>,
-): ExtractedToolPaths {
-  const found = new Set<string>()
-  const addString = (value: Schema.Json | undefined) => {
-    if (typeof value === "string" && value.trim().length > 0)
-      found.add(value.trim())
-  }
-  for (const key of FILE_TOOL_PATH_KEYS) addString(input[key])
-  for (const key of FILE_TOOL_PATHS_KEYS) {
-    const value = input[key]
-    if (Array.isArray(value))
-      for (const item of value) {
-        if (typeof item === "string") addString(item)
-        else if (
-          typeof item === "object" &&
-          item !== null &&
-          !Array.isArray(item) &&
-          "path" in item
-        )
-          addString(item.path)
-      }
-  }
-  const action = typeof input.action === "string" ? input.action : ""
-  const write =
-    WRITE_TOOL_NAME_PATTERN.test(toolName) ||
-    WRITE_TOOL_NAME_PATTERN.test(action)
-  return { paths: [...found], write }
 }
 
 function summaryOf(row: AttachedHandleRow): TaskHandleSummary {
@@ -526,6 +501,7 @@ export const handlesLayer = Layer.effect(
     const queries = yield* TaskQueryService
     const ambient = yield* Effect.context<
       | HostExecServers
+      | Effect.Services<ReturnType<typeof handleFileView>>
       | FileSystem.FileSystem
       | Path.Path
       | Effect.Services<
@@ -537,7 +513,6 @@ export const handlesLayer = Layer.effect(
     const servers = new Map<string, RunningGatewayHandleServer>()
     const starting = new Map<string, StartingGatewayHandleServer>()
     const retireGenerations = new Map<string, number>()
-    const pendingTrailers = new Map<string, Map<string, PendingTrailer>>()
     const attachesInFlight = new Map<
       string,
       {
@@ -821,32 +796,36 @@ export const handlesLayer = Layer.effect(
         )
       })
 
-    const clearTrailersFor = (input: {
-      readonly taskId: string
-      readonly serverId?: string
-      readonly handleId?: string
-      readonly key?: string
-    }) => {
-      const held = pendingTrailers.get(input.taskId)
-      if (held === undefined) return 0
-      let cleared = 0
-      for (const [slot, entry] of held) {
-        if (input.serverId !== undefined && entry.serverId !== input.serverId)
-          continue
-        if (input.handleId !== undefined && entry.handleId !== input.handleId)
-          continue
-        if (input.key !== undefined && entry.key !== input.key) continue
-        held.delete(slot)
-        cleared += 1
-      }
-      if (held.size === 0) pendingTrailers.delete(input.taskId)
-      return cleared
-    }
+    const fileView = (
+      task: TaskView,
+      query?: Parameters<typeof handleFileView>[1],
+    ) =>
+      handleFileView(task, query).pipe(
+        Effect.provide(ambient),
+        Effect.mapError(
+          () => new Error("Could not confirm the Task’s Folder permissions."),
+        ),
+      )
 
-    const clearTrailersForHandle = (serverId: string, handleId: string) => {
-      for (const taskId of pendingTrailers.keys())
-        clearTrailersFor({ taskId, serverId, handleId })
-    }
+    const notices = yield* makeHandleNotices(
+      (turn) => (turnDelivery ? turnDelivery(turn) : Effect.succeed(false)),
+      (taskId, revision) =>
+        Effect.gen(function* () {
+          const task = yield* queries.getTask(taskId)
+          if (
+            Option.isNone(task) ||
+            task.value.settlement?.lifecycle === "terminal"
+          )
+            return false
+          return (
+            revision === null ||
+            (!restrictedTask(task.value) &&
+              (yield* fileView(task.value)).revision === revision)
+          )
+        }).pipe(Effect.orElseSucceed(() => false)),
+    )
+    const clearTrailersForHandle = (serverId: string, handleId: string) =>
+      notices.clear({ serverId, handleId })
 
     const handleServerRequest = (input: {
       readonly personId: string
@@ -857,6 +836,62 @@ export const handlesLayer = Layer.effect(
       readonly method: string
       readonly params: Schema.Json | undefined
     }): Effect.Effect<Schema.Json, Error> | undefined => {
+      if (input.method === HANDLE_FILES_MCP_METHOD) {
+        return Effect.gen(function* () {
+          const ask = yield* Schema.decodeUnknownEffect(HandleFilesAskSchema)(
+            input.params,
+          )
+          const denied = () =>
+            Effect.fail(
+              new Error("A live file observer is required for this Task."),
+            )
+          if (
+            !input.handles.observe.includes("files") ||
+            Option.isNone(database)
+          )
+            return yield* denied()
+          const task = yield* queries
+            .getTask(ask.taskId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+          if (
+            Option.isNone(task) ||
+            task.value.identity.spaceId !== input.spaceId ||
+            task.value.identity.personId !== input.personId ||
+            restrictedTask(task.value) ||
+            task.value.settlement?.lifecycle === "terminal"
+          )
+            return yield* denied()
+          if (ask.callId !== undefined) {
+            const active = activePluginDataCalls.get(
+              serverKey(input.personId, input.spaceId, input.serverId) +
+                "\u0000" +
+                ask.callId,
+            )
+            if (
+              active?.taskId !== ask.taskId ||
+              active.spaceId !== input.spaceId ||
+              active.personId !== input.personId
+            )
+              return yield* denied()
+          } else {
+            const rows = yield* liveGatewayHandlesOfTask(
+              database.value,
+              ask.taskId,
+            ).pipe(Effect.orElseSucceed(() => []))
+            if (
+              !rows.some(
+                ({ handle }) =>
+                  handle.handleId === ask.handleId &&
+                  handle.spaceId === input.spaceId &&
+                  handle.serverId === input.serverId &&
+                  handle.pluginId === input.pluginId,
+              )
+            )
+              return yield* denied()
+          }
+          return yield* fileView(task.value, ask)
+        })
+      }
       if (input.method === HANDLE_NOTIFY_MCP_METHOD) {
         return Effect.gen(function* () {
           const ask = Option.getOrUndefined(decodeNotifyAsk(input.params))
@@ -896,30 +931,16 @@ export const handlesLayer = Layer.effect(
               delivered: false,
               reason: `Task ${ask.taskId} is not attached to ${ask.handleId}.`,
             } satisfies Schema.Json
-          if (ask.mode === "trailer") {
-            const now = yield* Clock.currentTimeMillis
-            const key = ask.key ?? "default"
-            const slot = `${input.serverId}\u0000${ask.handleId}\u0000${key}`
-            const bucket =
-              pendingTrailers.get(ask.taskId) ??
-              new Map<string, PendingTrailer>()
-            if (bucket.size >= MAX_TRAILERS_PER_TASK && !bucket.has(slot)) {
-              const oldest = [...bucket.entries()].sort(
-                (left, right) =>
-                  left[1].updatedAtMillis - right[1].updatedAtMillis,
-              )[0]
-              if (oldest !== undefined) bucket.delete(oldest[0])
-            }
-            bucket.set(slot, {
-              serverId: input.serverId,
-              handleId: ask.handleId,
-              key,
-              text: ask.text,
-              fallback: ask.fallback ?? "drop",
-              updatedAtMillis: now,
-            })
-            pendingTrailers.set(ask.taskId, bucket)
-            return { delivered: true } satisfies Schema.Json
+          if (ask.mode !== "interrupt") {
+            const delivered = yield* notices.enqueue(
+              input.serverId,
+              attachment.attachedAtMillis,
+              ask,
+              ask.grantRevision ?? null,
+            )
+            if (delivered && ask.mode !== "trailer")
+              yield* notices.send.pipe(Effect.forkIn(ownerScope))
+            return { delivered } satisfies Schema.Json
           }
           if (turnDelivery === null)
             return {
@@ -975,7 +996,7 @@ export const handlesLayer = Layer.effect(
                 `Task ${ask.taskId} is not attached to handle ${ask.handleId}.`,
               ),
             )
-          const cleared = clearTrailersFor({
+          const cleared = yield* notices.clear({
             taskId: ask.taskId,
             serverId: input.serverId,
             handleId: ask.handleId,
@@ -1307,7 +1328,15 @@ export const handlesLayer = Layer.effect(
           handle.personId,
           handle.serverId,
         ).pipe(Effect.orElseSucceed(() => undefined))
-        if (offer === undefined) return undefined
+        if (
+          offer === undefined ||
+          offer.pluginId !== handle.pluginId ||
+          !sourceAppliesInSpace(offer.source, {
+            spaceId: handle.spaceId,
+            person: handle.personId,
+          })
+        )
+          return undefined
         return yield* gatewayServerFor(
           handle.personId,
           handle.spaceId,
@@ -1488,7 +1517,10 @@ export const handlesLayer = Layer.effect(
             })
           return outcome
         }
-        clearTrailersForHandle(input.handle.serverId, input.handle.handleId)
+        yield* clearTrailersForHandle(
+          input.handle.serverId,
+          input.handle.handleId,
+        )
         if (server === undefined) return outcome
         const closingAsks = Effect.gen(function* () {
           yield* detachedAsk
@@ -1520,6 +1552,37 @@ export const handlesLayer = Layer.effect(
           asks: closingAsks,
         })
         return outcome
+      })
+
+    const detachMatchingHandles = (input: {
+      readonly taskId: string
+      readonly detachReason: string
+      readonly notifyReason: HandleDetachedReason
+      readonly include: (row: AttachedHandleRow) => boolean
+    }) =>
+      Effect.gen(function* () {
+        if (Option.isNone(database)) return
+        const db = database.value
+        const attached = yield* liveHandlesOfTask(db, input.taskId).pipe(
+          Effect.orElseSucceed(() => []),
+        )
+        for (const row of attached) {
+          if (!input.include(row)) continue
+          const detached = yield* detachHandleAttachment(db, {
+            serverId: row.handle.serverId,
+            handleId: row.handle.handleId,
+            taskId: input.taskId,
+            reason: input.detachReason,
+          }).pipe(Effect.orElseSucceed(() => false))
+          if (!detached) continue
+          yield* sendDetachedAndMaybeClose({
+            handle: row.handle,
+            taskId: input.taskId,
+            role: row.attachment.role,
+            releaseOn: row.attachment.releaseOn,
+            reason: input.notifyReason,
+          })
+        }
       })
 
     const applyHandleMeta = (input: {
@@ -1560,6 +1623,7 @@ export const handlesLayer = Layer.effect(
                 )
                 return false
               }
+              if (conflicting !== undefined) return false
               yield* upsertHandle(db, {
                 serverId: input.server.serverId,
                 handleId: input.meta.id,
@@ -1617,6 +1681,12 @@ export const handlesLayer = Layer.effect(
         if (existing === undefined) return
         if (action === "attach") {
           if (!(yield* canAccessHandle(existing, input.task))) return
+          const held = yield* attachmentOfTask(db, {
+            serverId: input.server.serverId,
+            handleId: input.meta.id,
+            taskId: input.task.taskId,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+          if (held?.detachedReason === null) return
           yield* upsertHandleAttachment(db, {
             serverId: input.server.serverId,
             handleId: input.meta.id,
@@ -1649,7 +1719,7 @@ export const handlesLayer = Layer.effect(
             reason: "explicit",
           })
           if (!detached) return
-          clearTrailersFor({
+          yield* notices.clear({
             taskId: input.task.taskId,
             serverId: input.server.serverId,
             handleId: input.meta.id,
@@ -1680,7 +1750,7 @@ export const handlesLayer = Layer.effect(
             reason: "closed",
             atMillis: now,
           })
-          clearTrailersForHandle(input.server.serverId, input.meta.id)
+          yield* clearTrailersForHandle(input.server.serverId, input.meta.id)
           if (outcome.closed && existing.blocksSettle)
             yield* releaseIfUnblocked(outcome.detachedTaskIds)
           if (outcome.closed)
@@ -2049,6 +2119,7 @@ export const handlesLayer = Layer.effect(
           return undefined
         }),
 
+      gatewayHome: () => Effect.succeed(undefined),
       childGatewayHandleDigest: (input) =>
         Effect.gen(function* () {
           if (Option.isNone(database))
@@ -2248,6 +2319,9 @@ export const handlesLayer = Layer.effect(
           }
           return Option.some({
             content: parsed.content,
+            ...(parsed.structuredContent === undefined
+              ? {}
+              : { structuredContent: parsed.structuredContent }),
             isError: parsed.isError ?? false,
           })
         }),
@@ -2339,8 +2413,6 @@ export const handlesLayer = Layer.effect(
 
       hasHookWork: (taskId) =>
         Effect.gen(function* () {
-          const held = pendingTrailers.get(taskId)
-          if (held !== undefined && held.size > 0) return true
           if (hookedTasks.has(taskId)) return true
           if (Option.isNone(database)) return false
           const attached = yield* liveGatewayHandlesOfTask(
@@ -2358,47 +2430,10 @@ export const handlesLayer = Layer.effect(
           return false
         }),
 
-      drainTrailers: (taskId) =>
-        Effect.sync(() => {
-          const held = pendingTrailers.get(taskId)
-          if (held === undefined || held.size === 0) return []
-          pendingTrailers.delete(taskId)
-          return [...held.values()]
-            .sort((left, right) => left.updatedAtMillis - right.updatedAtMillis)
-            .map((entry) => entry.text)
-        }),
+      drainTrailers: (taskId, operationId) =>
+        notices.drain(taskId, operationId ?? crypto.randomUUID()),
 
-      flushTrailersOnAttemptEnd: (taskId) =>
-        Effect.gen(function* () {
-          const held = pendingTrailers.get(taskId)
-          if (held === undefined || held.size === 0) return
-          pendingTrailers.delete(taskId)
-          if (turnDelivery === null) return
-          const followUps = [...held.values()].filter(
-            (entry) => entry.fallback === "followUp",
-          )
-          if (followUps.length === 0) return
-          const byHandle = new Map<string, Array<PendingTrailer>>()
-          for (const entry of followUps) {
-            const slot = `${entry.serverId}\u0000${entry.handleId}`
-            const list = byHandle.get(slot) ?? []
-            list.push(entry)
-            byHandle.set(slot, list)
-          }
-          for (const entries of byHandle.values()) {
-            const first = entries[0]
-            if (first === undefined) continue
-            const text = entries.map((entry) => entry.text).join("\n")
-            yield* turnDelivery({
-              taskId,
-              serverId: first.serverId,
-              handleId: first.handleId,
-              mode: "followUp",
-              key: `trailer-followup:${first.handleId}:${String(yield* Clock.currentTimeMillis)}`,
-              text,
-            }).pipe(Effect.ignore)
-          }
-        }),
+      flushTrailersOnAttemptEnd: notices.flush,
 
       observeToolActivity: (input) =>
         Option.isNone(database)
@@ -2412,16 +2447,30 @@ export const handlesLayer = Layer.effect(
                 hookedTasks.delete(input.taskId)
                 return
               }
-              const extracted = extractPathsFromToolInput(
-                input.toolName,
-                input.input,
+              const paths = observedPaths(input.input)
+              const task = paths.length
+                ? Option.getOrUndefined(yield* queries.getTask(input.taskId))
+                : undefined
+              const view =
+                task && !restrictedTask(task)
+                  ? yield* fileView(task).pipe(
+                      Effect.orElseSucceed(() => undefined),
+                    )
+                  : undefined
+              const files = view ? activeFiles(paths, view) : []
+              const names = paths.flatMap((item) =>
+                typeof item === "string" ? [item] : [],
               )
+              const write =
+                WRITE_TOOL_NAME_PATTERN.test(input.toolName) ||
+                (typeof input.input.action === "string" &&
+                  WRITE_TOOL_NAME_PATTERN.test(input.input.action))
               for (const row of attached) {
                 const server = yield* liveServerForHandle(row.handle)
                 if (server === undefined) continue
                 const observesFiles =
                   server.handles.observe.includes("files") &&
-                  extracted.paths.length > 0
+                  (files.length > 0 || names.length > 0)
                 const observesCalls =
                   server.handles.observe.includes("tool_calls")
                 if (!observesFiles && !observesCalls) continue
@@ -2430,77 +2479,59 @@ export const handlesLayer = Layer.effect(
                   taskId: input.taskId,
                   kind: observesFiles ? "files" : "tool_calls",
                   toolName: input.toolName,
-                  ...(extracted.paths.length === 0
-                    ? {}
-                    : { paths: [...extracted.paths] }),
-                  write: extracted.write,
+                  ...(names.length > 0 && { paths: names }),
+                  ...(observesFiles && files.length > 0 && { files }),
+                  write,
                 })
               }
             }).pipe(Effect.ignore),
 
       onTaskStopped: (taskId, reason) =>
         Effect.gen(function* () {
-          clearTrailersFor({ taskId })
-          if (Option.isNone(database)) return
-          const db = database.value
-          const attached = yield* liveHandlesOfTask(db, taskId).pipe(
-            Effect.orElseSucceed(() => []),
-          )
-          for (const row of attached) {
-            if (row.attachment.releaseOn !== "attempt_stop") continue
-            if (
-              row.handle.locationKind === "gateway" ||
-              row.handle.serverId === OUTER_JOB_HANDLE_SERVER_ID
-            ) {
-              const detached = yield* detachHandleAttachment(db, {
-                serverId: row.handle.serverId,
-                handleId: row.handle.handleId,
-                taskId,
-                reason,
-              }).pipe(Effect.orElseSucceed(() => false))
-              if (!detached) continue
-              yield* sendDetachedAndMaybeClose({
-                handle: row.handle,
-                taskId,
-                role: row.attachment.role,
-                releaseOn: row.attachment.releaseOn,
-                reason: "stopped",
-              })
-            }
+          yield* notices.clear({ taskId })
+          yield* detachMatchingHandles({
+            taskId,
+            detachReason: reason,
+            notifyReason: "stopped",
+            include: (row) =>
+              row.attachment.releaseOn === "attempt_stop" &&
+              (row.handle.locationKind === "gateway" ||
+                row.handle.serverId === OUTER_JOB_HANDLE_SERVER_ID),
+          })
+        }),
+
+      onTaskSettling: (taskId) =>
+        Effect.gen(function* () {
+          yield* notices.clear({ taskId })
+          yield* detachMatchingHandles({
+            taskId,
+            detachReason: "settled",
+            notifyReason: "settled",
+            include: (row) =>
+              row.handle.locationKind === "gateway" && !row.handle.blocksSettle,
+          })
+          if (Option.isSome(database)) {
+            const remaining = yield* liveGatewayHandlesOfTask(
+              database.value,
+              taskId,
+            ).pipe(Effect.orElseSucceed(() => []))
+            if (remaining.length === 0) hookedTasks.delete(taskId)
           }
         }),
 
       onTaskEnded: (taskId, reason) =>
         Effect.gen(function* () {
-          clearTrailersFor({ taskId })
+          yield* notices.clear({ taskId })
           hookedTasks.delete(taskId)
-          if (Option.isNone(database)) return
-          const db = database.value
-          const attached = yield* liveHandlesOfTask(db, taskId).pipe(
-            Effect.orElseSucceed(() => []),
-          )
-          for (const row of attached) {
-            if (
-              row.handle.locationKind !== "gateway" &&
-              row.handle.serverId !== OUTER_PORT_HANDLE_SERVER_ID &&
-              row.handle.serverId !== OUTER_JOB_HANDLE_SERVER_ID
-            )
-              continue
-            const detached = yield* detachHandleAttachment(db, {
-              serverId: row.handle.serverId,
-              handleId: row.handle.handleId,
-              taskId,
-              reason,
-            }).pipe(Effect.orElseSucceed(() => false))
-            if (!detached) continue
-            yield* sendDetachedAndMaybeClose({
-              handle: row.handle,
-              taskId,
-              role: row.attachment.role,
-              releaseOn: row.attachment.releaseOn,
-              reason,
-            })
-          }
+          yield* detachMatchingHandles({
+            taskId,
+            detachReason: reason,
+            notifyReason: reason,
+            include: (row) =>
+              row.handle.locationKind === "gateway" ||
+              row.handle.serverId === OUTER_PORT_HANDLE_SERVER_ID ||
+              row.handle.serverId === OUTER_JOB_HANDLE_SERVER_ID,
+          })
         }),
 
       retirePluginInSpace: (input) =>
@@ -2541,7 +2572,7 @@ export const handlesLayer = Layer.effect(
             if (unblockedTasks.length > 0)
               yield* releaseIfUnblocked(unblockedTasks)
             for (const closed of closedHandles) {
-              clearTrailersForHandle(closed.serverId, closed.handleId)
+              yield* clearTrailersForHandle(closed.serverId, closed.handleId)
               for (const server of matching) {
                 if (server.serverId !== closed.serverId) continue
                 yield* inHandleOrder({
@@ -2565,6 +2596,43 @@ export const handlesLayer = Layer.effect(
         }),
     }
 
-    return HandleService.of(api)
+    return HandleService.of(
+      yield* routeGatewayHandles(api, (task, serverId) =>
+        Effect.gen(function* () {
+          const { personId, spaceId } = task.identity
+          const offer = yield* offerForServer(personId, serverId)
+          if (
+            !offer ||
+            offer.handles.routing !== "origin" ||
+            !offer.source.artifactFingerprint ||
+            offer.resolved.releaseOn !== "task_end" ||
+            offer.resolved.blocksSettle ||
+            offer.resolved.notify.includes("interrupt") ||
+            !sourceAppliesInSpace(offer.source, { spaceId, person: personId })
+          )
+            return undefined
+          return {
+            serverId: offer.serverId,
+            pluginId: offer.pluginId,
+            fingerprint: offer.source.artifactFingerprint,
+            argument: offer.resolved.argument,
+            list: offer.resolved.list,
+            tools: offer.tools,
+            routable:
+              offer.tools.length > 0 &&
+              offer.tools.every((toolName) => {
+                const policy = managedToolExecution(
+                  [offer.source],
+                  offer.serverId,
+                  toolName,
+                )
+                return (
+                  !policy || (policy.route === "handle" && !policy.localOnly)
+                )
+              }),
+          }
+        }),
+      ),
+    )
   }),
 )

@@ -280,6 +280,24 @@ export const serveLeadConnection = (input: {
           computer: auth.computerId,
           owner: hello.owner,
         }))
+      if (hello.displaces === true) {
+        if (provedFor && !removed && hello.owner.kind === "context_identity")
+          yield* connections.heardDisplaces(
+            hello.owner,
+            auth.computerId,
+            hello.heard,
+            hello.terms ?? [],
+          )
+        else
+          yield* Effect.logInfo(
+            "A computer said it took the lead from this computer without a hand-off, but it is not one of the owner's own computers here, so this computer goes on as before.",
+            {
+              code: "displaces_not_owners",
+              computer: auth.computerId,
+              removed,
+            },
+          )
+      }
       const answered: LeadHelloAnswer = !(yield* connections.leads(hello.owner))
         ? yield* notLeading(hello)
         : !provedFor

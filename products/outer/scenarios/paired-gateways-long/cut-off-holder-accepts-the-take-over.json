@@ -19,105 +19,6 @@
   "setup": "paired-gateways/prepare-space",
   "steps": [
     {
-      "id": "cut-choose-second",
-      "gateway": "first",
-      "operation": "api.invoke",
-      "input": {
-        "operationId": "computers.lead.order.set",
-        "input": {
-          "body": {
-            "order": [
-              {
-                "$binding": "paired-second-computer"
-              },
-              {
-                "$binding": "paired-first-computer"
-              }
-            ]
-          }
-        },
-        "select": "/data/lead/order"
-      },
-      "assert": [
-        {
-          "pointer": "/0",
-          "expect": {
-            "equals": {
-              "$binding": "paired-second-computer"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "cut-second-leads",
-      "gateway": "second",
-      "operation": "wait",
-      "input": {
-        "kind": "api",
-        "query": {
-          "operationId": "computers.pair.overview",
-          "select": "/data/leadConnection"
-        },
-        "pointer": "/state",
-        "expect": {
-          "equals": "leading"
-        },
-        "timeoutMs": 60000,
-        "retryStatuses": [404, 409, 503]
-      },
-      "assert": [
-        {
-          "pointer": "/state",
-          "expect": {
-            "equals": "leading"
-          }
-        },
-        {
-          "pointer": "/lead",
-          "expect": {
-            "equals": {
-              "$binding": "paired-second-computer"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "cut-first-follows",
-      "gateway": "first",
-      "operation": "wait",
-      "input": {
-        "kind": "api",
-        "query": {
-          "operationId": "computers.pair.overview",
-          "select": "/data/leadConnection"
-        },
-        "pointer": "/state",
-        "expect": {
-          "equals": "following"
-        },
-        "timeoutMs": 60000,
-        "retryStatuses": [404, 409, 503]
-      },
-      "assert": [
-        {
-          "pointer": "/state",
-          "expect": {
-            "equals": "following"
-          }
-        },
-        {
-          "pointer": "/lead",
-          "expect": {
-            "equals": {
-              "$binding": "paired-second-computer"
-            }
-          }
-        }
-      ]
-    },
-    {
       "id": "cut-task",
       "operation": "api.invoke",
       "input": {
@@ -258,6 +159,105 @@
           "pointer": "/status",
           "expect": {
             "equals": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-choose-second",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-second-computer"
+              },
+              {
+                "$binding": "paired-first-computer"
+              }
+            ]
+          }
+        },
+        "select": "/data/lead/order"
+      },
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "leading"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cut-first-follows",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/state",
+        "expect": {
+          "equals": "following"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
           }
         }
       ]

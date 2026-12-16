@@ -81,6 +81,7 @@ import {
   bindCellAuthorization,
   classifyRepositoryRequest,
   githubGraphqlRepository,
+  presentedRepositoryRouteGrantId,
   repositoryRouteMatchesOrigin,
   outboundAuthorization,
   redactRequestPath,
@@ -94,7 +95,10 @@ import {
   type RepositoryRouteGrant,
   RepositoryRouteGrantRepository,
   type RepositoryRouteLaunchBinding,
+  containsRepositoryRoutePlaceholder,
   repositoryRouteCoversHost,
+  repositoryRouteGrantLiveState,
+  repositoryRouteGrantMatchesBinding,
   repositoryRoutePlaceholder,
   repositoryRouteCredentialVersion,
   repositoryRouteUrl,
@@ -686,6 +690,31 @@ function carriesPlaceholder(url: URL, placeholder: string) {
     if (key.includes(placeholder) || value.includes(placeholder)) return true
   }
   return false
+}
+
+function carriesAnyRepositoryRoutePlaceholder(
+  url: URL,
+  headers: IncomingMessage["headers"],
+) {
+  if (
+    containsRepositoryRoutePlaceholder(url.pathname) ||
+    containsRepositoryRoutePlaceholder(url.search) ||
+    containsRepositoryRoutePlaceholder(safeDecode(url.pathname))
+  ) {
+    return true
+  }
+  for (const [key, value] of url.searchParams) {
+    if (
+      containsRepositoryRoutePlaceholder(key) ||
+      containsRepositoryRoutePlaceholder(value)
+    ) {
+      return true
+    }
+  }
+  const publicHeaders = cellRequestHeaders(headers)
+  return Object.values(publicHeaders).some((value) =>
+    containsRepositoryRoutePlaceholder(value),
+  )
 }
 
 function refuse(
@@ -1754,6 +1783,94 @@ export const cellEgressBrokerLayer = Layer.effect(
             matched !== null &&
             !signed &&
             repositoryRouteCoversHost(matched.grant.repository)
+          if (
+            (!matched || anonymousOnHost) &&
+            carriesAnyRepositoryRoutePlaceholder(url, request.headers)
+          ) {
+            request.resume()
+            refuse(
+              response,
+              403,
+              "placeholder_outside_authorization",
+              {},
+              undefined,
+              "A repository route placeholder may be sent only in the Authorization header.",
+            )
+            record({
+              ...base,
+              outcome: "credential_refused",
+              refusalReason: "placeholder_outside_authorization",
+            })
+            return
+          }
+          if (!matched && signed) {
+            const presentedGrantId = presentedRepositoryRouteGrantId(presented)
+            if (presentedGrantId !== null) {
+              const inactive = await runEffect(
+                routes
+                  .get(presentedGrantId)
+                  .pipe(Effect.orElseSucceed(() => null)),
+              )
+              const sameLaunch =
+                inactive !== null &&
+                repositoryRouteGrantMatchesBinding(inactive, binding)
+              const refusal = sameLaunch
+                ? (() => {
+                    const state = repositoryRouteGrantLiveState(
+                      inactive,
+                      now.getTime(),
+                    )
+                    if (state === "expired")
+                      return {
+                        reason: "route_grant_expired",
+                        message:
+                          "The repository route grant expired. Start a new place session to refresh it.",
+                        routeGrantId: inactive.grantId,
+                      }
+                    if (state === "exhausted")
+                      return {
+                        reason: "route_grant_exhausted",
+                        message:
+                          "The repository route grant reached its use limit. Start a new place session to refresh it.",
+                        routeGrantId: inactive.grantId,
+                      }
+                    if (state === "revoked")
+                      return {
+                        reason: "route_grant_revoked",
+                        message: "The repository route grant was revoked.",
+                        routeGrantId: inactive.grantId,
+                      }
+                    return {
+                      reason: "placeholder_host_mismatch",
+                      message:
+                        "That repository route placeholder is not granted for this destination.",
+                      routeGrantId: inactive.grantId,
+                    }
+                  })()
+                : {
+                    reason: "placeholder_not_granted",
+                    message:
+                      "That repository route placeholder does not match an active grant for this session.",
+                    routeGrantId: null,
+                  }
+              request.resume()
+              refuse(
+                response,
+                403,
+                refusal.reason,
+                {},
+                undefined,
+                refusal.message,
+              )
+              record({
+                ...base,
+                routeGrantId: refusal.routeGrantId,
+                outcome: "credential_refused",
+                refusalReason: refusal.reason,
+              })
+              return
+            }
+          }
           if ((!matched || anonymousOnHost) && publicReachable()) {
             await forwardPublic({
               request,

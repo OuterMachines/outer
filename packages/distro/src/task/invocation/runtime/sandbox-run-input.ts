@@ -1,4 +1,5 @@
 import { ToolProgramBudget } from "@outer/services/execution-surface"
+import { managedToolExecution } from "#outer/apps/services/managed-tool-execution"
 import { withoutFolders } from "#outer/folders/account-copy-materialization"
 import {
   leftOutOf,
@@ -202,6 +203,7 @@ function dynamicCallableKey(callable: PublishedCallable): string | null {
 function filterMcpRunFieldsForAdmission(input: {
   readonly mcp: SandboxMcpRunFields | undefined
   readonly visibleDynamicCallables: ReadonlyArray<PublishedCallable>
+  readonly pluginRuntimeSources: ReadonlyArray<GatewayPluginArtifactRuntimeSource>
 }): SandboxMcpRunFields | undefined {
   if (!input.mcp) return undefined
 
@@ -238,11 +240,24 @@ function filterMcpRunFieldsForAdmission(input: {
   )
   const admitted: SandboxMcpRunFields = {
     ...mcp,
-    mcpToolDefinitions: mcpToolDefinitions ?? [],
+    mcpToolDefinitions: (mcpToolDefinitions ?? []).map((tool) =>
+      managedToolExecution(input.pluginRuntimeSources, tool.serverId, tool.name)
+        ?.route === "job"
+        ? { ...tool, returnsJob: true }
+        : tool,
+    ),
     mcpResourceDefinitions: mcpResourceDefinitions ?? [],
     mcpPromptDefinitions: mcpPromptDefinitions ?? [],
   }
-  if (executions.length > 0) admitted.mcpServerExecutions = executions
+  if (executions.length > 0)
+    admitted.mcpServerExecutions = executions.map((execution) => {
+      if (execution.handles === undefined) return execution
+      const { argument, list } = execution.handles
+      return {
+        ...execution,
+        handles: list === undefined ? { argument } : { argument, list },
+      }
+    })
   if (input.visibleDynamicCallables.length > 0)
     admitted.publishedCallables = [...input.visibleDynamicCallables]
   return admitted
@@ -1659,6 +1674,7 @@ export function prepareSandboxRunInput(input: {
       : filterMcpRunFieldsForAdmission({
           mcp: input.mcp,
           visibleDynamicCallables,
+          pluginRuntimeSources: input.pluginRuntimeSources,
         })
     const pluginRuntimeSources = input.pluginRuntimeSources
     const providerExecutions = input.providerExecutions

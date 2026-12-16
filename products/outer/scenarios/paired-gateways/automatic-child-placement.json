@@ -7,7 +7,7 @@
   ],
   "artifacts": {
     "suite": "paired-gateways",
-    "shows": "A parent starts two independent children on distinct computers. A queued child loses an inherited handle before starting. Its parent sees one failure and one success for each sibling, including the next child that takes a free slot."
+    "shows": "An automatically placed child reads its parent's feed across two Gateways. An opted-out child has no feed. When the parent detaches, a queued child fails before starting and work without a feed uses the next free slot. Each child returns one result."
   },
   "requires": [
     "paired-space-id",
@@ -53,6 +53,44 @@
         }
       ],
       "retain": "/0/placeId"
+    },
+    {
+      "id": "ach-prefer-owner",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_place_order",
+            "places": [
+              {
+                "placeId": "local-computer-sandboxed",
+                "computer": {
+                  "$binding": "paired-first-computer"
+                }
+              },
+              {
+                "placeId": "local-computer-sandboxed",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
     },
     {
       "id": "ach-parent",
@@ -181,7 +219,7 @@
           {
             "tool": "mcp__outer__program_run",
             "input": {
-              "source": "export default async function main(input) { await tools.swarm.feed_create({label:'Review feed', mode:'pull_only'}); return tools.tasks.spawn({goal:'Review the outline.',key:'outline',placement:'auto'}) }",
+              "source": "export default async function main() { const { feedId } = await tools.swarm.feed_create({label:'Review feed', mode:'pull_only'}); await tools.swarm.feed_post({feed:feedId,body:'Compare section headings.'}); return tools.tasks.spawn({goal:'Review the outline.',key:'outline',placement:'auto',handles:{inherit:false}}) }",
               "yield_time_ms": 18000
             }
           }
@@ -322,7 +360,99 @@
       "retain": "/attempt/number"
     },
     {
-      "id": "ach-delegate-two-reviews",
+      "id": "ach-outline-feeds",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-outline-request"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { const { feeds } = await tools.swarm.feed_list({}); return { inherited:feeds.length } }",
+              "input": {},
+              "yield_time_ms": 24000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-outline-feeds-seen",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-outline"
+        },
+        "match": {
+          "messageIncludes": ["status: completed", "\"inherited\": 0"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 34000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-prefer-peer",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_place_order",
+            "places": [
+              {
+                "placeId": "local-computer-sandboxed",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              },
+              {
+                "placeId": "local-computer-sandboxed",
+                "computer": {
+                  "$binding": "paired-first-computer"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-delegate-links",
       "operation": "model.respond",
       "input": {
         "requestId": {
@@ -332,7 +462,7 @@
           {
             "tool": "mcp__outer__program_run",
             "input": {
-              "source": "export default async function main(input) { await tools.tasks.create({key:'links',nodes:[{key:'links',goal:{statement:'Review the links.',details:null},resultsTo:'creator',handles:{inherit:false},placement:'auto'}]}); return tools.tasks.spawn({goal:'Review the feed.',key:'feed',placement:'auto'}) }",
+              "source": "export default async function main() { return tools.tasks.create({key:'links',nodes:[{key:'links',goal:{statement:'Review the links.',details:null},resultsTo:'creator',placement:'auto'}]}) }",
               "yield_time_ms": 18000
             }
           }
@@ -348,7 +478,7 @@
       ]
     },
     {
-      "id": "ach-parent-after-feed",
+      "id": "ach-parent-after-links",
       "operation": "wait",
       "retain": "/0/requestId",
       "input": {
@@ -395,40 +525,6 @@
           "pointer": "",
           "expect": {
             "length": 1
-          }
-        }
-      ]
-    },
-    {
-      "id": "ach-feed",
-      "operation": "api.invoke",
-      "retain": "/0/taskId",
-      "input": {
-        "operationId": "task.listTree",
-        "input": {
-          "path": {
-            "taskId": {
-              "$binding": "ach-parent"
-            }
-          }
-        },
-        "select": "/data/task",
-        "filter": {
-          "pointer": "/title",
-          "equals": "Review the feed."
-        }
-      },
-      "assert": [
-        {
-          "pointer": "",
-          "expect": {
-            "length": 1
-          }
-        },
-        {
-          "pointer": "/0/attempts",
-          "expect": {
-            "length": 0
           }
         }
       ]
@@ -506,6 +602,145 @@
       "retain": "/attempt/number"
     },
     {
+      "id": "ach-links-feeds",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-links-request"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { const { feeds } = await tools.swarm.feed_list({}); if (feeds.length !== 1) throw Error('Expected one feed'); const page = await tools.swarm.feed_read({feed:feeds[0].feedId,view:'all',unreadOnly:false}); if (page.posts.length !== 1) throw Error('Expected one post'); return page.posts[0].body }",
+              "input": {},
+              "yield_time_ms": 24000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-links-feeds-seen",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-links"
+        },
+        "match": {
+          "messageIncludes": ["status: completed", "Compare section headings."],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 34000
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ],
+      "gateway": "second"
+    },
+    {
+      "id": "ach-queue-feed",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "ach-parent-after-links"
+        },
+        "actions": [
+          {
+            "tool": "mcp__outer__program_run",
+            "input": {
+              "source": "export default async function main() { return tools.tasks.spawn({goal:'Review the feed.',key:'feed',placement:'auto'}) }",
+              "yield_time_ms": 18000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-parent-after-feed",
+      "operation": "wait",
+      "retain": "/0/requestId",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "ach-parent"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 22500
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ach-feed",
+      "operation": "api.invoke",
+      "retain": "/0/taskId",
+      "input": {
+        "operationId": "task.listTree",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "ach-parent"
+            }
+          }
+        },
+        "select": "/data/task",
+        "filter": {
+          "pointer": "/title",
+          "equals": "Review the feed."
+        }
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/attempts",
+          "expect": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
       "id": "ach-withdraw-feed-and-submit-next",
       "operation": "model.respond",
       "input": {
@@ -516,7 +751,7 @@
           {
             "tool": "mcp__outer__program_run",
             "input": {
-              "source": "export default async function main(input) { const list = await tools.swarm.feed_list({}); const {feedId} = JSON.parse(list.content[0].text).feeds[0]; await tools.swarm.feed_detach({feed:feedId}); const same = await tools.tasks.spawn({goal:'Review the feed.',key:'feed',placement:'auto'}); if (same.taskId !== input) throw Error('Child identity changed'); return tools.tasks.spawn({goal:'Review the notes.',key:'notes',placement:'auto'}) }",
+              "source": "export default async function main(input) { const {feeds} = await tools.swarm.feed_list({}); const {feedId} = feeds[0]; await tools.swarm.feed_detach({feed:feedId}); const same = await tools.tasks.spawn({goal:'Review the feed.',key:'feed',placement:'auto'}); if (same.taskId !== input) throw Error('Child identity changed'); return tools.tasks.spawn({goal:'Review the notes.',key:'notes',placement:'auto'}) }",
               "input": {
                 "$binding": "ach-feed"
               },
@@ -647,7 +882,7 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "ach-links-request"
+          "$binding": "ach-links-feeds-seen"
         },
         "actions": [
           {
@@ -841,7 +1076,7 @@
       "operation": "model.respond",
       "input": {
         "requestId": {
-          "$binding": "ach-outline-request"
+          "$binding": "ach-outline-feeds-seen"
         },
         "actions": [
           {
@@ -1111,6 +1346,44 @@
         }
       ],
       "retain": "/attempt/outcome"
+    },
+    {
+      "id": "ach-restore-order",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "set_place_order",
+            "places": [
+              {
+                "placeId": "local-computer-sandboxed",
+                "computer": {
+                  "$binding": "paired-first-computer"
+                }
+              },
+              {
+                "placeId": "local-computer-sandboxed",
+                "computer": {
+                  "$binding": "paired-second-computer"
+                }
+              }
+            ]
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
     },
     {
       "id": "ach-restore-model-rules",

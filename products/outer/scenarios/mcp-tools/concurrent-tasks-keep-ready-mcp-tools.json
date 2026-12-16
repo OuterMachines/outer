@@ -1,0 +1,813 @@
+{
+  "id": "concurrent-tasks-keep-ready-mcp-tools",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "mcp-tools",
+    "shows": "With an unreachable remote MCP server enabled alongside the Space's ready MCP servers, nine concurrent sandboxed Tasks all start with the Space's ready MCP tools and successfully call tools.swarm.feed_list without hitting the 3-second preflight timeout",
+    "guards": "A fault that hit a person on 2026-12-16: mcpOperations.capabilities called prepareMcpServers unconditionally on every Task turn open and configureSpace tore down and waited 500 ms on any erroring server even while background reconnect was active, so concurrent Tasks queued serially behind configureSpace, missed the 3-second preflight deadline, and dropped all Space MCP tools for the entire turn"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "cmp-add-broken",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {\"broken-remote\": {\"url\": \"https://127.0.0.1:1/mcp\"}}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cmp-enable-broken",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.mcpServers.update",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios",
+            "serverId": "broken-remote"
+          },
+          "body": {
+            "enabled": true
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "cmp-burst",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "cmp-burst",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "cmp-1",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-1]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-2",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-2]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-3",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-3]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-4",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-4]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-5",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-5]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-6",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-6]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-7",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-7]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-8",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-8]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              },
+              {
+                "key": "cmp-9",
+                "goal": {
+                  "statement": "Check swarm tools [cmp-9]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "cmp-wait-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/0/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-1]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/1/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-2]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/2/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-3]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/3/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-4]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-5",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/4/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-5]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-6",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/5/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-6]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-7",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/6/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-7]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-8",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/7/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-8]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-wait-9",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/8/taskId" },
+        "match": {
+          "messageIncludes": ["[cmp-9]"],
+          "toolName": { "$binding": "harness", "pointer": "/turn/toolName" }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-call-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-1" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-1' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-2" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-2' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-3" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-3' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-4",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-4" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-4' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-5",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-5" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-5' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-6",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-6" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-6' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-7",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-7" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-7' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-8",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-8" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-8' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-call-9",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-wait-9" },
+        "actions": [
+          {
+            "tool": { "$binding": "harness", "pointer": "/turn/toolName" },
+            "input": {
+              "source": "export default async function main() { const res = await tools.swarm.feed_list({}); return { swarmReady: Array.isArray(res.feeds), tag: 'cmp-ok-9' } }",
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-res-1",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/0/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-1", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-2",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/1/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-2", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-3",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/2/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-3", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-4",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/3/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-4", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-5",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/4/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-5", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-6",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/5/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-6", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-7",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/6/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-7", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-8",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/7/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-8", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-res-9",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/8/taskId" },
+        "match": { "messageIncludes": ["cmp-ok-9", "\"swarmReady\": true"] },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/requestId",
+      "assert": [{ "pointer": "", "expect": { "length": 1 } }]
+    },
+    {
+      "id": "cmp-end-1",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-1" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-2",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-2" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-3",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-3" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-4",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-4" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-5",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-5" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-6",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-6" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-7",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-7" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-8",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-8" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-end-9",
+      "operation": "model.respond",
+      "input": {
+        "requestId": { "$binding": "cmp-res-9" },
+        "actions": [{ "say": "done" }]
+      },
+      "assert": [{ "pointer": "/responded", "expect": { "equals": true } }]
+    },
+    {
+      "id": "cmp-done-1",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/0/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-2",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/1/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-3",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/2/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-4",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/3/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-5",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/4/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-6",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/5/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-7",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/6/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-8",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/7/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-done-9",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": { "$binding": "cmp-burst", "pointer": "/8/taskId" },
+        "timeoutMs": 10000
+      },
+      "assert": [
+        { "pointer": "/task/lifecycle", "expect": { "equals": "done" } }
+      ]
+    },
+    {
+      "id": "cmp-cleanup",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "gateway.internal.accountSettings.change",
+        "input": {
+          "body": {
+            "files": [
+              {
+                "path": "mcp.json",
+                "content": "{\"mcpServers\": {}}\n"
+              }
+            ]
+          }
+        },
+        "select": "/data/applied"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    }
+  ]
+}

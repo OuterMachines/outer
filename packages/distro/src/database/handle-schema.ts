@@ -102,6 +102,36 @@ export const outerHandleAttachments = sqliteTable(
   ],
 )
 
+export const outerHandleNotices = sqliteTable(
+  "outer_handle_notices",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id").notNull(),
+    serverId: text("server_id").notNull(),
+    handleId: text("handle_id").notNull(),
+    attachedAtMillis: integer("attached_at_millis").notNull(),
+    noticeKey: text("notice_key").notNull(),
+    text: text("text").notNull(),
+    mode: text("mode", { enum: ["trailer", "steer", "followUp"] }).notNull(),
+    fallback: text("fallback", { enum: ["drop", "followUp"] }).notNull(),
+    createdAtMillis: integer("created_at_millis").notNull(),
+    claimedBy: text("claimed_by"),
+    grantRevision: text("grant_revision"),
+  },
+  (table) => [
+    index("outer_handle_notices_task_idx").on(
+      table.taskId,
+      table.claimedBy,
+      table.mode,
+    ),
+    index("outer_handle_notices_outbox_idx").on(
+      table.claimedBy,
+      table.mode,
+      table.createdAtMillis,
+    ),
+  ],
+)
+
 export const outerPlaceServerHolders = sqliteTable(
   "outer_place_server_holders",
   {
@@ -126,5 +156,6 @@ export const outerPlaceServerHolders = sqliteTable(
 export const handleTables = {
   outerHandles,
   outerHandleAttachments,
+  outerHandleNotices,
   outerPlaceServerHolders,
 } as const

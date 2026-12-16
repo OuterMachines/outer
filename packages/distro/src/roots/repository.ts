@@ -5,7 +5,10 @@ import type { GatewayJsonObject } from "@outer/gate/contracts/common"
 import type { TaskIdentityContext } from "@outer/gate/contracts/task"
 import type { TaskClosure } from "@outer/gate/contracts/task-authority"
 import { Context as EffectContext, Data, Effect, Layer, Option } from "effect"
-import { makeTaskAuthorityQuery } from "#outer/roots/authority-query-service"
+import {
+  makeTaskAuthorityQuery,
+  type RootUsageMetadata,
+} from "#outer/roots/authority-query-service"
 import { taskAuthorityRepositoryLayer } from "#outer/roots/authority-repository"
 
 export class RootRepositoryMissingTaskError extends Data.TaggedError(
@@ -53,6 +56,9 @@ export type OuterRootRepositoryApi = {
     Option.Option<{ readonly personId: string; readonly spaceId: string }>
   >
   readonly listRoots: () => RootRepositoryEffect<ReadonlyArray<TaskSnapshot>>
+  readonly listRootUsageMetadata: (
+    rootIds: ReadonlyArray<string>,
+  ) => RootRepositoryEffect<ReadonlyArray<RootUsageMetadata>>
   readonly getRootForIdentity: (input: {
     readonly rootId: string
     readonly identity: TaskIdentityContext
@@ -111,6 +117,11 @@ export const outerRootRepositoryLayer = Layer.effect(
       getRootForIdentity: (input) =>
         boundary("getRootForIdentity", queries.getRootForIdentity(input)),
       listRoots: () => boundary("listRoots", queries.listRoots()),
+      listRootUsageMetadata: (rootIds) =>
+        boundary(
+          "listRootUsageMetadata",
+          queries.listRootUsageMetadata(rootIds),
+        ),
       listRootsForIdentity: (input) =>
         boundary("listRootsForIdentity", queries.listRootsForIdentity(input)),
       listGoalRevisions: (rootId, taskId) =>

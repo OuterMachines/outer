@@ -44,6 +44,7 @@ import {
   type ZoomRange,
 } from "#internal/pinch-zoom/pinch-zoom"
 import { PreviewThreadBody } from "#components/document-preview/preview-thread-body"
+import { MessageSelectionQuoteMenu } from "#components/space-thread-pane/message-selection-quote"
 
 const OfficeDocumentPreview = lazy(
   () => import("#components/document-preview/office/office-preview"),
@@ -177,22 +178,51 @@ const isMarkdownName = (name: string) => /\.(md|markdown)$/iu.test(name)
 function DocumentBody({
   name,
   framed = false,
+  onQuote,
   children,
 }: {
   readonly name: string
   readonly framed?: boolean
+  readonly onQuote?: (text: string) => void
   readonly children: ReactNode
 }) {
   const [bodyRef, bodyEdges] = useScrollEdges<HTMLDivElement>()
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const attachBody = useCallback(
+    (element: HTMLDivElement | null) => {
+      setScroller(element)
+      return bodyRef(element)
+    },
+    [bodyRef],
+  )
+  const insideBody = useCallback(
+    (node: Node | null) =>
+      node !== null && scroller?.contains(node) === true ? name : undefined,
+    [scroller, name],
+  )
   return (
-    <div
-      ref={bodyRef}
-      {...stylex.props(s.body, framed && s.pdfBody, scrollEdgeFade(bodyEdges))}
-      tabIndex={0}
-      aria-label={`${name} content`}
-      data-outer-find-root=""
-    >
-      {children}
+    <div {...stylex.props(s.bodyStage)}>
+      <div
+        ref={attachBody}
+        {...stylex.props(
+          s.body,
+          framed && s.pdfBody,
+          scrollEdgeFade(bodyEdges),
+        )}
+        tabIndex={0}
+        aria-label={`${name} content`}
+        data-outer-find-root=""
+      >
+        {children}
+      </div>
+      {onQuote === undefined ? null : (
+        <MessageSelectionQuoteMenu
+          scroller={scroller}
+          label="Quote"
+          sourceOf={insideBody}
+          onQuote={(selected) => onQuote(selected.text)}
+        />
+      )}
     </div>
   )
 }
@@ -432,6 +462,7 @@ export function DocumentPreview({
   onClose,
   onDownload,
   onComment,
+  onQuote,
   origin,
 }: {
   readonly name: string
@@ -450,6 +481,7 @@ export function DocumentPreview({
   readonly onClose: () => void
   readonly onDownload?: () => void
   readonly onComment?: (comment: DocumentPreviewComment) => void
+  readonly onQuote?: (text: string) => void
   readonly origin?: HTMLElement
 }) {
   const title = useId()
@@ -557,6 +589,13 @@ export function DocumentPreview({
     video === undefined &&
     text !== undefined &&
     text.length > 0
+  const quoteInThread =
+    thread === undefined || onQuote === undefined
+      ? undefined
+      : (excerpt: string) => {
+          setThreadOpen(true)
+          onQuote(excerpt)
+        }
 
   return (
     <Dialog
@@ -766,7 +805,13 @@ export function DocumentPreview({
                 </Suspense>
               </DocumentBody>
             ) : (
-              <DocumentBody name={name} framed={pdfUrl !== undefined}>
+              <DocumentBody
+                name={name}
+                framed={pdfUrl !== undefined}
+                {...(pdfUrl === undefined && quoteInThread !== undefined
+                  ? { onQuote: quoteInThread }
+                  : {})}
+              >
                 {pdfUrl !== undefined &&
                 isSafePdfUrl(pdfUrl) &&
                 failedPdf !== pdfUrl ? (

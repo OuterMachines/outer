@@ -104,9 +104,10 @@ export const LeadHelloSchema = Schema.Struct({
     ),
   ),
   declinesHandOff: Schema.optionalKey(Schema.Boolean),
+  displaces: Schema.optionalKey(Schema.Boolean),
 }).annotate({
   identifier: "LeadHello",
-  description: `A computer's hello for one owner's feed: the lead protocols it speaks, which computer it is, whose feed, how far it holds that feed, as a revision with its term, the terms it holds below that one, newest first, at most ${LEAD_MAX_HELLO_TERMS}, so a lead whose history parted from the computer's finds the newest term both hold, and declinesHandOff when the computer it greets handed it the lead and it did not take every record up to the hand-off with its content, so that computer does not count the hello as the hand-off held and takes the lead back. Every later call on the connection is for that owner.`,
+  description: `A computer's hello for one owner's feed: the lead protocols it speaks, which computer it is, whose feed, how far it holds that feed, as a revision with its term, the terms it holds below that one, newest first, at most ${LEAD_MAX_HELLO_TERMS}, so a lead whose history parted from the computer's finds the newest term both hold, and declinesHandOff when the computer it greets handed it the lead and it did not take every record up to the hand-off with its content, so that computer does not count the hello as the hand-off held and takes the lead back, and displaces when the computer leads in a standing term that took the lead from the computer it greets, or from a term that one led, without a hand-off, so that computer stops leading and asks who leads. Every later call on the connection is for that owner.`,
 })
 export type LeadHello = Schema.Schema.Type<typeof LeadHelloSchema>
 

@@ -11,6 +11,7 @@ const glassSheenPressed =
   "linear-gradient(to bottom, light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 4%)), light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 0%)) 55%, light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 0%)))"
 const glassThumbSheen =
   "linear-gradient(to bottom, light-dark(rgb(255 255 255 / 0%), rgb(255 255 255 / 11%)), light-dark(rgb(255 255 255 / 0%), rgb(255 255 255 / 2%)) 70%, light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 2%)))"
+const glassSurface = `color-mix(in srgb, ${t.surfaceRaisedFallback} 84%, transparent)`
 const glassTint = `color-mix(in srgb, ${t.surfaceRaisedFallback} 50%, transparent)`
 const glassHairline = "light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 12%))"
 const glassHairlineHover =
@@ -110,10 +111,8 @@ export const styles = stylex.create({
       ":hover": glassHairlineHover,
       ":focus-within": glassHairlineActive,
     },
-    backgroundColor: glassTint,
+    backgroundColor: glassSurface,
     backgroundImage: glassSheen,
-    backdropFilter: "blur(20px) saturate(180%)",
-    WebkitBackdropFilter: "blur(20px) saturate(180%)",
     boxShadow: `${glassRims}, ${glassDrop}`,
   },
   glassChip: {

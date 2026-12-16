@@ -2,6 +2,7 @@ import {
   addressedSource,
   taskCommandAddressedKind,
 } from "#outer/task/core/addressed-command-kinds"
+import { handleHome } from "#outer/handles/home"
 import { ownerPrincipalRefsEqual } from "@outer/gate/contracts/owner-principal"
 import {
   taskAskCommandKind,
@@ -134,6 +135,13 @@ function admitAsk(input: {
             "Automatic placement needs the asking Gateway to confirm inherited handles. Update both computers and try again.",
         })
     }
+    const host = [...decisions.values()].some((digest) => digest !== null)
+      ? ((yield* handleHome(parent).pipe(
+          Effect.mapError(
+            (cause) => new AskRefused({ message: cause.message }),
+          ),
+        )) ?? input.sourceComputerId)
+      : input.sourceComputerId
     const admission: Types.Mutable<TaskGraphAdmissionInput> = {
       ...(ask.automatic === undefined
         ? {}
@@ -142,7 +150,7 @@ function admitAsk(input: {
             gatewayHandles: new Map(
               [...decisions].map(([key, digest]) => [
                 key,
-                { computerId: input.sourceComputerId, digest },
+                { computerId: host, digest },
               ]),
             ),
           }),

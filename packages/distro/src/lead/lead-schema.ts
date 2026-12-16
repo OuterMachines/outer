@@ -23,6 +23,8 @@ export const leadSettledRow = (columns: LeadFeedColumns) =>
 export const leadRecordTask = (columns: LeadFeedColumns) =>
   sql`json_extract(${sql.identifier(columns.entryJson.name)}, '$.item.record.body.task')`
 
+export const LEAD_FEED_SETTLED_ITEM_INDEX = "outer_lead_feed_settled_item_idx"
+
 export const outerLeadFeed = sqliteTable(
   "outer_lead_feed",
   {
@@ -83,7 +85,13 @@ export const outerLeadFeed = sqliteTable(
     index("outer_lead_feed_settled_idx")
       .on(table.owner, table.task, table.revision)
       .where(leadSettledRow(table)),
-    index("outer_lead_feed_settled_item_idx")
+    index("outer_lead_feed_rev_kind_idx").on(
+      table.owner,
+      table.revision,
+      table.kind,
+      table.itemId,
+    ),
+    index(LEAD_FEED_SETTLED_ITEM_INDEX)
       .on(table.owner, table.task, table.revision, table.itemId)
       .where(leadSettledRow(table)),
   ],

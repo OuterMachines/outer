@@ -334,10 +334,18 @@ export function answerPlaceFromPeer(input: {
                   "workspace_write"
               const outside = asked.permission === OUTSIDE_SANDBOX_PERMISSION
               if (asked.permission === "bash" || outside) {
-                const decided = yield* commandPermission({
-                  commands: asked.patterns,
-                  settings: resolved.settings,
-                })
+                const decided = yield* commandPermission(
+                  asked.scratch === undefined
+                    ? {
+                        commands: asked.patterns,
+                        settings: resolved.settings,
+                      }
+                    : {
+                        commands: asked.patterns,
+                        settings: resolved.settings,
+                        scratch: asked.scratch,
+                      },
+                )
                 if (decided.decision === "forbidden")
                   return {
                     allowed: false,

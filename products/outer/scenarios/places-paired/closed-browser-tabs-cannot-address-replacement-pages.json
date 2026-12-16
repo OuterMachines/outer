@@ -1,0 +1,948 @@
+{
+  "id": "closed-browser-tabs-cannot-address-replacement-pages",
+  "lane": "L2",
+  "budgetMs": 285000,
+  "prerequisites": [
+    "Two paired computers have a sandboxed Place in this Space. Both web switches start off."
+  ],
+  "artifacts": {
+    "suite": "places-paired",
+    "shows": "The Task can return to the new page on the second computer by tab ID, while its closed tab remains unavailable.",
+    "guards": "Closing the last browser tab reset the counter, so a later read with its ID showed a different page."
+  },
+  "requires": [
+    "harness",
+    "paired-space-id",
+    "paired-first-computer",
+    "paired-second-computer"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "bt-paired",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "users.me.spaces.executionSettings.get",
+          "input": {
+            "path": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/places",
+          "filter": {
+            "pointer": "/computer/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/placeId",
+        "expect": {
+          "equals": "local-computer-sandboxed"
+        },
+        "timeoutMs": 22500,
+        "retryStatuses": [404, 409, 503]
+      },
+      "assert": [
+        {
+          "pointer": "/0/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        }
+      ],
+      "retain": "/0/placeId"
+    },
+    {
+      "id": "bt-sandbox-allowed-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": [],
+            "computer": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-sandbox-allowed-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "full_access",
+            "commandRules": [],
+            "computer": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-first-web-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "computer": {
+              "$binding": "paired-first-computer"
+            },
+            "placeId": "local-computer-sandboxed",
+            "enabled": true,
+            "commandNetwork": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-second-web-on",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "computer": {
+              "$binding": "paired-second-computer"
+            },
+            "placeId": "local-computer-sandboxed",
+            "enabled": true,
+            "commandNetwork": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "bt-task",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "bt-task",
+                "goal": {
+                  "statement": "Read two sandbox pages in succession and check that the first tab stays closed. [bt]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "messageIncludes": ["[bt]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 55000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-first-seat",
+      "operation": "inspect",
+      "input": {
+        "taskId": {
+          "$binding": "bt-task"
+        }
+      },
+      "retain": "/attempt/attemptId",
+      "assert": [
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-open",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const page = await tools.browser.browser_open({ place: input.place, url: 'data:text/html,<title>Blue</title><p>island-4927</p>' }); store('first', page.tabId); return page.title }",
+              "input": {
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              },
+              "yield_time_ms": 30000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-open-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 50000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/2/parts/0/text",
+          "expect": {
+            "contains": "Blue"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-read-first",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-open-seen"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const page = await tools.browser.browser_snapshot({ place: input.place, tabId: load('first') }); return page.visibleText }",
+              "input": {
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              },
+              "yield_time_ms": 30000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-read-first-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 18000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/4/parts/0/text",
+          "expect": {
+            "contains": "island-4927"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-replace",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-read-first-seen"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { await tools.browser.browser_close({ place: input.place, tabId: load('first') }); const page = await tools.browser.browser_open({ place: input.place, url: 'data:text/html,<title>Green</title><p>forest-4914</p>' }); store('next', page.tabId); return page.title }",
+              "input": {
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              },
+              "yield_time_ms": 30000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-replace-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 36000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/6/parts/0/text",
+          "expect": {
+            "contains": "Green"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-old-reference",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-replace-seen"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { try { await tools.browser.browser_snapshot({ place: input.place, tabId: load('first') }) } catch (e) { return e.message } throw new Error('A closed tab still answers.') }",
+              "input": {
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-second-computer"
+                    }
+                  ]
+                }
+              },
+              "yield_time_ms": 30000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-old-reference-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 18000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "ended"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/8/parts/0/text",
+          "expect": {
+            "contains": "closed in its original Place"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-read-current",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-old-reference-seen"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { const page = await tools.browser.browser_snapshot({ tabId: load('next') }); if (page.tabId !== load('next') || page.tabId === load('first') || page.openTabs.length !== 1) throw new Error('Unexpected page identity.'); return page.visibleText }",
+              "input": {},
+              "yield_time_ms": 30000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-read-current-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/10/parts/0/text",
+          "expect": {
+            "contains": "forest-4914"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-close",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-read-current-seen"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return (await tools.browser.browser_close({ tabId: load('next') })).content[0].text }",
+              "input": {},
+              "yield_time_ms": 30000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-close-seen",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "status: completed"
+          }
+        },
+        {
+          "pointer": "/0/conversation/messages/12/parts/0/text",
+          "expect": {
+            "contains": "Closed tab-"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-settle",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-close-seen"
+        },
+        "actions": {
+          "$binding": "harness",
+          "pointer": "/outer/settle/actions"
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-after-settle",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "match": {
+          "$binding": "harness",
+          "pointer": "/turn"
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "bt-after-settle"
+        },
+        "actions": [
+          {
+            "say": "Done."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-settled",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "bt-task"
+        },
+        "timeoutMs": 20000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/attempt/placeId",
+          "expect": {
+            "equals": "local-computer-sandboxed"
+          }
+        },
+        {
+          "pointer": "/attempt/attemptId",
+          "expect": {
+            "equals": {
+              "$binding": "bt-first-seat"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-second-web-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "computer": {
+              "$binding": "paired-second-computer"
+            },
+            "placeId": "local-computer-sandboxed",
+            "enabled": false,
+            "commandNetwork": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-first-web-off",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_web_access",
+            "computer": {
+              "$binding": "paired-first-computer"
+            },
+            "placeId": "local-computer-sandboxed",
+            "enabled": false,
+            "commandNetwork": false
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-sandbox-restored-second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": [],
+            "computer": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "bt-sandbox-restored-first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "users.me.spaces.executionSettings.configure",
+        "input": {
+          "path": {
+            "spaceSlug": "scenarios"
+          },
+          "body": {
+            "kind": "configure_place_permissions",
+            "placeId": "local-computer-sandboxed",
+            "choice": "ask_for_approval",
+            "commandRules": [],
+            "computer": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        "select": "/status"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": 200
+          }
+        }
+      ]
+    }
+  ]
+}

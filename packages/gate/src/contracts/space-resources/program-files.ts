@@ -19,6 +19,18 @@ const target = {
   alias: TaskFolderNameSchema,
   path: FolderFileTargetSchema.fields.path,
 }
+export const ProgramJobFileSchema = Schema.Struct({
+  mode: Schema.optionalKey(Schema.Literals(["versioned", "volume"])),
+  ...target,
+})
+export const ProgramJobInputFileSchema = Schema.Struct({
+  ...ProgramJobFileSchema.fields,
+  revision: Schema.optionalKey(FolderReadFileSchema.fields.revision),
+})
+export const ProgramJobOutputFileSchema = Schema.Struct({
+  ...ProgramJobFileSchema.fields,
+  expected: Schema.optionalKey(FolderPublishFileSchema.fields.expected),
+})
 export const TASK_FILE_INLINE_BYTES = 12 * 1024
 export const TaskFileStageSchema = Schema.Struct({
   kind: Schema.Literal("folder_stage"),

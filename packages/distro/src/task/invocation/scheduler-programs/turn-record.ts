@@ -1,6 +1,7 @@
 import { personRef } from "@outer/gate/contracts/context-identity"
 import {
   TASK_SCHEMA_VERSION,
+  type AuthoredSubmission,
   type TaskOrigin,
 } from "@outer/gate/contracts/task"
 import type { StoredTask } from "#outer/task/persistence/task-attempts"
@@ -11,6 +12,12 @@ import { taskRows } from "#outer/execution-core/task-row-schema"
 import { taskSteeringCommandIdentityPreimage } from "@outer/invocation-kernel/scheduler/programs/wake-commands"
 import { Context, Effect, Layer, Option, type Types } from "effect"
 import type { TurnPlaced } from "#outer/execution-core/accept"
+import { latestAttemptOf } from "#outer/execution-core/rows"
+import {
+  clearTurnEndSettle,
+  isPreemptingTurnOrigin,
+  turnEndRequestOf,
+} from "#outer/execution-core/turn-end-requests"
 import { completeTaskDatabaseTool } from "#outer/execution-core/tool-result"
 import { afterSqliteTransactionCommit } from "#outer/database/sqlite-transaction"
 import { signalAddressed } from "#outer/task/core/addressed-command-kinds"
@@ -30,7 +37,10 @@ import {
   SchedulerLifecycleError,
   TaskSteeringRefusedError,
 } from "#outer/task/errors"
-import type { MessageInput } from "#outer/task/invocation/scheduler-contracts"
+import type {
+  ForwardedMessage,
+  MessageInput,
+} from "#outer/task/invocation/scheduler-contracts"
 import { recordValue } from "#outer/task/invocation/scheduler-internal/coerce"
 import { parentTaskIdOf } from "#outer/task/core/task-parent"
 import { TaskQueryService } from "#outer/task/queries/service"
@@ -207,6 +217,27 @@ const makeTurnRecordProgram = Effect.gen(function* () {
         : undefined
     })
 
+  const forwardedSubmissionsOf = (input: {
+    readonly actor: Option.Option<StoredTask>
+    readonly turns: ReadonlyArray<ForwardedMessage>
+  }) =>
+    Effect.gen(function* () {
+      const parts: Array<AuthoredSubmission["parts"][number]> = []
+      for (const turn of input.turns) {
+        const submission = yield* forwardedSubmissionOf({
+          actor: input.actor,
+          from: turn.from,
+        })
+        if (submission !== undefined && submission.parts.length > 0)
+          parts.push(...submission.parts)
+        else parts.push({ kind: "text", text: turn.text })
+      }
+      return {
+        kind: "prompt" as const,
+        parts,
+      } satisfies AuthoredSubmission
+    })
+
   const prepare = (input: MessageInput) =>
     Effect.gen(function* () {
       const guidance = input.guidance.trim()
@@ -216,14 +247,19 @@ const makeTurnRecordProgram = Effect.gen(function* () {
           module: "task.scheduler",
           cause: input,
         })
+      const forwardedNote = input.forwardedNote?.trim() || undefined
       const actor = yield* actorOf(input)
       const forwardedSubmission =
-        input.forwardedFrom === undefined || input.submission !== undefined
+        input.submission !== undefined
           ? undefined
-          : yield* forwardedSubmissionOf({
-              actor,
-              from: input.forwardedFrom,
-            })
+          : input.forwarded !== undefined && input.forwarded.length > 1
+            ? yield* forwardedSubmissionsOf({ actor, turns: input.forwarded })
+            : input.forwardedFrom === undefined
+              ? undefined
+              : yield* forwardedSubmissionOf({
+                  actor,
+                  from: input.forwardedFrom,
+                })
       const commandPreimage = {
         actorTaskId: input.actorTaskId,
         authorityRefs: input.authorityRefs ?? [],
@@ -240,6 +276,10 @@ const makeTurnRecordProgram = Effect.gen(function* () {
         Object.assign(commandPreimage, { delivered: input.delivered })
       if (input.forwardedFrom !== undefined)
         Object.assign(commandPreimage, { forwardedFrom: input.forwardedFrom })
+      if (input.forwarded !== undefined && input.forwarded.length > 1)
+        Object.assign(commandPreimage, { forwarded: input.forwarded })
+      if (forwardedNote !== undefined)
+        Object.assign(commandPreimage, { forwardedNote })
       if (input.origin !== undefined)
         Object.assign(commandPreimage, { origin: input.origin })
       if (input.submission !== undefined)
@@ -305,6 +345,10 @@ const makeTurnRecordProgram = Effect.gen(function* () {
             Object.assign(steering, { delivered: input.delivered })
           if (input.forwardedFrom !== undefined)
             Object.assign(steering, { forwardedFrom: input.forwardedFrom })
+          if (input.forwarded !== undefined && input.forwarded.length > 1)
+            Object.assign(steering, { forwarded: input.forwarded })
+          if (forwardedNote !== undefined)
+            Object.assign(steering, { forwardedNote })
           if (input.passesOnFiles === false)
             Object.assign(
               steering,
@@ -326,6 +370,69 @@ const makeTurnRecordProgram = Effect.gen(function* () {
           }
           if (input.steeredBy?.kind === "person")
             sent.metadata = { [TYPED_BY_PERSON_KEY]: true }
+          const resolvedOrigin = Option.isSome(asking)
+            ? ({
+                kind: "system",
+                personId: asking.value.identity.personId,
+                source: `ask:${input.asks}`,
+                occurredAt,
+              } as const)
+            : (input.origin ?? sent)
+          if (isPreemptingTurnOrigin(resolvedOrigin)) {
+            const targetTask = yield* taskQueries
+              .getStoredTask(input.taskId)
+              .pipe(
+                Effect.mapError(
+                  lifecycle(
+                    `Task ${input.taskId} could not be read for settle preemption.`,
+                  ),
+                ),
+              )
+            const targetCanSettle =
+              Option.isSome(targetTask) &&
+              !(
+                targetTask.value.standing === true &&
+                targetTask.value.declaration !== undefined
+              )
+            if (targetCanSettle) {
+              const checkAttemptId =
+                placed.handedTo ??
+                placed.followsUp ??
+                (yield* latestAttemptOf(input.taskId).pipe(
+                  Effect.provideService(SqliteGatewayDatabase, database),
+                  Effect.map((attempt) => attempt?.attemptId),
+                  Effect.mapError(
+                    lifecycle(
+                      `Task ${input.taskId}'s latest Attempt could not be read.`,
+                    ),
+                  ),
+                ))
+              if (checkAttemptId !== undefined) {
+                const pendingSettle = yield* turnEndRequestOf(
+                  checkAttemptId,
+                ).pipe(
+                  Effect.provideService(SqliteGatewayDatabase, database),
+                  Effect.map((request) => request?.settle === true),
+                  Effect.mapError(
+                    lifecycle(
+                      `The turn-end settle request of Task ${input.taskId} could not be read.`,
+                    ),
+                  ),
+                )
+                if (pendingSettle) {
+                  yield* clearTurnEndSettle(input.taskId).pipe(
+                    Effect.provideService(SqliteGatewayDatabase, database),
+                    Effect.mapError(
+                      lifecycle(
+                        `The turn-end settle request of Task ${input.taskId} could not be cleared.`,
+                      ),
+                    ),
+                  )
+                  Object.assign(steering, { cancelledSettle: true })
+                }
+              }
+            }
+          }
           if (input.keepsFiles !== undefined)
             yield* input.keepsFiles.pipe(
               Effect.mapError(
@@ -340,14 +447,7 @@ const makeTurnRecordProgram = Effect.gen(function* () {
               taskId: input.taskId,
               turnId,
               from,
-              origin: Option.isSome(asking)
-                ? {
-                    kind: "system",
-                    personId: asking.value.identity.personId,
-                    source: `ask:${input.asks}`,
-                    occurredAt,
-                  }
-                : (input.origin ?? sent),
+              origin: resolvedOrigin,
               submission: input.submission ??
                 forwardedSubmission ?? {
                   kind: "prompt",
@@ -392,7 +492,10 @@ const makeTurnRecordProgram = Effect.gen(function* () {
                 ),
               ),
             )
-          if (input.forwardedFrom === undefined)
+          if (
+            input.forwardedFrom === undefined ||
+            input.passesOnFiles !== false
+          )
             yield* completeTaskDatabaseTool(input.taskId).pipe(
               Effect.mapError(
                 lifecycle(

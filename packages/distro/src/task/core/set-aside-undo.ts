@@ -12,6 +12,7 @@ import {
   recordEntryValuePath,
   recordJsonValue,
   REFUSED_BY_ITS_STREAM,
+  TAKEN_AFTER_SET_ASIDE,
 } from "#outer/lead/records-schema"
 import { TaskHolders } from "#outer/lead/task-holders"
 import { forgetLastMessages } from "#outer/spaces/services/space-last-message"
@@ -26,6 +27,7 @@ import {
 } from "#outer/execution-core/task-row-fold"
 import { leadOwnerOfId } from "#outer/lead/lead-owner-of-id"
 import { answerKeptTurns } from "#outer/task/core/kept-turns"
+import { refoldReturnsOfSource } from "#outer/task/core/return-kinds"
 import { AttemptSchedulerService } from "#outer/task/invocation/scheduler-contracts"
 import { announceTaskCommit } from "#outer/task/persistence/task-commits"
 import {
@@ -181,6 +183,11 @@ export const undoSetAsideInCommit = (
       return Option.none<UndoneInCommit>()
     const taskId = row.recordRef
     const spaceId = row.scopeIdentityId
+    yield* refoldReturnsOfSource(
+      database,
+      { taskId, entryId: input.recordId },
+      input.reason === TAKEN_AFTER_SET_ASIDE,
+    )
     if (
       input.reason === "claim_not_current" &&
       taskTriggeredKind.recordSchemaVersions.includes(row.recordSchemaVersion)

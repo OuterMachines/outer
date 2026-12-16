@@ -1,6 +1,7 @@
 import type { ProcessorToolDefinition } from "@outer/processor"
 import type { ManagedMcpServerTool } from "@outer/gate/contracts/mcp"
 import { ProcessorToolInvocationRequestSchema } from "@outer/services/processor"
+import { RunnerJobResultSchema } from "@outer/services/sandbox/runner"
 import {
   type PublishedCallable,
   publishedCallableAnnotations,
@@ -34,6 +35,7 @@ import {
   Context as EffectContext,
   Layer,
   Option,
+  Predicate,
   Schema,
   type Types,
 } from "effect"
@@ -48,6 +50,13 @@ import type {
 
 const decodeMcpToolCallResult = Schema.decodeUnknownOption(
   McpProxyToolCallResultSchema,
+)
+const decodeGatewayToolJob = Schema.decodeUnknownOption(
+  Schema.Struct({
+    serverId: Schema.NonEmptyString,
+    toolName: Schema.NonEmptyString,
+    job: RunnerJobResultSchema,
+  }),
 )
 const decodeMcpToolArguments = Schema.decodeUnknownOption(
   ProcessorToolInvocationRequestSchema.fields.arguments,
@@ -398,16 +407,40 @@ function callThroughHost(input: {
     const invoked = reply.result.result
     if (!invoked.ok)
       return failedCall(call, invoked.error?.message ?? "MCP tool call failed.")
-    return Option.match(decodeMcpToolCallResult(invoked.data), {
-      onNone: () =>
-        failedCall(call, "The gateway returned an invalid MCP tool result."),
-      onSome: (result) =>
-        mcpToolCallToolResult({
-          serverId: call.serverId,
-          toolName: call.toolName,
-          result,
-        }),
+    const decoded = decodeMcpToolCallResult(invoked.data)
+    if (Option.isNone(decoded))
+      return failedCall(
+        call,
+        "The gateway returned an invalid MCP tool result.",
+      )
+    const output = mcpToolCallToolResult({
+      serverId: call.serverId,
+      toolName: call.toolName,
+      result: decoded.value,
     })
+    const publisher = callable.provenance.publisher
+    if (
+      publisher.kind !== "dynamic_source" ||
+      publisher.sourceKind !== "mcp_server" ||
+      !Predicate.hasProperty(invoked.data, "job")
+    )
+      return output
+    const receipt = Option.getOrUndefined(decodeGatewayToolJob(invoked.data))
+    if (
+      receipt?.serverId !== call.serverId ||
+      receipt.toolName !== call.toolName ||
+      reply.result.path !== callable.address ||
+      reply.result.toolCallId !== call.toolCallId ||
+      !receipt.job.ok ||
+      !("receiptId" in receipt.job) ||
+      receipt.job.state !== (output.isError ? "failed" : "completed") ||
+      receipt.job.toolResult !== undefined
+    )
+      return failedCall(
+        call,
+        "The gateway returned a receipt that does not match this tool call. Check work() before continuing.",
+      )
+    return { ...output, details: { ...output.details, job: receipt.job } }
   }
 }
 

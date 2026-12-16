@@ -5,7 +5,11 @@ import {
   type DictationStateResult,
 } from "@outer/gate"
 import { Effect, Schema, type Types } from "effect"
-import { transcriptionPlacement } from "#outer/apps/services/computer-transcription"
+import {
+  transcriptionBinding,
+  transcriptionProcessing,
+  transcriptionPlacement,
+} from "#outer/apps/services/computer-transcription"
 import { listActiveGatewayPluginRuntimeSourcesForUser } from "#outer/plugins/plugin-sources"
 import {
   type GatewayPluginRuntimeSource,
@@ -59,8 +63,7 @@ export function resolveSelectedDictation<
   readonly services: ReadonlyArray<Service>
 }): Service | null {
   const selected = selectedDictationService(input)
-  if (selected) return selected
-  if (input.state.selectionMode === "none") return null
+  if (input.state.selectionMode !== "auto") return selected
   return firstAvailableDictationService(input.services)
 }
 
@@ -71,23 +74,10 @@ export function dictationSelection<
   },
 >(state: DictationStateResult, services: ReadonlyArray<Service>) {
   const selected = resolveSelectedDictation({ state, services })
-  const chosen =
-    state.service === null || state.service === undefined
-      ? undefined
-      : services.find((service) => service.dictationServiceId === state.service)
-  const fellBack =
-    chosen !== undefined &&
-    selected !== null &&
-    selected.dictationServiceId !== chosen.dictationServiceId
   return {
     selectedDictationServiceId: selected?.dictationServiceId ?? null,
     selectionMode: state.selectionMode,
     services,
-    ...(fellBack
-      ? {
-          fallback: `${chosen.displayName} is unavailable${chosen.reason === undefined ? "" : `: ${chosen.reason}`}, so dictation uses ${selected.displayName} instead.`,
-        }
-      : {}),
   }
 }
 
@@ -123,6 +113,7 @@ const decodeServiceModels = Schema.decodeUnknownOption(
 
 function transcriptionAvailability(input: {
   readonly personId: string
+  readonly spaceId: string | undefined
   readonly source: GatewayPluginRuntimeSource
   readonly transcriptionServiceId: string
   readonly sources: ReadonlyArray<GatewayPluginRuntimeSource>
@@ -131,8 +122,8 @@ function transcriptionAvailability(input: {
     const read = {
       kind: "transcription" as const,
       personId: input.personId,
-      spaceId: yield* spaceIdOrMain(input.personId, null),
-      spaceSlug: yield* spaceSlugOrMain(input.personId, null),
+      spaceId: input.spaceId ?? (yield* spaceIdOrMain(input.personId, null)),
+      spaceSlug: yield* spaceSlugOrMain(input.personId, input.spaceId),
       id: input.transcriptionServiceId,
       sources: input.sources,
     }
@@ -149,11 +140,17 @@ function transcriptionAvailability(input: {
   })
 }
 
-export function listDictationServices(input: { readonly personId: string }) {
+export function listDictationServices(input: {
+  readonly personId: string
+  readonly catalog?: {
+    readonly spaceId: string
+    readonly sources: readonly GatewayPluginRuntimeSource[]
+  }
+}) {
   return Effect.gen(function* () {
-    const sources = yield* listActiveGatewayPluginRuntimeSourcesForUser(
-      input.personId,
-    )
+    const sources =
+      input.catalog?.sources ??
+      (yield* listActiveGatewayPluginRuntimeSourcesForUser(input.personId))
     const services = new Map<string, DictationServiceRecord>()
     for (const source of sources) {
       const pluginDisplayName = titleFromIdentifier(source.pluginId)
@@ -168,14 +165,23 @@ export function listDictationServices(input: { readonly personId: string }) {
         )
         const description = metadataString(record.description)
         const recordingFormat = decodeRecordingFormat(record.recordingFormat)
+        const binding = transcriptionServiceId
+          ? transcriptionBinding(sources, transcriptionServiceId)
+          : undefined
+        const processing =
+          binding && binding.source.pluginId === source.pluginId
+            ? transcriptionProcessing(binding.record)
+            : "unavailable"
         const placed = yield* transcriptionPlacement({
           personId: input.personId,
           pluginId: source.pluginId,
+          processing,
         })
         const availability: {
           readonly available: boolean
           readonly reason?: string | undefined
         } =
+          (processing === "file" && input.catalog !== undefined) ||
           placed.kind === "elsewhere"
             ? { available: true }
             : placed.kind === "nowhere"
@@ -183,6 +189,7 @@ export function listDictationServices(input: { readonly personId: string }) {
               : transcriptionServiceId
                 ? yield* transcriptionAvailability({
                     personId: input.personId,
+                    spaceId: input.catalog?.spaceId,
                     source,
                     transcriptionServiceId,
                     sources,

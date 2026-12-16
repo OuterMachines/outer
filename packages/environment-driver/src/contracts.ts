@@ -1261,6 +1261,10 @@ export const OperationSchemas = {
       description:
         "Another Gateway of the environment: with state cut or restored, only the pairing between the step's Gateway and this one is cut or restored, both ways, on the plain http relays, which refuse a connection whose computer proof names that pairing; every other pairing keeps its link.",
     }),
+    oneWay: Schema.optional(Schema.Literal(true)).annotate({
+      description:
+        "With from: cuts or restores only the step Gateway's own relays for that pairing, so a connection from the from Gateway to the step's Gateway is refused while the step's Gateway still reaches the from Gateway, as a link that carries one direction does.",
+    }),
     chaos: Schema.optional(Schema.NullOr(LinkChaosConfigSchema)).annotate({
       description:
         "Deterministic seeded fault, jitter, freeze, and PCT/random connection reordering rules applied on the chosen peer relays. Pass null or enabled: false to disable.",

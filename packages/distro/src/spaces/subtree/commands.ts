@@ -3907,6 +3907,10 @@ export const spaceSubtreeCommandServiceLayer = Layer.effect(
                   }
                   steering.forwardedFrom = input.request.forwardedFrom
                 }
+                if (input.request.forwarded !== undefined)
+                  steering.forwarded = input.request.forwarded
+                if (input.request.forwardedNote !== undefined)
+                  steering.forwardedNote = input.request.forwardedNote
               }
               const updated = yield* withDatabaseToolDecision({
                 taskId: target.task.taskId,

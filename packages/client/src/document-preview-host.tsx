@@ -179,6 +179,7 @@ export function DocumentPreviewHost({
   defaultThreadOpen,
   onClose,
   onComment,
+  onQuote,
   origin,
 }: {
   readonly attachment: SpaceThreadAttachment
@@ -188,6 +189,7 @@ export function DocumentPreviewHost({
   readonly defaultThreadOpen?: boolean
   readonly onClose: () => void
   readonly onComment?: (comment: DocumentPreviewComment) => void
+  readonly onQuote?: (text: string) => void
   readonly origin?: HTMLElement
 }) {
   const [storedFile, setStoredFile] = useState<LoadedStoredFile>()
@@ -457,6 +459,7 @@ export function DocumentPreviewHost({
         origin={origin}
         onDownload={onDownload}
         onComment={onComment}
+        onQuote={onQuote}
       />
       {stored !== undefined && downloads > saved ? (
         <StoredFileDownload

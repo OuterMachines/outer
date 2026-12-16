@@ -1,0 +1,1086 @@
+{
+  "id": "scheduled-child-cut-off-mid-tick-keeps-ticking",
+  "lane": "L2",
+  "budgetMs": 780000,
+  "prerequisites": [
+    "The paired configure unit and the prepare-space setup have completed; both Gateways use isolated roots and the same scripted model server"
+  ],
+  "artifacts": {
+    "suite": "paired-gateways-long",
+    "shows": "Three computers. A Task made by another Task on first ticks every 10 s there. First is cut off while a tick's Attempt runs and second takes over for good. After the grace second ends that Attempt as cut off, wakes the Task itself, told of the take-over, though it cannot tell the parent held by first, and the Task goes on ticking on second.",
+    "guards": "On 2026-12-16 second ended the cut-off Attempt but left waking the Task to its parent, which first held and second could not make wait. Second logged crash_parent_not_told, the Task stayed held by its crash, its next tick was queued and later ones dropped, and it ran no Attempt again."
+  },
+  "requires": [
+    "paired-space-id",
+    "paired-second-computer",
+    "harness",
+    "paired-first-computer"
+  ],
+  "setup": "paired-gateways/prepare-space",
+  "steps": [
+    {
+      "id": "tk-order-first",
+      "gateway": "first",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.order.set",
+        "input": {
+          "body": {
+            "order": [
+              {
+                "$binding": "paired-first-computer"
+              },
+              {
+                "$binding": "paired-second-computer"
+              }
+            ]
+          }
+        },
+        "select": "/data/lead/order"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-pairing-third",
+      "operation": "env.pair",
+      "input": {
+        "name": "third",
+        "timeoutMs": 120000
+      },
+      "retain": "/gateway",
+      "assert": [
+        {
+          "pointer": "/paired",
+          "expect": {
+            "equals": true
+          }
+        },
+        {
+          "pointer": "/gateway",
+          "expect": {
+            "equals": "third"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-third-computer",
+      "gateway": "third",
+      "operation": "api.get",
+      "input": {
+        "path": "/gateway/v1/computers/pair/info",
+        "select": "/data/data/computer/identity/computerId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-first-leads",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-second-follows",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-third-follows",
+      "gateway": "third",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-ticks-answered",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": "tk-tick-answer",
+            "match": {
+              "messageIncludes": ["Your trigger \"tk-tick\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Handled the tick."
+              }
+            ]
+          }
+        ]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-creator",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "tk-creator",
+            "space": {
+              "$binding": "paired-space-id"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "tk-creator",
+                "goal": {
+                  "statement": "Set up a schedule that ticks. [tk-setup]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": {
+                  "$concat": [
+                    "local-computer-sandboxed@",
+                    {
+                      "$binding": "paired-first-computer"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "tk-creator-request",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tk-creator"
+        },
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [tk-setup]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-create",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tk-creator-request"
+        },
+        "actions": [
+          {
+            "tool": {
+              "$binding": "harness",
+              "pointer": "/turn/toolName"
+            },
+            "input": {
+              "source": "export default async function main(input) { return tools.tasks.create(input) }",
+              "input": {
+                "nodes": [
+                  {
+                    "key": "tk-listener",
+                    "goal": {
+                      "statement": "Answer each tick of the schedule. [tk-listener]",
+                      "details": null
+                    },
+                    "executionSelection": {
+                      "$binding": "harness",
+                      "pointer": "/selection"
+                    },
+                    "place": {
+                      "$concat": [
+                        "local-computer-sandboxed@",
+                        {
+                          "$binding": "paired-first-computer"
+                        }
+                      ]
+                    },
+                    "standing": true,
+                    "triggers": [
+                      {
+                        "key": "tk-tick",
+                        "source": {
+                          "kind": "schedule",
+                          "schedule": {
+                            "kind": "interval",
+                            "anchorAt": "2026-01-01T00:00:00.000Z",
+                            "everyMs": 10000
+                          },
+                          "timezone": "UTC"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yield_time_ms": 15000
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-creator-told",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tk-creator"
+        },
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [tk-setup]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-creator-asks",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tk-creator-told"
+        },
+        "actions": [
+          {
+            "say": "Asked the person to allow the schedule."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-asked",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.authorizations",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tk-creator"
+              }
+            }
+          },
+          "select": "/data"
+        },
+        "pointer": "/pendingCount",
+        "expect": {
+          "equals": 1
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/items/0/requestId",
+      "assert": [
+        {
+          "pointer": "/items/0/kind",
+          "expect": {
+            "equals": "pending_approval"
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "tk-allow",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "internal.spaceThread.answerAsk",
+        "input": {
+          "body": {
+            "scope": {
+              "kind": "root",
+              "rootRef": {
+                "kind": "task",
+                "taskId": {
+                  "$binding": "tk-creator"
+                }
+              }
+            },
+            "interactionRequestId": {
+              "$binding": "tk-asked"
+            },
+            "response": {
+              "optionId": "approve"
+            }
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "tk-creator-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tk-creator"
+        },
+        "match": {
+          "messageIncludes": ["Set up a schedule that ticks. [tk-setup]"],
+          "toolName": {
+            "$binding": "harness",
+            "pointer": "/turn/toolName"
+          }
+        },
+        "timeoutMs": 25000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-creator-done",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tk-creator-woken"
+        },
+        "actions": [
+          {
+            "say": "The schedule is set."
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-listener",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/triggers/0/key",
+            "equals": "tk-tick"
+          }
+        },
+        "pointer": "/0/taskId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 20000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ],
+      "gateway": "first"
+    },
+    {
+      "id": "tk-ran-on-first",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tk-listener"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/place/host/computerId",
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-rules-off",
+      "operation": "model.rules",
+      "input": {
+        "rules": []
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-tick-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "tk-listener"
+        },
+        "match": {
+          "messageIncludes": ["Your trigger \"tk-tick\" fired"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        },
+        {
+          "pointer": "/0/gateway",
+          "expect": {
+            "equals": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-running-on-first",
+      "gateway": "first",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tk-listener"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "running"
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "running"
+        },
+        "timeoutMs": 30000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "running"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-cut-second",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "from": "second"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-cut-third",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "state": "cut",
+        "from": "third"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-rules-on",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": "tk-tick-answer",
+            "match": {
+              "messageIncludes": ["Your trigger \"tk-tick\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Handled the tick."
+              }
+            ]
+          },
+          {
+            "id": "tk-woken-answer",
+            "match": {
+              "messageIncludes": ["stopped answering while it ran this Attempt"]
+            },
+            "actions": [
+              {
+                "say": "Carried the cut-off tick on."
+              }
+            ]
+          }
+        ]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-second-takes-over",
+      "gateway": "second",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "computers.lead.takeOver",
+        "input": {
+          "body": {
+            "mode": "permanent"
+          }
+        },
+        "select": "/data/lead"
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/order/0",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-second-leads",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "leading"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-third-follows-second",
+      "gateway": "third",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "computers.pair.overview",
+          "select": "/data/leadConnection"
+        },
+        "pointer": "/lead",
+        "expect": {
+          "equals": {
+            "$binding": "paired-second-computer"
+          }
+        },
+        "timeoutMs": 120000,
+        "retryStatuses": [404, 409, 503],
+        "steadyForMs": 3000
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "following"
+          }
+        },
+        {
+          "pointer": "/lead",
+          "expect": {
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-cut-off-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tk-listener"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/condition",
+            "equals": "crashed"
+          }
+        },
+        "pointer": "/0/place/host/computerId",
+        "expect": {
+          "equals": {
+            "$binding": "paired-first-computer"
+          }
+        },
+        "timeoutMs": 150000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/place/host/computerId",
+          "expect": {
+            "equals": {
+              "$binding": "paired-first-computer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-woken-on-second",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tk-listener"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/place/host/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-woken-told",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "tk-listener"
+        },
+        "match": {
+          "messageIncludes": ["stopped answering while it ran this Attempt"]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-ticks-go-on",
+      "gateway": "second",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "tk-listener"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/place/host/computerId",
+            "equals": {
+              "$binding": "paired-second-computer"
+            }
+          }
+        },
+        "pointer": "/2/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 90000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "/0/status",
+      "assert": [
+        {
+          "pointer": "/2/status",
+          "expect": {
+            "equals": "completed"
+          }
+        },
+        {
+          "pointer": "/0/settlement/terminalOutcome/summary",
+          "expect": {
+            "equals": "Carried the cut-off tick on."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-held-answered",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "tk-tick-held"
+        },
+        "actions": [
+          {
+            "say": "Handled the tick."
+          }
+        ]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-restore-second",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "from": "second"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tk-restore-third",
+      "gateway": "first",
+      "operation": "env.link",
+      "input": {
+        "state": "restored",
+        "from": "third"
+      },
+      "retain": "/state",
+      "assert": [
+        {
+          "pointer": "/state",
+          "expect": {
+            "equals": "restored"
+          }
+        }
+      ]
+    }
+  ],
+  "freshEnvironment": true
+}

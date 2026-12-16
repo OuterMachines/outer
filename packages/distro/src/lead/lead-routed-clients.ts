@@ -59,7 +59,7 @@ import { LeadSettingsHere } from "#outer/lead/lead-ports"
 import { LeadReplica } from "#outer/lead/lead-replica"
 import { LeadError } from "#outer/lead/lead-service"
 import { outerLeadFeed } from "#outer/lead/lead-schema"
-import { outerRecords } from "#outer/lead/records-schema"
+import { outerRecords, recordIsPending } from "#outer/lead/records-schema"
 import { and, eq } from "drizzle-orm"
 
 const RECORDS_SENT_EVERY = Duration.millis(250)
@@ -476,7 +476,7 @@ export const routedLeadClientsLayer = Layer.effect(
                     and(
                       eq(outerRecords.owner, leadOwnerId(owner)),
                       eq(outerRecords.recordRef, subject),
-                      eq(outerRecords.state, "pending"),
+                      recordIsPending,
                     ),
                   )
                   .limit(1)

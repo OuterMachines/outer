@@ -214,6 +214,8 @@ export class ProgramEffects {
       if (prior.completed || prior.item.receiptId !== receiptId) continue
       if (prior.item.name === "cancel") {
         if (state === "canceled") prior.completed = true
+      } else if (prior.item.name === "wait" && value.timedOut === true) {
+        this.refused(id)
       } else if (state === "failed" && value.exitCode !== undefined) {
         if (prior.item.name === "run") prior.completed = true
         else this.refused(id)

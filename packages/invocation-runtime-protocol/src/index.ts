@@ -796,6 +796,7 @@ const RunnerMcpToolDefinitionSchema = Schema.Struct({
   inputSchema: UnknownRecord,
   folderBindingRequired: Schema.optional(Schema.Boolean),
   runsInPlace: Schema.optional(Schema.Literal(true)),
+  returnsJob: Schema.optional(Schema.Literal(true)),
 })
 
 const RunnerMcpResourceDefinitionSchema = Schema.Struct({

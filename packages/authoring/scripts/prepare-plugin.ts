@@ -113,7 +113,10 @@ import { presentationContentAddress } from "@outer/services/presentation"
 import { HarnessToolCapabilityManifestSchema } from "@outer/services/processor"
 import { SetupPermissionsDeclarationSchema } from "@outer/gate/contracts/processor-setup"
 import { PlaceTargetSchema } from "@outer/gate/contracts/place"
-import { ManagedMcpServerToolSchema } from "@outer/gate/contracts/mcp"
+import {
+  ManagedMcpToolDescriptorSchema,
+  ServiceExecutionPolicySchema,
+} from "@outer/gate/contracts/space-resources"
 import { pluginRuntimeEntrypointSource } from "../src/plugin-runtime-entrypoint-source.js"
 import {
   inventoryPreparedSkillDirectory,
@@ -984,7 +987,7 @@ function managedMcpServerTargetEntries(provide: PreparationRecord) {
 function validateManagedMcpServerTools(provide: PreparationRecord) {
   if (provide.tools === undefined || provide.transport === "in_gateway") return
   const decoded = Schema.decodeUnknownResult(
-    Schema.Array(ManagedMcpServerToolSchema),
+    Schema.Array(ManagedMcpToolDescriptorSchema),
     { onExcessProperty: "error" },
   )(provide.tools)
   if (Result.isFailure(decoded))
@@ -992,6 +995,39 @@ function validateManagedMcpServerTools(provide: PreparationRecord) {
       `MCP server "${preparationText(provide.serverId)}" declares tools that are not MCP tool definitions.`,
       { cause: decoded.failure },
     )
+  for (const tool of decoded.success) {
+    const policy = tool.execution
+    if (!policy) continue
+    if (
+      ((policy.mode === "hosted" || policy.mode === "current") &&
+        ((policy.mode === "hosted") !== (provide.runs === "gateway") ||
+          provide.transport !== "stdio" ||
+          provide.handles ||
+          provide.appPlace)) ||
+      (policy.mode === "pinned" &&
+        ((provide.handles && provide.appPlace) ||
+          (!provide.handles &&
+            !provide.appPlace &&
+            (provide.transport !== "stdio" ||
+              !Array.isArray(provide.needs) ||
+              provide.needs.length === 0)))) ||
+      (policy.mode === "distributed" &&
+        (provide.transport !== "stdio" ||
+          provide.handles ||
+          provide.appPlace ||
+          provide.serves ||
+          !provide.targets ||
+          provide.runsIn ||
+          (Array.isArray(provide.needs) && provide.needs.length > 0) ||
+          provide.screenLook ||
+          provide.passwords ||
+          provide.toolsFrom ||
+          tool.web))
+    )
+      throw new Error(
+        `MCP tool ${tool.name} cannot use its declared execution mode with this server.`,
+      )
+  }
 }
 
 function managedAppIdFromRecord(record: PreparationRecord): string {
@@ -2559,6 +2595,14 @@ export function providerCapabilitiesMetadata(
       return []
     }
     const next = providerCapabilityMetadata(provide)
+    if (
+      (provide.type === "image_service" ||
+        provide.type === "transcription_service") &&
+      provide.execution !== undefined
+    )
+      Schema.decodeUnknownSync(ServiceExecutionPolicySchema, {
+        onExcessProperty: "error",
+      })(provide.execution)
     if (provide.type === "managed_mcp_server") {
       validateManagedMcpServerSetup(provide)
       validateManagedMcpServerTools(provide)

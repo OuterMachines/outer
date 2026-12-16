@@ -17,10 +17,10 @@ import {
   and,
   eq,
   gt,
+  inArray,
   isNotNull,
   isNull,
   lt,
-  lte,
   ne,
   or,
   type SQL,
@@ -262,45 +262,26 @@ function rateCostMicros(input: {
   )
 }
 
-function pushUnique(values: string[], value: string) {
-  if (!values.includes(value)) values.push(value)
+const RATE_MODEL_BATCH_SIZE = 200
+
+function rateBucketKey(
+  providerId: string,
+  modelId: string,
+  amountDimension: PricingAmountDimension,
+) {
+  return `${providerId}\u0000${modelId}\u0000${amountDimension}`
 }
 
-function ratePrecedence(input: {
-  readonly providerId: string
-  readonly modelId: string
-  readonly amountDimension: PricingAmountDimension
-  readonly rate: PricingRateRowType
-}) {
-  if (
-    input.rate.providerId === input.providerId &&
-    input.rate.modelId === input.modelId &&
-    input.rate.amountDimension === input.amountDimension
-  ) {
-    return 0
-  }
-  if (
-    input.rate.providerId === input.providerId &&
-    input.rate.modelId === input.modelId &&
-    input.rate.amountDimension === "tokens"
-  ) {
-    return 1
-  }
-  if (
-    input.rate.providerId === input.providerId &&
-    input.rate.modelId === "*" &&
-    input.rate.amountDimension === input.amountDimension
-  ) {
-    return 2
-  }
-  if (
-    input.rate.providerId === "*" &&
-    input.rate.modelId === "*" &&
-    input.rate.amountDimension === input.amountDimension
-  ) {
-    return 3
-  }
-  return 99
+function comparePricingRates(
+  left: PricingRateRowType,
+  right: PricingRateRowType,
+) {
+  return (
+    (right.minimumInputTokens ?? 0) - (left.minimumInputTokens ?? 0) ||
+    right.effectiveFrom.localeCompare(left.effectiveFrom) ||
+    right.createdAt.localeCompare(left.createdAt) ||
+    left.rateId.localeCompare(right.rateId)
+  )
 }
 
 function validateEffectiveWindow(rate: PricingRateRowType) {
@@ -549,150 +530,174 @@ export function seedResourcePricingRates(input: {
   })
 }
 
-/** Finds the rate effective at debit time using the accepted provider/model precedence. */
-function findEffectivePricingRate(input: {
+type PricingRateIndex = ReadonlyMap<string, ReadonlyArray<PricingRateRowType>>
+
+function loadPricingRateIndex(input: {
   readonly db: PricingDb
+  readonly modelsByProvider: ReadonlyMap<string, ReadonlySet<string>>
+}) {
+  return Effect.gen(function* () {
+    const buckets = new Map<string, Array<PricingRateRowType>>()
+    for (const [providerId, modelSet] of input.modelsByProvider) {
+      const models = [...modelSet]
+      for (let at = 0; at < models.length; at += RATE_MODEL_BATCH_SIZE) {
+        const rows = yield* input.db
+          .select()
+          .from(outerResourcePricingRates)
+          .where(
+            and(
+              eq(outerResourcePricingRates.providerId, providerId),
+              inArray(
+                outerResourcePricingRates.modelId,
+                models.slice(at, at + RATE_MODEL_BATCH_SIZE),
+              ),
+            ),
+          )
+          .all()
+        for (const row of rows) {
+          const rate = yield* pricingRateFromRow(row)
+          const key = rateBucketKey(
+            rate.providerId,
+            rate.modelId,
+            rate.amountDimension,
+          )
+          const bucket = buckets.get(key)
+          if (bucket === undefined) buckets.set(key, [rate])
+          else bucket.push(rate)
+        }
+      }
+    }
+    for (const bucket of buckets.values()) bucket.sort(comparePricingRates)
+    return buckets satisfies PricingRateIndex
+  })
+}
+
+function firstActiveRate(
+  rates: ReadonlyArray<PricingRateRowType> | undefined,
+  occurredAt: string,
+  inputTokens: number,
+): PricingRateRowType | null {
+  if (rates === undefined) return null
+  for (const rate of rates) {
+    if (rate.effectiveFrom > occurredAt) continue
+    if (rate.effectiveUntil !== undefined && rate.effectiveUntil <= occurredAt)
+      continue
+    if (
+      rate.minimumInputTokens !== undefined &&
+      rate.minimumInputTokens > inputTokens
+    )
+      continue
+    return rate
+  }
+  return null
+}
+
+function findEffectivePricingRateFromIndex(input: {
+  readonly index: PricingRateIndex
   readonly providerId: string
   readonly modelId: string
   readonly amountDimension: PricingAmountDimension
   readonly occurredAt: string
   readonly inputTokens: number
-}) {
-  return Effect.gen(function* () {
-    const rows = yield* input.db
-      .select()
-      .from(outerResourcePricingRates)
-      .where(
-        and(
-          or(
-            and(
-              eq(outerResourcePricingRates.providerId, input.providerId),
-              eq(outerResourcePricingRates.modelId, input.modelId),
-              or(
-                eq(
-                  outerResourcePricingRates.amountDimension,
-                  input.amountDimension,
-                ),
-                eq(outerResourcePricingRates.amountDimension, "tokens"),
-              ),
-            ),
-            and(
-              eq(outerResourcePricingRates.providerId, input.providerId),
-              eq(outerResourcePricingRates.modelId, "*"),
-              eq(
-                outerResourcePricingRates.amountDimension,
-                input.amountDimension,
-              ),
-            ),
-            and(
-              eq(outerResourcePricingRates.providerId, "*"),
-              eq(outerResourcePricingRates.modelId, "*"),
-              eq(
-                outerResourcePricingRates.amountDimension,
-                input.amountDimension,
-              ),
-            ),
-          ),
-          lte(outerResourcePricingRates.effectiveFrom, input.occurredAt),
-          or(
-            isNull(outerResourcePricingRates.effectiveUntil),
-            gt(outerResourcePricingRates.effectiveUntil, input.occurredAt),
-          ),
-          or(
-            isNull(outerResourcePricingRates.minimumInputTokens),
-            lte(
-              outerResourcePricingRates.minimumInputTokens,
-              input.inputTokens,
-            ),
-          ),
-        ),
-      )
-      .all()
-    const rates = yield* Effect.forEach(rows, pricingRateFromRow)
-    return (
-      [...rates]
-        .sort((left, right) => {
-          const leftPrecedence = ratePrecedence({ ...input, rate: left })
-          const rightPrecedence = ratePrecedence({ ...input, rate: right })
-          return (
-            leftPrecedence - rightPrecedence ||
-            (right.minimumInputTokens ?? 0) - (left.minimumInputTokens ?? 0) ||
-            right.effectiveFrom.localeCompare(left.effectiveFrom) ||
-            right.createdAt.localeCompare(left.createdAt) ||
-            left.rateId.localeCompare(right.rateId)
-          )
-        })
-        .at(0) ?? null
+}): PricingRateRowType | null {
+  const exact = firstActiveRate(
+    input.index.get(
+      rateBucketKey(input.providerId, input.modelId, input.amountDimension),
+    ),
+    input.occurredAt,
+    input.inputTokens,
+  )
+  if (exact !== null) return exact
+  if (input.amountDimension !== "tokens") {
+    const combined = firstActiveRate(
+      input.index.get(rateBucketKey(input.providerId, input.modelId, "tokens")),
+      input.occurredAt,
+      input.inputTokens,
     )
-  })
+    if (combined !== null) return combined
+  }
+  if (input.modelId !== "*") {
+    const providerWide = firstActiveRate(
+      input.index.get(
+        rateBucketKey(input.providerId, "*", input.amountDimension),
+      ),
+      input.occurredAt,
+      input.inputTokens,
+    )
+    if (providerWide !== null) return providerWide
+  }
+  if (input.providerId !== "*" || input.modelId !== "*") {
+    return firstActiveRate(
+      input.index.get(rateBucketKey("*", "*", input.amountDimension)),
+      input.occurredAt,
+      input.inputTokens,
+    )
+  }
+  return null
 }
 
 type DebitRates = ReadonlyArray<ResourceMeterDebitRateType>
 
 function debitRatesFor(input: {
-  readonly db: PricingDb
+  readonly index: PricingRateIndex
   readonly debit: ResourceMeterDebitType
   readonly dimensions: ReturnType<typeof pricedDimensions>
   readonly candidate: PricingCandidate
 }) {
-  return Effect.gen(function* () {
-    const rates: Array<ResourceMeterDebitRateType> = []
-    for (const dimension of input.dimensions) {
-      const lookup = {
-        db: input.db,
-        providerId: input.candidate.providerId,
-        modelId: input.candidate.modelId,
-        occurredAt: input.debit.occurredAt,
-        inputTokens: input.debit.amount.inputTokens ?? 0,
-      }
-      const own = yield* findEffectivePricingRate({
-        ...lookup,
-        amountDimension: dimension.amountDimension,
-      })
-      const derivedFrom = own
-        ? undefined
-        : derivedRateDimension(dimension.amountDimension)
-      const rate =
-        own ??
-        (derivedFrom === undefined
-          ? null
-          : yield* findEffectivePricingRate({
-              ...lookup,
-              amountDimension: derivedFrom,
-            }))
-      if (!rate)
-        return { priced: false, dimension: dimension.amountDimension } as const
-      const debitRate = {
-        rateId: rate.rateId,
-        rateVersion: rate.rateVersion,
-        effectiveFrom: rate.effectiveFrom,
-        providerId: rate.providerId,
-        modelId: rate.modelId,
-        amountDimension: dimension.amountDimension,
-        tokenClass: rate.tokenClass,
-        source: rate.source,
-        pricingBasis: rate.pricingBasis,
-        unitPriceMicros: rate.unitPriceMicros,
-        amount: dimension.amount,
-        usdMicros: rateCostMicros({ amount: dimension.amount, rate }),
-      }
-      if (rate.sourceRef)
-        Object.assign(debitRate, { sourceRef: rate.sourceRef })
-      if (rate.minimumInputTokens !== undefined) {
-        Object.assign(debitRate, {
-          minimumInputTokens: rate.minimumInputTokens,
-        })
-      }
-      if (derivedFrom !== undefined) Object.assign(debitRate, { derivedFrom })
-      if (input.candidate.modelMatch !== undefined)
-        Object.assign(debitRate, { modelMatch: input.candidate.modelMatch })
-      rates.push(debitRate)
+  const rates: Array<ResourceMeterDebitRateType> = []
+  for (const dimension of input.dimensions) {
+    const lookup = {
+      index: input.index,
+      providerId: input.candidate.providerId,
+      modelId: input.candidate.modelId,
+      occurredAt: input.debit.occurredAt,
+      inputTokens: input.debit.amount.inputTokens ?? 0,
     }
-    return { priced: true, rates } as const
-  })
+    const own = findEffectivePricingRateFromIndex({
+      ...lookup,
+      amountDimension: dimension.amountDimension,
+    })
+    const derivedFrom = own
+      ? undefined
+      : derivedRateDimension(dimension.amountDimension)
+    const rate =
+      own ??
+      (derivedFrom === undefined
+        ? null
+        : findEffectivePricingRateFromIndex({
+            ...lookup,
+            amountDimension: derivedFrom,
+          }))
+    if (!rate)
+      return { priced: false, dimension: dimension.amountDimension } as const
+    const debitRate = {
+      rateId: rate.rateId,
+      rateVersion: rate.rateVersion,
+      effectiveFrom: rate.effectiveFrom,
+      providerId: rate.providerId,
+      modelId: rate.modelId,
+      amountDimension: dimension.amountDimension,
+      tokenClass: rate.tokenClass,
+      source: rate.source,
+      pricingBasis: rate.pricingBasis,
+      unitPriceMicros: rate.unitPriceMicros,
+      amount: dimension.amount,
+      usdMicros: rateCostMicros({ amount: dimension.amount, rate }),
+    }
+    if (rate.sourceRef) Object.assign(debitRate, { sourceRef: rate.sourceRef })
+    if (rate.minimumInputTokens !== undefined) {
+      Object.assign(debitRate, {
+        minimumInputTokens: rate.minimumInputTokens,
+      })
+    }
+    if (derivedFrom !== undefined) Object.assign(debitRate, { derivedFrom })
+    if (input.candidate.modelMatch !== undefined)
+      Object.assign(debitRate, { modelMatch: input.candidate.modelMatch })
+    rates.push(debitRate)
+  }
+  return { priced: true, rates } as const
 }
 
-/** Computes the USD-micros rollup projection for persisted resource debits. */
 export function costResourceMeterDebits(input: {
   readonly db: PricingDb
   readonly debits: ReadonlyArray<ResourceMeterDebitType>
@@ -704,24 +709,61 @@ export function costResourceMeterDebits(input: {
     const pricedDebitIds: string[] = []
     const unpricedDebitIds: string[] = []
     const rateIds: string[] = []
+    const seenPriced = new Set<string>()
+    const seenUnpriced = new Set<string>()
+    const seenRateIds = new Set<string>()
     const pricedDebits: ResourceMeterPricedDebitType[] = []
     const unpricedDebits: ResourceMeterUnpricedDebitType[] = []
 
+    const prepared = input.debits.flatMap((debit) => {
+      const dimensions = pricedDimensions(debit.amount)
+      if (dimensions.length === 0) return []
+      const named = debitPricingIdentity(debit)
+      const providerId = named.priceProviderId
+      const candidates =
+        providerId === undefined ? [] : pricingCandidates(named, providerId)
+      return [{ debit, dimensions, named, providerId, candidates }]
+    })
+
+    const modelsByProvider = new Map<string, Set<string>>()
+    const addModel = (providerId: string, modelId: string) => {
+      let models = modelsByProvider.get(providerId)
+      if (models === undefined) {
+        models = new Set<string>()
+        modelsByProvider.set(providerId, models)
+      }
+      models.add(modelId)
+    }
+    for (const entry of prepared) {
+      for (const candidate of entry.candidates) {
+        addModel(candidate.providerId, candidate.modelId)
+        addModel(candidate.providerId, "*")
+        addModel("*", "*")
+      }
+    }
+    const index =
+      modelsByProvider.size === 0
+        ? new Map<string, ReadonlyArray<PricingRateRowType>>()
+        : yield* loadPricingRateIndex({ db: input.db, modelsByProvider })
+
     const recordUnpriced = (entry: ResourceMeterUnpricedDebitType) => {
-      if (unpricedDebitIds.includes(entry.debitId)) return
+      if (seenUnpriced.has(entry.debitId)) return
+      seenUnpriced.add(entry.debitId)
       unpricedDebitIds.push(entry.debitId)
       unpricedDebits.push(entry)
     }
 
-    for (const debit of input.debits) {
-      const dimensions = pricedDimensions(debit.amount)
-      if (dimensions.length === 0) continue
-      const named = debitPricingIdentity(debit)
+    for (const {
+      debit,
+      dimensions,
+      named,
+      providerId,
+      candidates,
+    } of prepared) {
       const routeModel =
         named.routeModelId === undefined
           ? {}
           : { routeModelId: named.routeModelId }
-      const providerId = named.priceProviderId
       if (providerId === undefined) {
         recordUnpriced({
           debitId: debit.debitId,
@@ -735,9 +777,9 @@ export function costResourceMeterDebits(input: {
         | { readonly candidate: PricingCandidate; readonly rates: DebitRates }
         | undefined
       let missedDimension: PricingAmountDimension | undefined
-      for (const candidate of pricingCandidates(named, providerId)) {
-        const attempt = yield* debitRatesFor({
-          db: input.db,
+      for (const candidate of candidates) {
+        const attempt = debitRatesFor({
+          index,
           debit,
           dimensions,
           candidate,
@@ -767,7 +809,8 @@ export function costResourceMeterDebits(input: {
         recordUnpriced(unpriced)
         continue
       }
-      if (pricedDebitIds.includes(debit.debitId)) continue
+      if (seenPriced.has(debit.debitId)) continue
+      seenPriced.add(debit.debitId)
       const debitUsdMicros = priced.rates.reduce(
         (total, rate) => total + rate.usdMicros,
         0,
@@ -791,7 +834,10 @@ export function costResourceMeterDebits(input: {
         Object.assign(entry, { servedModelId: named.servedModelId })
       pricedDebits.push(entry)
       for (const rate of priced.rates) {
-        pushUnique(rateIds, rate.rateId)
+        if (!seenRateIds.has(rate.rateId)) {
+          seenRateIds.add(rate.rateId)
+          rateIds.push(rate.rateId)
+        }
       }
     }
 

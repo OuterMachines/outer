@@ -10,6 +10,7 @@ import {
   hadGatewayAttachment,
   liveGatewayHandlesOfTask,
 } from "#outer/handles/store"
+import { confirmGatewayRoute } from "#outer/handles/peer"
 import { TaskHolders } from "#outer/lead/task-holders"
 import { resourceRevision } from "#outer/spaces/resource-seat"
 import { parentTaskIdOf } from "#outer/task/core/task-parent"
@@ -82,11 +83,9 @@ export function childGatewayHandles(task: TaskView) {
     const owner = metadata?.childGatewayComputerId
     const digest = metadata?.childGatewayHandleDigest
     if (owner === undefined && digest === undefined) return "ready" as const
-    if (
-      typeof digest !== "string" ||
-      owner !== (yield* (yield* TaskHolders).computer)
-    )
-      return null
+    if (typeof digest !== "string" || typeof owner !== "string") return null
+    if (owner !== (yield* (yield* TaskHolders).computer))
+      return yield* confirmGatewayRoute(task, owner, digest)
     if (
       task.attempts.some(
         (attempt) =>
@@ -107,10 +106,7 @@ export function childGatewayHandles(task: TaskView) {
       parent.value.identity.personId !== task.identity.personId
     )
       return null
-    if (
-      parent.value.settlement?.lifecycle === "terminal" ||
-      parent.value.status === "done"
-    )
+    if (parent.value.settlement?.lifecycle === "terminal")
       return {
         kind: "refused" as const,
         refusal:

@@ -56,7 +56,7 @@ import {
   boundedToolTargetSummary,
   TOOL_TARGET_SUMMARY_KEYS,
 } from "#outer/conversation/tool-call-record"
-import { turnText } from "#outer/conversation/turn-text"
+import { turnDisplayText } from "#outer/conversation/turn-text"
 import type {
   ConversationItem,
   ConversationReaderApi,
@@ -818,7 +818,7 @@ function rootEntries(input: {
           direction: "received",
           messageId: turn.turnId,
           sentAt: turn.appendedAt,
-          text: turnText(turn.submission).slice(0, MESSAGE_PREVIEW_CHARACTERS),
+          text: turnDisplayText(turn).slice(0, MESSAGE_PREVIEW_CHARACTERS),
         }
         const reactions = reactionsByMessage.get(turn.turnId)
         if (reactions !== undefined && reactions.length > 0)

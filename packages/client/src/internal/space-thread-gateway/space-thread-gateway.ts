@@ -1878,6 +1878,11 @@ function projectSpaceThreadActivity(input: {
                   spaces: input.spaces,
                   lookup: input.lookup,
                 }),
+                forwardedNote: forwardedTurnNote({
+                  metadata: turn.metadata,
+                  spaces: input.spaces,
+                  lookup: input.lookup,
+                }),
                 seen: thread?.seenTurns,
                 deliveries: thread?.deliveries,
                 previews: input.previews,
@@ -1885,19 +1890,25 @@ function projectSpaceThreadActivity(input: {
                 reactions: thread?.reactions,
               }),
             ),
-          ...(thread?.continuedTurns ?? []).flatMap(({ from, ...turn }) =>
-            threadTurn({
-              ...turn,
-              writer: turnWriter({
-                from,
-                spaces: input.spaces,
-                lookup: input.lookup,
+          ...(thread?.continuedTurns ?? []).flatMap(
+            ({ from, metadata, ...turn }) =>
+              threadTurn({
+                ...turn,
+                writer: turnWriter({
+                  from,
+                  spaces: input.spaces,
+                  lookup: input.lookup,
+                }),
+                forwardedNote: forwardedTurnNote({
+                  metadata,
+                  spaces: input.spaces,
+                  lookup: input.lookup,
+                }),
+                seen: thread?.seenTurns,
+                previews: input.previews,
+                dimensions: input.dimensions,
+                reactions: thread?.reactions,
               }),
-              seen: thread?.seenTurns,
-              previews: input.previews,
-              dimensions: input.dimensions,
-              reactions: thread?.reactions,
-            }),
           ),
         ],
         elapsed,
@@ -2030,6 +2041,7 @@ type SpaceTaskThread = {
     readonly sentAt: string
     readonly fromPerson: boolean
     readonly from: TaskTurn["origin"]["from"]
+    readonly metadata?: TaskTurn["metadata"]
   }>
   readonly ownTurns: ReadonlyArray<TaskTurn>
   readonly deliveries?: ReadonlyMap<
@@ -2057,12 +2069,42 @@ const decodeForwardedTurn = Schema.decodeUnknownOption(
   Schema.Struct({
     steering: Schema.Struct({
       forwardedFrom: Schema.Struct({ turnId: Schema.NonEmptyString }),
+      forwardedNote: Schema.optional(Schema.NonEmptyString),
+      actorTaskId: Schema.optional(Schema.NonEmptyString),
     }),
   }),
 )
 
 const forwardedTurn = (turn: Pick<TaskTurn, "metadata">) =>
   Option.isSome(decodeForwardedTurn(turn.metadata))
+
+const forwardedTurnNote = (input: {
+  readonly metadata: TaskTurn["metadata"]
+  readonly spaces: ReadonlyArray<SpaceSummary>
+  readonly lookup: SpaceThreadTaskLookup | undefined
+}) =>
+  Option.match(decodeForwardedTurn(input.metadata), {
+    onNone: () => undefined,
+    onSome: ({ steering }) => {
+      const text = steering.forwardedNote?.trim()
+      if (text === undefined || text.length === 0) return undefined
+      const actorTaskId = steering.actorTaskId
+      const conversationSpace =
+        actorTaskId === undefined
+          ? undefined
+          : input.spaces.find((space) => space.activeThreadId === actorTaskId)
+      const author =
+        conversationSpace !== undefined
+          ? spaceThreadName(conversationSpace)
+          : actorTaskId === undefined
+            ? undefined
+            : clippedTitle(input.lookup?.(actorTaskId)?.read.task.title)
+      return {
+        text,
+        ...(author === undefined ? {} : { author }),
+      }
+    },
+  })
 
 const deliveredByPerson = (turn: Pick<TaskTurn, "origin">) =>
   (turn.origin.from.kind === "person" || turn.origin.from.kind === "channel") &&
@@ -2081,6 +2123,10 @@ const threadTurn = (input: {
   readonly sentAt: string
   readonly fromPerson: boolean
   readonly writer: string | undefined
+  readonly forwardedNote?: {
+    readonly text: string
+    readonly author?: string
+  }
   readonly seen: ReadonlyMap<string, string | undefined> | undefined
   readonly deliveries?: SpaceTaskThread["deliveries"]
   readonly previews: ReadonlyMap<string, string> | undefined
@@ -2107,6 +2153,8 @@ const threadTurn = (input: {
   }
   if (!input.fromPerson && input.writer !== undefined)
     turn.writer = input.writer
+  if (input.forwardedNote !== undefined)
+    turn.forwardedNote = input.forwardedNote
   const reacted = threadTargetReactions(
     input.turnId,
     attachments,
@@ -2281,8 +2329,14 @@ const threadOf = (
         turnId: item.turnId,
         submission: item.turn.submission,
         sentAt: item.turn.appendedAt,
-        fromPerson: item.person !== undefined || deliveredByPerson(item.turn),
+        fromPerson:
+          item.person !== undefined ||
+          forwardedTurn(item.turn) ||
+          deliveredByPerson(item.turn),
         from: item.turn.origin.from,
+        ...(item.turn.metadata === undefined
+          ? {}
+          : { metadata: item.turn.metadata }),
       },
     ]
   }),

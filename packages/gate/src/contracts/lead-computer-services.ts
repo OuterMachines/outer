@@ -7,6 +7,8 @@ export const leadComputerServicesKey = (computerId: string) =>
 
 export const PAGED_VOLUME_SERVICE = "volume-pages-v2" as const
 export const VOLUME_CONTROL_SERVICE = "volume-control-v1" as const
+export const GATEWAY_HANDLE_SERVICE = "gateway-handles-v1" as const
+export const TOOL_JOB_SERVICE = "declared-tool-jobs-v1" as const
 export const COMPUTER_SERVICE_NAMES = [
   "setup",
   "network-options",
@@ -27,6 +29,8 @@ export const COMPUTER_SERVICE_NAMES = [
   "declared-job-result-v1",
   "task-job-cancel-v1",
   "declared-job-capacity-v1",
+  TOOL_JOB_SERVICE,
+  GATEWAY_HANDLE_SERVICE,
   "folder-mirrors",
   "served-port",
   "call-media",

@@ -116,6 +116,10 @@ export const HandleRoleSchema = Schema.Literals([
 export type HandleRole = Schema.Schema.Type<typeof HandleRoleSchema>
 
 export const HandleDeclarationSchema = Schema.Struct({
+  routing: Schema.optionalKey(Schema.Literal("origin")).annotate({
+    description:
+      "A replay-safe Gateway server can serve inherited attachments on their original computer for other Task holders.",
+  }),
   kind: Schema.optional(Text),
   scope: Schema.optional(HandleScopeSchema),
   argument: Text,
@@ -188,6 +192,7 @@ export const TaskHandleSummarySchema = Schema.Struct({
   kind: Text,
   serverId: Text,
   location: HandleScopeSchema,
+  hostComputerId: Schema.optionalKey(Text),
   place: Schema.optional(Text),
   label: Schema.optional(Text),
   mode: Schema.optional(Text),
@@ -277,6 +282,38 @@ export type HandleContextAnswer = Schema.Schema.Type<
   typeof HandleContextAnswerSchema
 >
 
+export const HANDLE_FILES_MCP_METHOD = "outer/handle_files" as const
+
+export const HandleFilesAskSchema = Schema.Struct({
+  taskId: Text,
+  handleId: Schema.optionalKey(Text),
+  callId: Schema.optionalKey(Text),
+  resources: Schema.Array(Text).check(Schema.isMaxLength(2048)),
+  aliases: Schema.Array(Text).check(Schema.isMaxLength(64)),
+})
+
+export const HandleFileViewSchema = Schema.Struct({
+  revision: Text,
+  workspace: Text,
+  folders: Schema.Array(
+    Schema.Struct({
+      resource: Text,
+      alias: Text,
+      mode: Schema.Literals(["volume", "versioned"]),
+      folderId: Text,
+      native: Schema.Boolean,
+      primary: Schema.Boolean,
+    }),
+  ),
+})
+
+export type HandleFileView = typeof HandleFileViewSchema.Type
+
+export const HandleFileIdentitySchema = Schema.Struct({
+  resource: Text,
+  path: Text,
+})
+
 export const HANDLE_ACTIVITY_MCP_METHOD =
   "notifications/outer/handle_activity" as const
 
@@ -286,6 +323,7 @@ export const HandleActivityNoticeSchema = Schema.Struct({
   kind: HandleObserveKindSchema,
   toolName: Schema.optional(Text),
   paths: Schema.optional(Schema.Array(Text)),
+  files: Schema.optionalKey(Schema.Array(HandleFileIdentitySchema)),
   write: Schema.optional(Schema.Boolean),
 })
 export type HandleActivityNotice = Schema.Schema.Type<
@@ -298,6 +336,8 @@ export const HandleNotifyAskSchema = Schema.Struct({
   handleId: Text,
   taskId: Text,
   mode: HandleNotifyModeSchema,
+  eventId: Schema.optional(Text),
+  grantRevision: Schema.optionalKey(Text),
   fallback: Schema.optional(HandleNotifyFallbackSchema),
   key: Schema.optional(Text),
   text: Text,
@@ -330,6 +370,129 @@ export const HandleNotifyClearAnswerSchema = Schema.Struct({
 export type HandleNotifyClearAnswer = Schema.Schema.Type<
   typeof HandleNotifyClearAnswerSchema
 >
+
+const target = {
+  protocol: Schema.Literal(1),
+  spaceId: Text,
+  taskId: Text,
+  hostComputerId: Text,
+}
+const endpoint = {
+  serverId: Text,
+  pluginId: Text,
+  fingerprint: Text,
+}
+const bound = Schema.Struct({
+  ...endpoint,
+  handleId: Text,
+  attachedAtMillis: Count,
+})
+
+export const GatewayHandleRequestSchema = Schema.Union([
+  Schema.Struct({ ...target, kind: Schema.Literal("check"), digest: Text }),
+  Schema.Struct({ ...target, kind: Schema.Literal("list") }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("select"),
+    override: Schema.optionalKey(TaskHandlesOverrideSchema),
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("validate"),
+    override: TaskHandlesOverrideSchema,
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("inherit"),
+    childTaskId: Text,
+    digest: Schema.optionalKey(Schema.NullOr(Text)),
+    override: Schema.optionalKey(TaskHandlesOverrideSchema),
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("call"),
+    ...endpoint,
+    attemptId: Text,
+    callId: Text,
+    toolName: Text,
+    args: Schema.JsonObject,
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("context"),
+    attemptId: Text,
+    turn: Count,
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("observe"),
+    toolName: Text,
+    input: Schema.JsonObject,
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("trailers"),
+    operationId: Text,
+  }),
+  Schema.Struct({ ...target, kind: Schema.Literal("flush") }),
+  Schema.Struct({ ...target, kind: Schema.Literal("settling") }),
+  Schema.Struct({ ...target, kind: Schema.Literal("stop"), reason: Text }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("end"),
+    reason: Schema.Literals(["settled", "canceled"]),
+  }),
+  Schema.Struct({
+    ...target,
+    kind: Schema.Literal("deliver"),
+    serverId: Text,
+    handleId: Text,
+    key: Text,
+    text: Text,
+    mode: Schema.Literals(["followUp", "steer"]),
+    holderVersion: Text,
+  }),
+])
+
+export const GatewayHandleReplySchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("unavailable") }),
+  Schema.Struct({ kind: Schema.Literal("refused"), message: Text }),
+  Schema.Struct({ kind: Schema.Literal("ok") }),
+  Schema.Struct({
+    kind: Schema.Literal("checked"),
+    digest: Text,
+    attachments: Schema.Array(bound),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("selected"),
+    digest: Schema.NullOr(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("listed"),
+    handles: Schema.Array(TaskHandleSummarySchema),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("context"),
+    content: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("trailers"),
+    items: Schema.Array(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("result"),
+    content: Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        text: Schema.optional(Schema.String),
+        data: Schema.optional(Schema.String),
+        mimeType: Schema.optional(Schema.String),
+      }),
+    ),
+    structuredContent: Schema.optionalKey(Schema.JsonObject),
+    isError: Schema.Boolean,
+  }),
+])
 
 export type ResolvedHandleDefaults = {
   readonly kind: string

@@ -3,9 +3,10 @@ import type {
   LeadComputerSyncCatchingUp,
   LeadComputerSyncFault,
 } from "@outer/gate/contracts/lead-connection"
-import { and, count, eq, inArray, min, notExists } from "drizzle-orm"
+import { and, asc, count, eq, inArray } from "drizzle-orm"
 import { Clock, Effect, Equal, Semaphore } from "effect"
 import {
+  asReadOnlySqliteWork,
   withSqliteReadSnapshot,
   withSqliteTransaction,
 } from "#outer/database/sqlite-transaction"
@@ -20,7 +21,7 @@ import {
   outerLeadFeed,
   outerLeadTaskLag,
 } from "#outer/lead/lead-schema"
-import { outerRecords } from "#outer/lead/records-schema"
+import { outerRecords, recordReceiptAbsent } from "#outer/lead/records-schema"
 import { pullTaskOnDemand } from "#outer/lead/lead-sync-signals"
 import { releaseStaleJournalHolds } from "#outer/lead/task-checkpoint-store"
 import { openTaskLag } from "#outer/lead/task-heads"
@@ -93,53 +94,48 @@ export const diagnoseTaskSyncLag = (
       return { kind: "catching_up" as const }
     const behind = yield* intakeBehind(database, owner)
     if (behind !== undefined) return { kind: "catching_up" as const }
-    const state = yield* withSqliteReadSnapshot(
-      Effect.gen(function* () {
-        const backfill = yield* database.db
-          .select({ state: outerLeadBackfill.state })
-          .from(outerLeadBackfill)
-          .where(eq(outerLeadBackfill.owner, owner))
-          .get()
-        if (backfill?.state === "running") return "catching_up" as const
-        const untaken = yield* database.db
-          .select({ revision: outerLeadFeed.revision })
-          .from(outerLeadFeed)
-          .where(
-            and(
-              eq(outerLeadFeed.owner, owner),
-              inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-              notExists(
-                database.db
-                  .select({ recordId: outerRecords.recordId })
-                  .from(outerRecords)
-                  .where(
-                    and(
-                      eq(outerRecords.recordId, outerLeadFeed.itemId),
-                      eq(outerRecords.revision, outerLeadFeed.revision),
-                    ),
-                  ),
+    const state = yield* asReadOnlySqliteWork(
+      withSqliteReadSnapshot(
+        Effect.gen(function* () {
+          const backfill = yield* database.db
+            .select({ state: outerLeadBackfill.state })
+            .from(outerLeadBackfill)
+            .where(eq(outerLeadBackfill.owner, owner))
+            .get()
+          if (backfill?.state === "running") return "catching_up" as const
+          const untaken = yield* database.db
+            .select({ revision: outerLeadFeed.revision })
+            .from(outerLeadFeed)
+            .where(
+              and(
+                eq(outerLeadFeed.owner, owner),
+                inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                recordReceiptAbsent(
+                  outerLeadFeed.itemId,
+                  outerLeadFeed.revision,
+                ),
               ),
-            ),
-          )
-          .limit(1)
-          .get()
-        if (untaken !== undefined) return "catching_up" as const
-        const lagged = yield* database.db
-          .select({ task: outerLeadTaskLag.task })
-          .from(outerLeadTaskLag)
-          .where(
-            and(
-              eq(outerLeadTaskLag.owner, owner),
-              eq(outerLeadTaskLag.task, taskId),
-            ),
-          )
-          .limit(1)
-          .get()
-        return lagged !== undefined
-          ? ("catching_up" as const)
-          : ("none" as const)
-      }),
-      database,
+            )
+            .limit(1)
+            .get()
+          if (untaken !== undefined) return "catching_up" as const
+          const lagged = yield* database.db
+            .select({ task: outerLeadTaskLag.task })
+            .from(outerLeadTaskLag)
+            .where(
+              and(
+                eq(outerLeadTaskLag.owner, owner),
+                eq(outerLeadTaskLag.task, taskId),
+              ),
+            )
+            .limit(1)
+            .get()
+          return lagged !== undefined
+            ? ("catching_up" as const)
+            : ("none" as const)
+        }),
+        database,
+      ),
     )
     return { kind: state }
   })
@@ -189,96 +185,104 @@ export const computerSyncFaults = (
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const { progress, held, minUntakenRev, takenCount, backfillRunning } =
-        yield* withSqliteReadSnapshot(
-          Effect.gen(function* () {
-            const progress = yield* openTaskLag(database, owner)
-            const held = yield* database.db
-              .select()
-              .from(outerLeadTaskLag)
-              .where(eq(outerLeadTaskLag.owner, owner))
-            const minUntakenRow = yield* database.db
-              .select({ revision: min(outerLeadFeed.revision) })
-              .from(outerLeadFeed)
-              .where(
-                and(
-                  eq(outerLeadFeed.owner, owner),
-                  inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-                  notExists(
-                    database.db
-                      .select({ recordId: outerRecords.recordId })
-                      .from(outerRecords)
-                      .where(
-                        and(
-                          eq(outerRecords.recordId, outerLeadFeed.itemId),
-                          eq(outerRecords.revision, outerLeadFeed.revision),
-                        ),
-                      ),
+        yield* asReadOnlySqliteWork(
+          withSqliteReadSnapshot(
+            Effect.gen(function* () {
+              const progress = yield* openTaskLag(database, owner)
+              const held = yield* database.db
+                .select()
+                .from(outerLeadTaskLag)
+                .where(eq(outerLeadTaskLag.owner, owner))
+              if (progress.length === 0)
+                return {
+                  progress,
+                  held,
+                  minUntakenRev: null,
+                  takenCount: 0,
+                  backfillRunning: false,
+                }
+              const minUntakenRow = yield* database.db
+                .select({ revision: outerLeadFeed.revision })
+                .from(outerLeadFeed)
+                .where(
+                  and(
+                    eq(outerLeadFeed.owner, owner),
+                    inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+                    recordReceiptAbsent(
+                      outerLeadFeed.itemId,
+                      outerLeadFeed.revision,
+                    ),
                   ),
-                ),
-              )
-              .get()
-            const takenRow = yield* database.db
-              .select({ total: count() })
-              .from(outerRecords)
-              .where(eq(outerRecords.owner, owner))
-              .get()
-            const backfillRow = yield* database.db
-              .select({ state: outerLeadBackfill.state })
-              .from(outerLeadBackfill)
-              .where(eq(outerLeadBackfill.owner, owner))
-              .get()
-            return {
-              progress,
-              held,
-              minUntakenRev: minUntakenRow?.revision ?? null,
-              takenCount: takenRow?.total ?? 0,
-              backfillRunning: backfillRow?.state === "running",
-            }
-          }),
-          database,
-        )
+                )
+                .orderBy(asc(outerLeadFeed.revision))
+                .limit(1)
+                .get()
+              const takenRow = yield* database.db
+                .select({ total: count() })
+                .from(outerRecords)
+                .where(eq(outerRecords.owner, owner))
+                .get()
+              const backfillRow = yield* database.db
+                .select({ state: outerLeadBackfill.state })
+                .from(outerLeadBackfill)
+                .where(eq(outerLeadBackfill.owner, owner))
+                .get()
+              return {
+                progress,
+                held,
+                minUntakenRev: minUntakenRow?.revision ?? null,
+                takenCount: takenRow?.total ?? 0,
+                backfillRunning: backfillRow?.state === "running",
+              }
+            }),
+            database,
+          ),
+        ).pipe(Effect.withSpan("lead.task_sync_faults.sample"))
       const previous = new Map(held.map((row) => [row.task, row] as const))
       const backlogByOwner =
         backlogProgressByStore.get(database.db) ??
         new Map<string, BacklogProgress>()
       backlogProgressByStore.set(database.db, backlogByOwner)
-      const prevBacklog = backlogByOwner.get(owner)
-      let earliestHeld = now
-      for (const row of held)
-        if (row.since < earliestHeld) earliestHeld = row.since
-      let lastProgressAt: number
-      if (prevBacklog === undefined) {
-        lastProgressAt = held.length > 0 ? earliestHeld : now
+      let laggingSince: number | null = null
+      let activelyCatchingUp = false
+      if (progress.length === 0) {
+        backlogByOwner.delete(owner)
       } else {
-        const minUntakenAdvanced =
-          prevBacklog.minUntakenRev !== null &&
-          (minUntakenRev === null || minUntakenRev > prevBacklog.minUntakenRev)
-        const backfillProgressed =
-          backfillRunning &&
-          (takenCount > prevBacklog.takenCount ||
-            (minUntakenRev !== null &&
-              prevBacklog.minUntakenRev !== null &&
-              minUntakenRev !== prevBacklog.minUntakenRev))
-        lastProgressAt =
-          minUntakenAdvanced || backfillProgressed
-            ? now
-            : prevBacklog.lastProgressAt
+        const prevBacklog = backlogByOwner.get(owner)
+        let earliestHeld = now
+        for (const row of held)
+          if (row.since < earliestHeld) earliestHeld = row.since
+        let lastProgressAt: number
+        if (prevBacklog === undefined) {
+          lastProgressAt = held.length > 0 ? earliestHeld : now
+        } else {
+          const minUntakenAdvanced =
+            prevBacklog.minUntakenRev !== null &&
+            (minUntakenRev === null ||
+              minUntakenRev > prevBacklog.minUntakenRev)
+          const backfillProgressed =
+            backfillRunning &&
+            (takenCount > prevBacklog.takenCount ||
+              (minUntakenRev !== null &&
+                prevBacklog.minUntakenRev !== null &&
+                minUntakenRev !== prevBacklog.minUntakenRev))
+          lastProgressAt =
+            minUntakenAdvanced || backfillProgressed
+              ? now
+              : prevBacklog.lastProgressAt
+        }
+        laggingSince =
+          prevBacklog?.laggingSince ?? (held.length > 0 ? earliestHeld : now)
+        backlogByOwner.set(owner, {
+          lastProgressAt,
+          laggingSince,
+          minUntakenRev,
+          takenCount,
+        })
+        activelyCatchingUp =
+          now - lastProgressAt < STALLED_AFTER_MS &&
+          (minUntakenRev !== null || backfillRunning)
       }
-      const laggingSince =
-        progress.length === 0
-          ? null
-          : (prevBacklog?.laggingSince ??
-            (held.length > 0 ? earliestHeld : now))
-      backlogByOwner.set(owner, {
-        lastProgressAt,
-        laggingSince,
-        minUntakenRev,
-        takenCount,
-      })
-      const activelyCatchingUp =
-        progress.length > 0 &&
-        now - lastProgressAt < STALLED_AFTER_MS &&
-        (minUntakenRev !== null || backfillRunning)
       const advanced: Array<typeof outerLeadTaskLag.$inferInsert> = []
       const lagging: Array<string> = []
       const stalled: Array<{ task: string; since: number }> = []

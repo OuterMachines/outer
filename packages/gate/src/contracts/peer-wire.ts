@@ -1,3 +1,7 @@
+import {
+  GatewayHandleRequestSchema,
+  GatewayHandleReplySchema,
+} from "@outer/gate/contracts/handles"
 import { PlaceIdSchema } from "@outer/gate/contracts/place"
 import { ExecutionSurfaceAttemptBindingSchema } from "@outer/gate/contracts/execution-surface-placement"
 import { ComputerIdSchema } from "@outer/gate/contracts/computer-identity"
@@ -9,6 +13,7 @@ import {
   SpaceResourceFailureSchema,
 } from "@outer/gate/contracts/space-resources"
 import {
+  CommandFolderPeerRequestSchema,
   JobFolderPeerRequestSchema,
   JobFolderPeerReplySchema,
 } from "@outer/gate/contracts/space-resources/folder-peer"
@@ -27,6 +32,8 @@ import {
   VolumePieceReplySchema,
 } from "@outer/gate/contracts/volume"
 import {
+  DeclaredJobPeerRequestSchema,
+  DeclaredJobPeerReplySchema,
   DeclaredJobWorkRequestSchema,
   DeclaredJobHandoffRequestSchema,
   DeclaredJobResultRequestSchema,
@@ -292,7 +299,11 @@ export const PEER_WIRE_SCHEMAS = {
   "volume-owner.request": VolumeOwnerRequestSchema,
   "volume-control.request": VolumeControlRequestSchema,
   "volume-move.request": VolumeMoveRequestSchema,
-  "folder-stage.request": JobFolderPeerRequestSchema,
+  "folder-stage.request": CommandFolderPeerRequestSchema,
+  "tool-folder-stage.request": JobFolderPeerRequestSchema,
+  "tool-folder-stage.reply": JobFolderPeerReplySchema,
+  "tool-job.request": DeclaredJobPeerRequestSchema,
+  "tool-job.reply": DeclaredJobPeerReplySchema,
   "volume-piece.reply": VolumePieceReplySchema,
   "volume-provider.reply": VolumeProviderReplySchema,
   "volume-owner.reply": VolumeOwnerReplySchema,
@@ -311,6 +322,8 @@ export const PEER_WIRE_SCHEMAS = {
   "declared-job-handoff.reply": DeclaredJobHandoffReplySchema,
   "declared-job-result.reply": DeclaredJobResultReplySchema,
   "task-job-cancel.reply": TaskJobCancelReplySchema,
+  "gateway-handle.request": GatewayHandleRequestSchema,
+  "gateway-handle.reply": GatewayHandleReplySchema,
   "agent-child.request": Schema.Union([
     Schema.Struct({
       protocol: Schema.Literal(1),
@@ -414,6 +427,10 @@ const STORED_AS_RECEIVED: ReadonlySet<string> = new Set([
   "volume-control.request",
   "volume-move.request",
   "folder-stage.request",
+  "tool-folder-stage.request",
+  "tool-folder-stage.reply",
+  "tool-job.request",
+  "tool-job.reply",
   "volume-piece.reply",
   "volume-provider.reply",
   "volume-owner.reply",
@@ -430,7 +447,9 @@ const STORED_AS_RECEIVED: ReadonlySet<string> = new Set([
   "declared-job-result.request",
   "task-job-cancel.request",
   "declared-job-capacity.request",
+  "gateway-handle.reply",
   "agent-child.reply",
+  "gateway-handle.request",
   "agent-child.request",
   "declared-job.request",
   "declared-job.reply",
@@ -821,12 +840,15 @@ export const PEER_REQUESTS_ASKED = [
   "volume-control.request",
   "volume-move.request",
   "folder-stage.request",
+  "tool-folder-stage.request",
+  "tool-job.request",
   "folder-bundle.request",
   "folder-commits.request",
   "declared-job-handoff.request",
   "declared-job-result.request",
   "task-job-cancel.request",
   "declared-job-capacity.request",
+  "gateway-handle.request",
   "agent-child.request",
   "declared-job.request",
   "folder-mirror.request",
@@ -863,12 +885,15 @@ export const PEER_ASKED_REPLIES = {
   "volume-control.request": "volume-control.reply",
   "volume-move.request": "volume-move.reply",
   "folder-stage.request": "folder-stage.reply",
+  "tool-folder-stage.request": "tool-folder-stage.reply",
+  "tool-job.request": "tool-job.reply",
   "folder-bundle.request": "folder-bundle.reply",
   "folder-commits.request": "folder-commits.reply",
   "declared-job-handoff.request": "declared-job-handoff.reply",
   "declared-job-result.request": "declared-job-result.reply",
   "task-job-cancel.request": "task-job-cancel.reply",
   "declared-job-capacity.request": "declared-job-capacity.reply",
+  "gateway-handle.request": "gateway-handle.reply",
   "agent-child.request": "agent-child.reply",
   "declared-job.request": "declared-job.reply",
   "folder-mirror.request": "folder-mirror.reply",

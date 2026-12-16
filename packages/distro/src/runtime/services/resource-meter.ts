@@ -9,13 +9,6 @@ import {
   type GatewayRecord,
 } from "@outer/gate/contracts/common"
 import {
-  taskSnapshotStatus,
-  taskSnapshotTitle,
-} from "@outer/gate/contracts/task-commands"
-import type { TaskSnapshot } from "@outer/gate/contracts/task-commands"
-
-import type { TaskView } from "@outer/gate/contracts/task"
-import {
   SqliteGatewayDatabase,
   type SqliteGatewayDatabaseService,
 } from "@outer/gate-adapters/sqlite"
@@ -55,10 +48,13 @@ import {
 import { Journal } from "#outer/journal/journal-service"
 import { SpaceRepository } from "#outer/spaces/space-repository"
 import { commitUsageDebitEntry } from "#outer/task/resources/usage-debit-entry"
+import type { RootUsageMetadata } from "#outer/roots/authority-query-service"
+import type { AttemptUsageMetrics } from "#outer/task/persistence/task-attempts"
 import { type RootQueryApi, TaskService } from "#outer/roots/service"
 import {
   type TaskQueryApi,
   TaskQueryService,
+  type TaskUsageMetadata,
 } from "#outer/task/queries/service"
 import {
   type OuterResourceDebitRow,
@@ -92,23 +88,6 @@ const decodeRollup = decodeUnknownEffectWithVersionGuard({
   schema: ResourceMeterRollup,
 })
 type ResourceMeterTotalsType = Schema.Schema.Type<typeof ResourceMeterTotals>
-
-function zeroTotals(): Schema.Schema.Type<typeof ResourceMeterTotals> {
-  return {
-    debits: 0,
-    tokens: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    reasoningTokens: 0,
-    freshTokens: 0,
-    reusedTokens: 0,
-    cacheWriteTokens: 0,
-    engineTokens: 0,
-    wallClockMs: 0,
-    childRuns: 0,
-    iterations: 0,
-  }
-}
 
 const ResourceMeterErrorSchema = Schema.Struct({
   code: Schema.String,
@@ -167,14 +146,47 @@ function rollupWhere(scope: ResourceMeterRollupScope) {
   ])
 }
 
-function aggregateExpression(column: import("drizzle-orm").SQLWrapper) {
-  return sql<number>`coalesce(sum(${column}), 0)`
-}
-
-function aggregateRowToTotals(
-  row: ResourceMeterTotalsType | undefined,
+function totalsFromDebitRows(
+  rows: ReadonlyArray<OuterResourceDebitRow>,
 ): ResourceMeterTotalsType {
-  return row ?? zeroTotals()
+  let tokens = 0
+  let inputTokens = 0
+  let outputTokens = 0
+  let reasoningTokens = 0
+  let freshTokens = 0
+  let reusedTokens = 0
+  let cacheWriteTokens = 0
+  let engineTokens = 0
+  let wallClockMs = 0
+  let childRuns = 0
+  let iterations = 0
+  for (const row of rows) {
+    tokens += row.tokens ?? 0
+    inputTokens += row.inputTokens ?? 0
+    outputTokens += row.outputTokens ?? 0
+    reasoningTokens += row.reasoningTokens ?? 0
+    freshTokens += row.freshTokens ?? 0
+    reusedTokens += row.reusedTokens ?? 0
+    cacheWriteTokens += row.cacheWriteTokens ?? 0
+    engineTokens += row.engineTokens ?? 0
+    wallClockMs += row.wallClockMs ?? 0
+    childRuns += row.childRuns ?? 0
+    iterations += row.iterations ?? 0
+  }
+  return {
+    debits: rows.length,
+    tokens,
+    inputTokens,
+    outputTokens,
+    reasoningTokens,
+    freshTokens,
+    reusedTokens,
+    cacheWriteTokens,
+    engineTokens,
+    wallClockMs,
+    childRuns,
+    iterations,
+  }
 }
 
 function assertResourceDebitTables(db: SqliteGatewayDatabaseService["db"]) {
@@ -201,25 +213,11 @@ function optionalText(value: string | null | undefined) {
   return trimmed ? trimmed : undefined
 }
 
-/**
- * Resolves Task titles, statuses and their root Task for a window's Task ids.
- *
- * One statement per batch of ids, never one per row — a window holding 147 Task
- * reads them in a single query, which is the difference between a page that
- * loads and a page that issues 147 joins. Absent tables are not an error: a
- * substrate that holds a ledger but no root Task/Task store simply resolves no
- * titles, and the rows still carry their ids.
- */
-function readTaskMetadataFromViews(input: {
-  readonly task: ReadonlyArray<TaskView>
-  readonly taskIds: ReadonlyArray<string>
-}) {
-  const requested = new Set(input.taskIds)
+function readTaskMetadataFromRows(rows: ReadonlyArray<TaskUsageMetadata>) {
   const metadata = new Map<string, UsageProjectionTaskMetadata>()
-  for (const task of input.task) {
-    if (!requested.has(task.taskId)) continue
+  for (const task of rows) {
     metadata.set(task.taskId, {
-      rootId: task.rootRef.taskId,
+      rootId: task.rootId,
       ...(optionalText(task.title) ? { taskTitle: task.title } : {}),
       taskStatus: task.status,
     })
@@ -241,42 +239,28 @@ function enrichTaskRootMetadata(input: {
   return input.task
 }
 
-function readAttemptMetricsFromViews(input: {
-  readonly task: ReadonlyArray<TaskView>
-  readonly attemptIds: ReadonlyArray<string>
-}) {
-  const requested = new Set(input.attemptIds)
+function readAttemptMetricsFromRows(rows: ReadonlyArray<AttemptUsageMetrics>) {
   const metrics = new Map<string, UsageProjectionAttemptMetrics>()
-  for (const task of input.task) {
-    for (const attempt of task.attempts) {
-      if (!requested.has(attempt.execution.attemptRef.attemptId)) continue
-      metrics.set(attempt.execution.attemptRef.attemptId, {
-        taskId: attempt.taskId,
-        label: attempt.display.label,
-        status: attempt.status,
-        toolCalls: { ...attempt.metrics.tools },
-        durationMs: attempt.metrics.time.durationMs ?? undefined,
-        startedAt: attempt.metrics.time.startedAt,
-        completedAt: attempt.metrics.time.completedAt ?? undefined,
-      })
-    }
+  for (const attempt of rows) {
+    metrics.set(attempt.attemptId, {
+      taskId: attempt.taskId,
+      label: attempt.label,
+      status: attempt.status,
+      toolCalls: { ...attempt.toolCalls },
+      durationMs: attempt.durationMs,
+      startedAt: attempt.startedAt,
+      completedAt: attempt.completedAt,
+    })
   }
   return metrics
 }
 
-function readRootMetadataFromViews(input: {
-  readonly taskTrees: ReadonlyArray<TaskSnapshot>
-  readonly rootIds: ReadonlyArray<string>
-}) {
-  const requested = new Set(input.rootIds)
+function readRootMetadataFromRows(rows: ReadonlyArray<RootUsageMetadata>) {
   const metadata = new Map<string, UsageProjectionRootMetadata>()
-  for (const taskTree of input.taskTrees) {
-    if (!requested.has(taskTree.root.rootId)) continue
-    metadata.set(taskTree.root.rootId, {
-      ...(optionalText(taskSnapshotTitle(taskTree))
-        ? { rootTitle: taskSnapshotTitle(taskTree) }
-        : {}),
-      rootStatus: taskSnapshotStatus(taskTree),
+  for (const root of rows) {
+    metadata.set(root.rootId, {
+      ...(optionalText(root.rootTitle) ? { rootTitle: root.rootTitle } : {}),
+      rootStatus: root.rootStatus,
     })
   }
   return metadata
@@ -346,27 +330,27 @@ function buildRollupProjection(input: {
         input.rows.flatMap((row) => (row.attemptId ? [row.attemptId] : [])),
       ),
     ]
-    const projectedTask = input.taskQueries
-      ? yield* input.taskQueries.listTask()
-      : []
-    const taskRootIds = projectedTask.flatMap((task) =>
-      taskIds.includes(task.taskId) ? [task.rootRef.taskId] : [],
-    )
-    const projectedRoots = input.rootQueries
-      ? yield* input.rootQueries.listRoots()
-      : []
-    const taskTrees = readRootMetadataFromViews({
-      taskTrees: projectedRoots,
-      rootIds: [...new Set([...rootIds, ...taskRootIds])],
-    })
+    const taskRows =
+      taskIds.length > 0 && input.taskQueries
+        ? yield* input.taskQueries.listTaskUsageMetadata(taskIds)
+        : []
+    const neededRootIds = [
+      ...new Set([...rootIds, ...taskRows.map((entry) => entry.rootId)]),
+    ]
+    const rootRows =
+      neededRootIds.length > 0 && input.rootQueries
+        ? yield* input.rootQueries.listRootUsageMetadata(neededRootIds)
+        : []
+    const attemptRows =
+      attemptIds.length > 0 && input.taskQueries
+        ? yield* input.taskQueries.listAttemptUsageMetrics(attemptIds)
+        : []
+    const taskTrees = readRootMetadataFromRows(rootRows)
     const task = enrichTaskRootMetadata({
-      task: readTaskMetadataFromViews({ task: projectedTask, taskIds }),
+      task: readTaskMetadataFromRows(taskRows),
       taskTrees,
     })
-    const attemptMetrics = readAttemptMetricsFromViews({
-      task: projectedTask,
-      attemptIds,
-    })
+    const attemptMetrics = readAttemptMetricsFromRows(attemptRows)
     return yield* Effect.try({
       try: () =>
         buildUsageProjection({
@@ -533,33 +517,6 @@ export const outerResourceMeterLayer = Layer.effect(
       )
     })
 
-    const readTotals = (scope: ResourceMeterRollupScope) =>
-      Effect.gen(function* () {
-        const where = rollupWhere(scope)
-        const query = db
-          .select({
-            debits: sql<number>`count(*)`,
-            tokens: aggregateExpression(outerResourceDebits.tokens),
-            inputTokens: aggregateExpression(outerResourceDebits.inputTokens),
-            outputTokens: aggregateExpression(outerResourceDebits.outputTokens),
-            reasoningTokens: aggregateExpression(
-              outerResourceDebits.reasoningTokens,
-            ),
-            freshTokens: aggregateExpression(outerResourceDebits.freshTokens),
-            reusedTokens: aggregateExpression(outerResourceDebits.reusedTokens),
-            cacheWriteTokens: aggregateExpression(
-              outerResourceDebits.cacheWriteTokens,
-            ),
-            engineTokens: aggregateExpression(outerResourceDebits.engineTokens),
-            wallClockMs: aggregateExpression(outerResourceDebits.wallClockMs),
-            childRuns: aggregateExpression(outerResourceDebits.childRuns),
-            iterations: aggregateExpression(outerResourceDebits.iterations),
-          })
-          .from(outerResourceDebits)
-        const row = where ? yield* query.where(where).get() : yield* query.get()
-        return aggregateRowToTotals(row)
-      })
-
     const readDebitRows = (scope: ResourceMeterRollupScope) =>
       Effect.gen(function* () {
         const where = rollupWhere(scope)
@@ -621,8 +578,8 @@ export const outerResourceMeterLayer = Layer.effect(
       rollup: (input) =>
         Effect.gen(function* () {
           yield* ensureTables
-          const totals = yield* readTotals(input.scope)
           const debitRows = yield* readDebitRows(input.scope)
+          const totals = totalsFromDebitRows(debitRows)
           const debitIds = debitRows.map((row) => row.debitId)
           const debits = yield* Effect.forEach(
             debitRows,

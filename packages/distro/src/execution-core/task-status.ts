@@ -18,6 +18,7 @@ import {
 import { alias } from "drizzle-orm/sqlite-core"
 import { Clock, Effect } from "effect"
 import { outerTaskReturns } from "#outer/database/task-return-schema"
+import { crashedTwiceInARowOf } from "#outer/execution-core/crash-hold"
 import { outerTaskErasures } from "#outer/database/task-erasure-schema"
 import {
   executionAttempts,
@@ -143,9 +144,10 @@ export function statusOfTaskInCommit(input: {
       const visibleResultRef = sql<
         string | null
       >`CASE WHEN json_extract(${taskRows.settlementJson}, '$.lifecycle') IS NOT 'terminal' AND coalesce(${taskRows.standing}, 0) = 0 AND coalesce(${taskRows.parentId}, '') <> ${task.taskId} THEN NULL ELSE ${taskRows.resultRef} END`
+      const crashCounts = sql<number>`CASE WHEN ${taskRows.status} = 'crashed' AND ${taskRows.parentId} = ${task.taskId} AND (coalesce(${taskRows.standing}, 0) = 0 OR ${crashedTwiceInARowOf(database, taskRows.taskId)}) THEN 1 ELSE 0 END`
       const sourceRef = sql<
         string | null
-      >`coalesce(${visibleResultRef}, CASE WHEN ${taskRows.status} = 'crashed' AND ${taskRows.parentId} = ${task.taskId} THEN ${executionAttempts.attemptId} END)`
+      >`CASE WHEN ${crashCounts} = 1 THEN ${executionAttempts.attemptId} ELSE ${visibleResultRef} END`
       const returnedRef = sql<
         string | null
       >`CASE WHEN json_extract(${candidate.valueJson}, '$.settlement.lifecycle') = 'terminal' AND json_type(${candidate.valueJson}, '$.settlement.terminalOutcome.kind') = 'text' THEN json_extract(${candidate.valueJson}, '$.sourceResultRef') END`
@@ -162,6 +164,7 @@ export function statusOfTaskInCommit(input: {
           admittedAt: sql<string | null>`NULL`,
           entryId: sql<string | null>`NULL`,
           resultRef: visibleResultRef,
+          crashCounts,
           recordedAt: taskRows.resultRecordedAt,
           awaitingApplication: taskRows.awaitingApplication,
           parentId: taskRows.parentId,
@@ -169,6 +172,7 @@ export function statusOfTaskInCommit(input: {
           attemptId: executionAttempts.attemptId,
           endedAt: executionAttempts.endedAt,
           hostWait: sql<number>`coalesce(json_extract(${taskRows.definitionJson}, '$.external.kind') = 'request' AND json_type(${taskRows.definitionJson}, '$.external.askingAttemptId') = 'null' AND substr(json_extract(${taskRows.definitionJson}, '$.external.requestId'), 1, ${OWNER_FOLDER_PIN_REQUEST_PREFIX.length}) = ${OWNER_FOLDER_PIN_REQUEST_PREFIX}, 0)`,
+          commandChild: sql<number>`coalesce(json_extract(${taskRows.definitionJson}, '$.executor.kind') = 'program' AND json_extract(${taskRows.definitionJson}, '$.executor.language') = 'shell' AND json_extract(${taskRows.definitionJson}, '$.place.parentWorkspace') = ${task.taskId}, 0)`,
           consumedResult: consumed(sourceRef),
           consumedDeadline: consumed(sql`${taskRows.taskId} || '#deadline'`),
         })
@@ -218,6 +222,7 @@ export function statusOfTaskInCommit(input: {
             admittedAt: candidate.admittedAt,
             entryId: candidate.entryId,
             resultRef: returnedRef,
+            crashCounts: sql<number>`0`,
             recordedAt: sql<string>`json_extract(${candidate.valueJson}, '$.settlement.recordedAt')`,
             awaitingApplication: sql<boolean>`0`,
             parentId: sql<string | null>`NULL`,
@@ -225,6 +230,7 @@ export function statusOfTaskInCommit(input: {
             attemptId: sql<string | null>`NULL`,
             endedAt: sql<string | null>`NULL`,
             hostWait: sql<number>`0`,
+            commandChild: sql<number>`0`,
             consumedResult: consumed(returnedRef),
             consumedDeadline: consumed(sql`${sourceId} || '#deadline'`),
           })
@@ -314,18 +320,18 @@ export function statusOfTaskInCommit(input: {
         const source =
           returned[0] ?? candidates.find((fact) => fact.returned === 0)
         if (source?.hostWait === 1) continue
-        const crash =
-          source?.status === "crashed" && source.parentId === task.taskId
+        const crash = source?.crashCounts === 1
         const released =
           source?.awaitingApplication === false
-            ? (source.resultRef ?? (crash ? source.attemptId : null))
+            ? crash
+              ? source.attemptId
+              : source.resultRef
             : null
-        const recordedAt =
-          source?.resultRef !== null
+        const recordedAt = crash
+          ? source?.endedAt
+          : source?.resultRef !== null
             ? source?.recordedAt
-            : crash
-              ? source?.endedAt
-              : null
+            : null
         const expired =
           dependency.deadline !== undefined &&
           at >= dependency.deadline &&
@@ -337,7 +343,10 @@ export function statusOfTaskInCommit(input: {
         const deadlineConsumed =
           source?.consumedDeadline === 1 || projected.has(deadlineRef)
         const ref = deadlineConsumed || expired ? deadlineRef : released
-        if (ref === null || ref === undefined) return "waiting"
+        if (ref === null || ref === undefined) {
+          if (source?.commandChild === 1) continue
+          return "waiting"
+        }
         if (
           !projected.has(ref) &&
           !(ref === deadlineRef
@@ -369,6 +378,7 @@ export function statusOfTaskInCommit(input: {
               "done",
             ]),
             sql`json_type(${taskRows.definitionJson}, '$.external') IS NULL`,
+            sql`coalesce(json_extract(${taskRows.definitionJson}, '$.place.parentWorkspace'), '') <> ${task.taskId}`,
             notExists(
               database.db
                 .select({ taskId: executionDependencies.dependentTaskId })

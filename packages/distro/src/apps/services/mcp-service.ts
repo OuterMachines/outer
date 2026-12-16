@@ -104,7 +104,11 @@ import {
   pluginScopeForSpace,
 } from "#outer/plugins/plugin-sources"
 import { sourceProviderCapabilities } from "#outer/plugins/runtime-source-schema"
-import { publishedCallableAnnotations } from "@outer/services/tool"
+import {
+  publishedCallableAnnotations,
+  TOOL_DISPATCH_PREFIX,
+  TOOL_RESULT_MAX_BYTES,
+} from "@outer/services/tool"
 import {
   canonicalJson,
   compareCanonicalText,
@@ -151,6 +155,7 @@ import type {
   RemoteMcpCredential,
 } from "#outer/egress/cell-egress-remote-mcp"
 import { mcpCallPattern } from "#outer/apps/mcp-call-pattern"
+import { managedToolExecution } from "#outer/apps/services/managed-tool-execution"
 import type { McpInThePlace, McpRequest } from "#outer/apps/services/mcp-calls"
 import { OuterAppToolProviderRegistry } from "#outer/apps/tool-provider-registry"
 import { listAppToolProviderServersWithPreflightRetry } from "#outer/apps/services/mcp-app-provider-preflight"
@@ -164,7 +169,7 @@ import {
 import {
   emptyMcpServerCapabilities,
   prepareMcpServers,
-  spaceMcpFreshness,
+  spaceMcpPreparationFreshness,
   prepareUserMcpServers,
   runsInPlace,
   remoteMcpServerConfig,
@@ -373,6 +378,25 @@ function normalizeMcpToolResult(input: {
     })
     const compactableSerializedBytes = byteLength(compactableSerialized)
     if (compactableSerializedBytes <= MCP_TOOL_RESULT_INLINE_BYTE_LIMIT) {
+      return input.result
+    }
+    const isProgramCall =
+      input.toolCallId !== undefined &&
+      input.toolCallId.startsWith(`${TOOL_DISPATCH_PREFIX}:`)
+    if (isProgramCall) {
+      if (
+        input.result.structuredContent !== undefined &&
+        inlineImages.length === 0 &&
+        compactableContent.length === input.result.content.length &&
+        compactableContent.every((item) => item.type === "text") &&
+        byteLength(serializedMcpToolResult({ result: input.result })) >
+          Math.floor(TOOL_RESULT_MAX_BYTES / 2)
+      ) {
+        return {
+          ...input.result,
+          content: [],
+        } satisfies McpToolCallResult
+      }
       return input.result
     }
 
@@ -661,6 +685,28 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
       spaceSlug,
       spaceId,
     })
+    const execution = managedToolExecution(
+      yield* listActiveGatewayPluginRuntimeSourcesForUser(personId, {
+        scope: yield* pluginScopeForSpace({ personId, spaceId }),
+      }),
+      serverId,
+      toolName,
+    )
+    const route = execution?.route
+    const unavailable = () =>
+      new McpRequestRefused({
+        code: "call_not_approved",
+        message:
+          "This tool cannot run outside its admitted execution environment.",
+      })
+    if (route === "job" || route === "refused" || (route && appTool))
+      return yield* unavailable()
+    if (
+      (execution?.route === "gateway" && !place?.hosts(serverId, true)) ||
+      ((execution?.route === "current" || execution?.route === "device") &&
+        !place?.hosts(serverId, execution.localOnly))
+    )
+      return yield* unavailable()
     const normalize = (result: {
       readonly content: ReadonlyArray<McpBoundaryValue>
       readonly isError?: boolean | undefined
@@ -702,9 +748,10 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
       .pipe(Effect.flatMap(normalize))
     const callServer = Effect.gen(function* () {
       const handleService = yield* Effect.serviceOption(HandleService)
-      if (Option.isSome(handleService)) {
+      if ((!route || route === "handle") && Option.isSome(handleService)) {
         const handled = yield* handleService.value.callGatewayHandleTool({
-          personId,
+          explicitHandle: route === "handle",
+          personId: caller.personId,
           spaceId,
           taskId,
           attemptId,
@@ -713,12 +760,9 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
           args,
           toolCallId,
         })
-        if (Option.isSome(handled))
-          return yield* normalize({
-            content: handled.value.content,
-            isError: handled.value.isError,
-          })
+        if (Option.isSome(handled)) return yield* normalize(handled.value)
       }
+      if (route === "handle") return yield* unavailable()
       const performed = yield* fromPlace(
         place,
         {
@@ -733,6 +777,7 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
           ...performed.value,
           content: performed.value.content.map(serverToolContent),
         })
+      if (route !== undefined) return yield* unavailable()
       const prepared = yield* prepareMcpServers(spaceSlug, { taskId, spaceId })
       return yield* normalize(
         yield* (yield* OuterMcpRuntime).callTool({
@@ -773,14 +818,17 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
     return (yield* untilAttemptEnds(
       yield* watchedByGrant(caller.attemptId),
       Effect.gen(function* () {
-        const appPlaced = yield* callAppPlaceTool({
-          taskId,
-          attemptId,
-          serverId,
-          toolName,
-          args,
-          toolCallId,
-        })
+        const appPlaced = yield* !route || route === "app"
+          ? callAppPlaceTool({
+              taskId,
+              attemptId,
+              localOnly: execution?.localOnly,
+              serverId,
+              toolName,
+              args,
+              toolCallId,
+            })
+          : Effect.succeed(Option.none())
         if (Option.isSome(appPlaced)) {
           const normalized = yield* normalizeMcpToolResult({
             spaceSlug,
@@ -797,6 +845,7 @@ export function callMcpTool(input: McpToolCallInput, place?: McpInThePlace) {
           })
           return { normalized }
         }
+        if (route === "app") return yield* unavailable()
         return yield* authorize(
           publishedCallableAnnotations(admitted.callable),
         ).pipe(Effect.andThen(run))
@@ -1154,6 +1203,7 @@ export function answerPlaceMcpRequest(
       })
     if (input.method === TRANSCRIPTION_MCP_METHOD)
       return yield* answerTranscriptionRequest({
+        personId,
         spaceId: caller.spaceId,
         taskId: caller.taskId,
         attemptId: caller.attemptId,
@@ -2258,7 +2308,19 @@ export function mcpToolCallerFor(input: {
     )
 }
 
-const preparedFreshness = new Map<string, string>()
+const preparedFreshnessByRuntime = new WeakMap<
+  Effect.Success<typeof OuterMcpRuntime>,
+  Map<string, string>
+>()
+
+function preparedFreshnessMap(runtime: Effect.Success<typeof OuterMcpRuntime>) {
+  let map = preparedFreshnessByRuntime.get(runtime)
+  if (map === undefined) {
+    map = new Map()
+    preparedFreshnessByRuntime.set(runtime, map)
+  }
+  return map
+}
 
 export function prepareSpaceMcpUnlessConfigured(
   input: {
@@ -2270,6 +2332,7 @@ export function prepareSpaceMcpUnlessConfigured(
 ) {
   return Effect.gen(function* () {
     const runtime = yield* OuterMcpRuntime
+    const preparedFreshness = preparedFreshnessMap(runtime)
     const space = { personId: input.personId, spaceId: input.spaceId }
     const connecting = (ids: ReadonlySet<string>) =>
       runtime.listStatuses(space).pipe(
@@ -2284,9 +2347,10 @@ export function prepareSpaceMcpUnlessConfigured(
         Effect.asVoid,
       )
     const preparedKey = `${input.personId}\u0000${input.spaceId}`
-    const freshness = yield* spaceMcpFreshness(input.spaceId).pipe(
-      Effect.option,
-    )
+    const freshness = yield* spaceMcpPreparationFreshness(
+      input.personId,
+      input.spaceId,
+    ).pipe(Effect.option)
     if (
       (yield* runtime.configuredVersion(space)) !== undefined &&
       Option.isSome(freshness) &&

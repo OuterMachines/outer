@@ -152,7 +152,9 @@ function releasesNow(view: ReleaseView) {
   const pending = view.gates.flatMap((gate) =>
     gate.result !== null && !gate.consumed ? [gate.result] : [],
   )
-  const waiting = view.gates.some((gate) => gate.result === null)
+  const waiting = view.gates.some(
+    (gate) => gate.result === null && !gate.commandChild,
+  )
   const returning = view.gates.some(
     (gate) => gate.result === null && gate.returnQueued,
   )

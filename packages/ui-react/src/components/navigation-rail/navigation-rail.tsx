@@ -107,7 +107,7 @@ function NavigationRailActionButton({
         disabled={action.disabled ?? action.busy}
         onClick={action.onPress}
       >
-        <span {...stylex.props(s0.marker)} />
+        <span {...stylex.props(s0.marker, s0.unread)} />
         {action.busy ? (
           <RunningIcon size={16} tone="inherit" />
         ) : (

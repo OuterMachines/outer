@@ -5,7 +5,7 @@ import {
   DeclaredJobReceiptSchema,
 } from "@outer/gate/contracts/space-resources"
 import {
-  JobCommandResultSchema,
+  JobResultSchema,
   JobFileAccessSchema,
 } from "@outer/gate/contracts/space-resources/job-peer"
 import {
@@ -59,7 +59,7 @@ export const JobStartContent = Schema.Struct({
 export const JobReceiptContent = Schema.Struct({
   receipt: DeclaredJobReceiptSchema,
   physical: Schema.NullOr(PhysicalExecutionReceiptSchema),
-  result: Schema.NullOr(JobCommandResultSchema),
+  result: Schema.NullOr(JobResultSchema),
 })
 
 const refuse = () =>

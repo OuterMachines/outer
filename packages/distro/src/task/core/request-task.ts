@@ -67,7 +67,7 @@ import {
 } from "@outer/gate/contracts/task-external"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { and, asc, eq, like, lte } from "drizzle-orm"
+import { and, asc, eq, isNotNull, like, lte } from "drizzle-orm"
 import {
   Cause,
   Clock,
@@ -173,6 +173,7 @@ import {
   taskClockDueAt,
   taskScheduleDueAt,
   waitingCardsBelowRoots,
+  taskApprovalKey,
 } from "#outer/task/persistence/request-task-projection"
 import {
   commitTaskEntry,
@@ -349,9 +350,40 @@ export type RequestTaskServiceApi = {
     readonly taskId: string
     readonly attemptId: string
     readonly placeId: string
+    readonly computerId?: string | undefined
+    readonly spaceId?: string | undefined
+    readonly rootId?: string | undefined
+    readonly personId?: string | undefined
+    readonly parentTaskId?: string | undefined
+    readonly declarationKey?: string | undefined
     readonly permission: string
     readonly patterns: ReadonlyArray<string>
+    readonly onTaken?:
+      | ((held: {
+          readonly requestTaskId: string
+          readonly optionId: "approve" | "approve_task" | "approve_remember"
+        }) => void)
+      | undefined
   }) => RequestEffect<boolean>
+  readonly reserveCommandChildApproval: (input: {
+    readonly requestTaskId: string
+    readonly parentTaskId: string
+    readonly childKey: string
+    readonly spaceId: string
+    readonly rootId: string
+    readonly personId: string
+    readonly placeId: string
+    readonly computerId: string
+    readonly command: string
+  }) => RequestEffect<string>
+  readonly bindCommandChildApproval: (input: {
+    readonly reservationToken: string
+    readonly requestTaskId: string
+    readonly childTaskId: string
+  }) => RequestEffect<void>
+  readonly releaseCommandChildReservation: (
+    reservationToken: string,
+  ) => RequestEffect<void>
   readonly expireDue: (
     now: string,
     skip?: ReadonlySet<string>,
@@ -379,7 +411,10 @@ const AskedPermissionSchema = Schema.Struct({
   permission: Schema.String,
   patterns: Schema.Array(Schema.String),
   metadata: Schema.optional(
-    Schema.Struct({ placeId: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      placeId: Schema.optional(Schema.String),
+      placeComputer: Schema.optional(Schema.String),
+    }),
   ),
 })
 const ApprovedPermissionSchema = Schema.Struct({
@@ -2235,7 +2270,27 @@ export const requestTaskServiceLayer = Layer.effect(
 
     const SPENT_APPROVAL_METADATA_KEY =
       "outer.permission.approvalSpentByAttempt"
+    const APPROVED_COMMAND_CHILD_TASK_KEY =
+      "outer.permission.approvedCommandChildTaskId"
+    const SPENT_COMMAND_CHILD_METADATA_KEY =
+      "outer.permission.commandChildSpentByAttempt"
     const spentApprovals = new Set<string>()
+    const spentCommandApprovals = new Set<string>()
+    const boundCommandChildApprovals = new Map<string, string>()
+    const reservedCommandApprovals = new Map<
+      string,
+      {
+        readonly requestTaskId: string
+        readonly parentTaskId: string
+        readonly childKey: string
+        readonly spaceId: string
+        readonly rootId: string
+        readonly personId: string
+        readonly placeId: string
+        readonly computerId: string
+        readonly command: string
+      }
+    >()
     const askedPermission = (task: TaskView) =>
       Effect.gen(function* () {
         if (task.external?.kind !== "request") return Option.none()
@@ -2354,11 +2409,270 @@ export const requestTaskServiceLayer = Layer.effect(
                 return true
               }),
             )
-            if (taken) return true
+            if (taken) {
+              input.onTaken?.({
+                requestTaskId: held.taskId,
+                optionId: approved.value.response.optionId,
+              })
+              return true
+            }
+          }
+          if (
+            input.permission === "bash" &&
+            input.patterns.length === 1 &&
+            input.parentTaskId !== undefined &&
+            input.spaceId !== undefined &&
+            input.rootId !== undefined &&
+            input.personId !== undefined
+          ) {
+            const wantedPattern = input.patterns[0]
+            if (wantedPattern === undefined) return false
+            const commandKey = taskApprovalKey("bash", wantedPattern)
+            const claimCommandChild = (
+              requestTaskId: string,
+              expectedBoundChildId: string | undefined,
+            ) =>
+              commands.withTaskTransaction(
+                requestTaskId,
+                Effect.gen(function* () {
+                  if (spentCommandApprovals.has(requestTaskId)) return false
+                  const fresh = Option.getOrUndefined(
+                    yield* queries.getTask(requestTaskId),
+                  )
+                  if (
+                    fresh === undefined ||
+                    fresh.metadata?.[SPENT_COMMAND_CHILD_METADATA_KEY] !==
+                      undefined
+                  ) {
+                    spentCommandApprovals.add(requestTaskId)
+                    return false
+                  }
+                  if (
+                    expectedBoundChildId !== undefined &&
+                    fresh.metadata?.[APPROVED_COMMAND_CHILD_TASK_KEY] !==
+                      expectedBoundChildId
+                  )
+                    return false
+                  const approved = Schema.decodeUnknownOption(
+                    ApprovedPermissionSchema,
+                  )(yield* recordOf(fresh))
+                  const grantedPattern = Option.isSome(approved)
+                    ? approved.value.payload.patterns[0]
+                    : undefined
+                  if (
+                    Option.isNone(approved) ||
+                    grantedPattern === undefined ||
+                    approved.value.response.optionId !== "approve" ||
+                    approved.value.payload.permission !== "bash" ||
+                    approved.value.payload.metadata?.placeId !==
+                      input.placeId ||
+                    (input.computerId !== undefined &&
+                      approved.value.payload.metadata?.placeComputer !==
+                        input.computerId) ||
+                    approved.value.payload.patterns.length !== 1 ||
+                    taskApprovalKey("bash", grantedPattern) !== commandKey
+                  )
+                    return false
+                  yield* tasks.writePendingTask(fresh.taskId)
+                  yield* commitTaskUpdated({
+                    journal,
+                    place: yield* conversations.placeOfTask(fresh.taskId),
+                    taskId: fresh.taskId,
+                    updated: {
+                      changed: {
+                        metadata: {
+                          ...fresh.metadata,
+                          [APPROVED_COMMAND_CHILD_TASK_KEY]:
+                            fresh.metadata?.[APPROVED_COMMAND_CHILD_TASK_KEY] ??
+                            input.taskId,
+                          [SPENT_COMMAND_CHILD_METADATA_KEY]: input.attemptId,
+                          [SPENT_APPROVAL_METADATA_KEY]:
+                            fresh.metadata?.[SPENT_APPROVAL_METADATA_KEY] ??
+                            input.attemptId,
+                        },
+                      },
+                      removed: [],
+                      reason:
+                        "One-time parent command approval was spent by its command child Task.",
+                    },
+                    key: [SPENT_COMMAND_CHILD_METADATA_KEY, fresh.taskId],
+                    author: {
+                      kind: "runtime",
+                      personId: fresh.identity.personId,
+                    },
+                  })
+                  spentCommandApprovals.add(fresh.taskId)
+                  spentApprovals.add(fresh.taskId)
+                  return true
+                }),
+              )
+            if (input.declarationKey !== undefined)
+              for (const [token, reservation] of reservedCommandApprovals) {
+                if (
+                  reservation.parentTaskId !== input.parentTaskId ||
+                  reservation.childKey !== input.declarationKey ||
+                  reservation.spaceId !== input.spaceId ||
+                  reservation.rootId !== input.rootId ||
+                  reservation.personId !== input.personId ||
+                  reservation.placeId !== input.placeId ||
+                  (input.computerId !== undefined &&
+                    reservation.computerId !== input.computerId) ||
+                  taskApprovalKey("bash", reservation.command) !== commandKey
+                )
+                  continue
+                reservedCommandApprovals.delete(token)
+                if (
+                  yield* claimCommandChild(reservation.requestTaskId, undefined)
+                ) {
+                  boundCommandChildApprovals.delete(input.taskId)
+                  input.onTaken?.({
+                    requestTaskId: reservation.requestTaskId,
+                    optionId: "approve",
+                  })
+                  return true
+                }
+              }
+            const boundRequestId = boundCommandChildApprovals.get(input.taskId)
+            if (
+              boundRequestId !== undefined &&
+              !spentCommandApprovals.has(boundRequestId)
+            ) {
+              if (yield* claimCommandChild(boundRequestId, input.taskId)) {
+                boundCommandChildApprovals.delete(input.taskId)
+                input.onTaken?.({
+                  requestTaskId: boundRequestId,
+                  optionId: "approve",
+                })
+                return true
+              }
+            }
+            const parentResolved = yield* database.db
+              .select({
+                requestTaskId: taskRows.taskId,
+              })
+              .from(taskRows)
+              .where(
+                and(
+                  eq(taskRows.parentId, input.parentTaskId),
+                  eq(taskRows.spaceId, input.spaceId),
+                  eq(taskRows.rootId, input.rootId),
+                  eq(taskRows.personId, input.personId),
+                  isNotNull(taskRows.resultRecordedAt),
+                ),
+              )
+              .all()
+            for (const row of parentResolved) {
+              if (spentCommandApprovals.has(row.requestTaskId)) continue
+              const held = Option.getOrUndefined(
+                yield* queries.getTask(row.requestTaskId),
+              )
+              if (
+                held?.external?.kind !== "request" ||
+                held.external.askingTaskId !== input.parentTaskId ||
+                held.metadata?.[APPROVED_COMMAND_CHILD_TASK_KEY] !==
+                  input.taskId ||
+                held.metadata?.[SPENT_COMMAND_CHILD_METADATA_KEY] !== undefined
+              )
+                continue
+              if (yield* claimCommandChild(held.taskId, input.taskId)) {
+                boundCommandChildApprovals.delete(input.taskId)
+                input.onTaken?.({
+                  requestTaskId: held.taskId,
+                  optionId: "approve",
+                })
+                return true
+              }
+            }
           }
           return false
         }),
       )
+
+    const reserveCommandChildApproval: RequestTaskServiceApi["reserveCommandChildApproval"] =
+      (input) =>
+        bind(
+          crypto.randomUUIDv4.pipe(
+            Effect.map((token) => {
+              reservedCommandApprovals.set(token, {
+                requestTaskId: input.requestTaskId,
+                parentTaskId: input.parentTaskId,
+                childKey: input.childKey,
+                spaceId: input.spaceId,
+                rootId: input.rootId,
+                personId: input.personId,
+                placeId: input.placeId,
+                computerId: input.computerId,
+                command: input.command,
+              })
+              return token
+            }),
+          ),
+        )
+
+    const releaseCommandChildReservation: RequestTaskServiceApi["releaseCommandChildReservation"] =
+      (token) =>
+        Effect.sync(() => {
+          reservedCommandApprovals.delete(token)
+        })
+
+    const bindCommandChildApproval: RequestTaskServiceApi["bindCommandChildApproval"] =
+      (input) =>
+        bind(
+          Effect.gen(function* () {
+            if (spentCommandApprovals.has(input.requestTaskId)) {
+              reservedCommandApprovals.delete(input.reservationToken)
+              return
+            }
+            boundCommandChildApprovals.set(
+              input.childTaskId,
+              input.requestTaskId,
+            )
+            yield* commands.withTaskTransaction(
+              input.requestTaskId,
+              Effect.gen(function* () {
+                if (spentCommandApprovals.has(input.requestTaskId)) return
+                const fresh = Option.getOrUndefined(
+                  yield* queries.getTask(input.requestTaskId),
+                )
+                if (
+                  fresh === undefined ||
+                  fresh.metadata?.[SPENT_COMMAND_CHILD_METADATA_KEY] !==
+                    undefined ||
+                  fresh.metadata?.[APPROVED_COMMAND_CHILD_TASK_KEY] ===
+                    input.childTaskId
+                )
+                  return
+                yield* tasks.writePendingTask(fresh.taskId)
+                yield* commitTaskUpdated({
+                  journal,
+                  place: yield* conversations.placeOfTask(fresh.taskId),
+                  taskId: fresh.taskId,
+                  updated: {
+                    changed: {
+                      metadata: {
+                        ...fresh.metadata,
+                        [APPROVED_COMMAND_CHILD_TASK_KEY]: input.childTaskId,
+                      },
+                    },
+                    removed: [],
+                    reason:
+                      "Bound approved parent command authorization to its spawned command child Task.",
+                  },
+                  key: [
+                    APPROVED_COMMAND_CHILD_TASK_KEY,
+                    fresh.taskId,
+                    input.childTaskId,
+                  ],
+                  author: {
+                    kind: "runtime",
+                    personId: fresh.identity.personId,
+                  },
+                })
+              }),
+            )
+            reservedCommandApprovals.delete(input.reservationToken)
+          }),
+        )
 
     const closeOpen = (requestTaskId: string, now: string) =>
       commands.withTaskTransaction(
@@ -2443,6 +2757,9 @@ export const requestTaskServiceLayer = Layer.effect(
         ),
       waitOnApprovalsAskedBy,
       takeHeldApproval,
+      reserveCommandChildApproval,
+      bindCommandChildApproval,
+      releaseCommandChildReservation,
       waitForRequest: (input) =>
         bind(
           Effect.gen(function* () {

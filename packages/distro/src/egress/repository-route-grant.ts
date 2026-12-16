@@ -157,11 +157,34 @@ const decodeRepositoryRouteGrant = Schema.decodeUnknownSync(
   { onExcessProperty: "error" },
 )
 
+const REPOSITORY_ROUTE_PLACEHOLDER_PREFIX =
+  "{{OUTER_CREDENTIAL_SLOT:repository-route-grant:"
+const REPOSITORY_ROUTE_PLACEHOLDER_EXACT =
+  /^\{\{OUTER_CREDENTIAL_SLOT:(repository-route-grant:[A-Za-z0-9._-]{1,120})\}\}$/u
+const REPOSITORY_ROUTE_PLACEHOLDER_EMBEDDED =
+  /\{\{OUTER_CREDENTIAL_SLOT:(repository-route-grant:[A-Za-z0-9._-]{1,120})\}\}/u
+
 /** The only credential-bearing field a cell may present for a route grant. */
 export function repositoryRoutePlaceholder(grant: {
   readonly grantId: string
 }) {
   return `{{OUTER_CREDENTIAL_SLOT:${grant.grantId}}}`
+}
+
+export function repositoryRoutePlaceholderGrantId(
+  value: string,
+): string | null {
+  return REPOSITORY_ROUTE_PLACEHOLDER_EXACT.exec(value)?.[1] ?? null
+}
+
+export function extractRepositoryRoutePlaceholderGrantId(
+  value: string,
+): string | null {
+  return REPOSITORY_ROUTE_PLACEHOLDER_EMBEDDED.exec(value)?.[1] ?? null
+}
+
+export function containsRepositoryRoutePlaceholder(value: string): boolean {
+  return value.includes(REPOSITORY_ROUTE_PLACEHOLDER_PREFIX)
 }
 
 function repositoryRouteOrigin(repository: RepositoryRouteDestination) {
@@ -268,7 +291,7 @@ function grantError(
   })
 }
 
-function bindingMatches(
+export function repositoryRouteGrantMatchesBinding(
   grant: RepositoryRouteGrant,
   binding: RepositoryRouteLaunchBinding,
 ) {
@@ -279,7 +302,7 @@ function bindingMatches(
   )
 }
 
-function liveState(
+export function repositoryRouteGrantLiveState(
   grant: RepositoryRouteGrant,
   nowMilliseconds: number,
 ): RepositoryRouteGrant["state"] {
@@ -376,8 +399,9 @@ export const repositoryRouteGrantRepositoryLayer = Layer.sync(
           const nowMilliseconds = now ? Date.parse(now) : Date.now()
           return [...grants.values()].filter(
             (grant) =>
-              bindingMatches(grant, binding) &&
-              liveState(grant, nowMilliseconds) === "active",
+              repositoryRouteGrantMatchesBinding(grant, binding) &&
+              repositoryRouteGrantLiveState(grant, nowMilliseconds) ===
+                "active",
           )
         }),
       consume: (input) =>
@@ -386,7 +410,7 @@ export const repositoryRouteGrantRepositoryLayer = Layer.sync(
             const nowMilliseconds = input.now
               ? Date.parse(input.now)
               : Date.now()
-            if (!bindingMatches(grant, input.binding)) {
+            if (!repositoryRouteGrantMatchesBinding(grant, input.binding)) {
               return Effect.fail(
                 grantError(
                   "binding_mismatch",
@@ -405,7 +429,7 @@ export const repositoryRouteGrantRepositoryLayer = Layer.sync(
                 ),
               )
             }
-            const state = liveState(grant, nowMilliseconds)
+            const state = repositoryRouteGrantLiveState(grant, nowMilliseconds)
             if (state !== "active") {
               return Effect.fail(
                 grantError(
@@ -448,7 +472,10 @@ export const repositoryRouteGrantRepositoryLayer = Layer.sync(
           const stamp = revokedAt ?? new Date().toISOString()
           const revoked: string[] = []
           for (const grant of grants.values()) {
-            if (!bindingMatches(grant, binding) || grant.state === "revoked") {
+            if (
+              !repositoryRouteGrantMatchesBinding(grant, binding) ||
+              grant.state === "revoked"
+            ) {
               continue
             }
             store(

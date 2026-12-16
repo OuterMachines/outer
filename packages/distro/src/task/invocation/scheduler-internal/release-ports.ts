@@ -53,7 +53,12 @@ import {
   type TaskProgressDecision,
   wakesOnEach,
 } from "#outer/task/core/progress"
-import { hasUnreadInputs, latestAttemptOf } from "#outer/execution-core/rows"
+import { latestAttemptOf, queuedInputsOf } from "#outer/execution-core/rows"
+import {
+  filterAuthoritativeQueuedInputs,
+  settleRequestOf,
+  turnEndRequestOf,
+} from "#outer/execution-core/turn-end-requests"
 import { spaceArchived } from "#outer/spaces/space-archive"
 import type { TaskCommandServiceApi } from "#outer/task/commands/service"
 import { attemptExecutionOf } from "#outer/task/invocation/scheduler-internal/attempt-input"
@@ -305,14 +310,29 @@ export function makeReleasePorts(deps: {
 
   const holdsUnreadTurn = (task: TaskView) =>
     Effect.gen(function* () {
-      if (task.external !== undefined || !(yield* hasUnreadInputs(task.taskId)))
+      if (task.external !== undefined) return false
+      const relevant = (yield* queuedInputsOf(task.taskId)).filter(
+        (entry) => entry.kind === "turn" || entry.kind === "event",
+      )
+      if (relevant.length === 0) return false
+      const latest = latestOwnAttempt(task)
+      const settlesOnOwn =
+        latest?.settlement?.terminalOutcome?.kind === "succeeded" &&
+        !(task.standing === true && task.declaration !== undefined) &&
+        ((yield* turnEndRequestOf(latest.attemptId))?.settle === true ||
+          (yield* settleRequestOf(task.taskId)) !== null)
+      if (
+        settlesOnOwn &&
+        filterAuthoritativeQueuedInputs(relevant, task.content.turns).length ===
+          0
+      )
         return false
       const released = yield* view(task.taskId)
       return (
         released !== null &&
         released.startsFromGates &&
         !released.held &&
-        (latestOwnAttempt(task) !== undefined ||
+        (latest !== undefined ||
           !released.gates.some((gate) => gate.result === null))
       )
     })
@@ -337,7 +357,9 @@ export function makeReleasePorts(deps: {
         released.closedAs !== null ||
         released.held ||
         !released.startsFromGates ||
-        released.gates.some((gate) => gate.result === null)
+        released.gates.some(
+          (gate) => gate.result === null && !gate.commandChild,
+        )
         ? ({ kind: "none" } satisfies OwnStep)
         : yield* unreadStart(task, [])
     })

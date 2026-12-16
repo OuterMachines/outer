@@ -1,0 +1,2 @@
+CREATE INDEX `outer_lead_feed_rev_kind_idx` ON `outer_lead_feed` (`owner`,`revision`,`kind`,`item_id`);--> statement-breakpoint
+CREATE INDEX `outer_records_pending_owner_ref_idx` ON `outer_records` (`owner`,`record_ref`,`stream`,`record_id`) WHERE "outer_records"."state" = 'pending';

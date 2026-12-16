@@ -416,6 +416,7 @@ export interface SandboxRunInput {
     inputSchema: SandboxBoundaryRecord
     folderBindingRequired?: boolean
     runsInPlace?: true
+    returnsJob?: true
   }>
   mcpResourceDefinitions?: Array<{
     serverId: string

@@ -41,6 +41,7 @@ const TOOL_EXECUTION_CATALOG_CURSOR_SCHEMA_VERSION =
   "tool-execution-catalog-cursor.v1" as const
 
 const NonEmptyTrimmedString = Schema.Trim.check(Schema.isMinLength(1))
+const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0))
 const NonNegativeNumber = Schema.Number.check(
   Schema.isFinite(),
   Schema.isGreaterThanOrEqualTo(0),
@@ -808,11 +809,14 @@ export type ProgramToolInPlaceRequest = Schema.Schema.Type<
   typeof ProgramToolInPlaceRequest
 >
 
+export const PROGRAM_RUN_MAX_TIMEOUT_MS = 600_000
+
 export const ProgramRunRequest = Schema.Struct({
   command: NonEmptyTrimmedString,
   stdin: Schema.optional(Schema.String),
   tty: Schema.optional(Schema.Boolean),
   place: Schema.optional(NonEmptyTrimmedString),
+  timeoutMs: Schema.optional(PositiveInteger),
 })
 export type ProgramRunRequest = Schema.Schema.Type<typeof ProgramRunRequest>
 
@@ -827,6 +831,8 @@ export const ProgramRunResult = Schema.Struct({
   stderr: Schema.String,
   exitCode: Schema.NullOr(Schema.Int),
   cwd: Schema.optional(Schema.NonEmptyString),
+  timedOut: Schema.optional(Schema.Literal(true)),
+  timeoutMs: Schema.optional(PositiveInteger),
 })
 export type ProgramRunResult = Schema.Schema.Type<typeof ProgramRunResult>
 
@@ -871,9 +877,9 @@ export interface ProgramPlaceHost {
   ): Promise<import("@outer/services/sandbox/runner").RunnerJobResult>
   withdrawnTools?(signal?: AbortSignal): Promise<readonly string[]>
   waitForChild?(
-    ids: readonly [string, ...string[]],
+    request: import("@outer/services/sandbox/runner").RunnerChildWait,
     signal: AbortSignal,
-  ): Promise<Schema.Json>
+  ): Promise<import("@outer/services/sandbox/runner").RunnerChildOutcome>
   planCommand?(
     request: import("@outer/services/sandbox/runner").ProgramCommand,
   ): Promise<

@@ -135,13 +135,16 @@ function jobItem(
     revision: receipt?.revision ?? 0,
     state,
     ...request.executor,
-    command: request.job.workload.argv
-      .map((word) =>
-        /^[a-zA-Z0-9_./:@%+,=-]+$/u.test(word)
-          ? word
-          : "'" + word.replaceAll("'", "'\"'\"'") + "'",
-      )
-      .join(" "),
+    command:
+      request.job.workload.kind === "tool"
+        ? request.job.workload.tool
+        : request.job.workload.argv
+            .map((word) =>
+              /^[a-zA-Z0-9_./:@%+,=-]+$/u.test(word)
+                ? word
+                : "'" + word.replaceAll("'", "'\"'\"'") + "'",
+            )
+            .join(" "),
     startedAt: entry.authoredAt,
   }
   const executionId =
@@ -153,7 +156,11 @@ function jobItem(
     job.gpu = request.job.require.accelerator.device
   if (outcome?.state === "failed") job.error = outcome.error.message
   if (outcome?.state === "needs_review") job.error = outcome.reason
-  if (saved?.result && (state === "completed" || state === "failed"))
+  if (
+    saved?.result &&
+    "stdout" in saved.result &&
+    (state === "completed" || state === "failed")
+  )
     Object.assign(job, saved.result)
   const summary = "Compute job " + state.replaceAll("_", " ")
   return {
@@ -165,7 +172,10 @@ function jobItem(
       attemptId,
       authoredAt: entry.authoredAt,
       summary,
-      name: "run",
+      name:
+        request.job.workload.kind === "tool"
+          ? request.job.workload.tool
+          : "run",
       toolCallId: "job:" + identity.receiptId,
       durationMs: Math.max(
         0,

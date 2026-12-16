@@ -26,6 +26,8 @@ import {
 } from "@outer/gate/contracts/computer-setup"
 import {
   transcribeOnAnotherComputer,
+  transcriptionBinding,
+  transcriptionProcessing,
   transcriptionPlacement,
 } from "#outer/apps/services/computer-transcription"
 import { capturedServices } from "#outer/effect/captured-services"
@@ -33,7 +35,11 @@ import {
   metadataString,
   providerCapabilities,
 } from "#outer/plugins/runtime-source-schema"
-import { listActiveGatewayPluginRuntimeSourcesForUser } from "#outer/plugins/plugin-sources"
+import { parsePlaceName } from "@outer/gate/contracts/place"
+import {
+  listActiveGatewayPluginRuntimeSourcesForUser,
+  pluginScopeForSpace,
+} from "#outer/plugins/plugin-sources"
 import { artifactTranscriptionRuntime } from "#outer/runtime/services/plugin-runtime/artifact-service-proxies"
 import { spaceRulesForSpace } from "#outer/spaces/space-rules"
 import { TaskPlaces, taskPlaceFiles } from "#outer/execution-host/task-places"
@@ -117,7 +123,6 @@ function resolveTranscriptionPersonId(input: TranscriptionRequestInput) {
 function selectedTranscriptionService(input: TranscriptionRequestInput) {
   return Effect.gen(function* () {
     const transcriptionServiceId = stringOrEmpty(input.transcriptionServiceId)
-    if (transcriptionServiceId) return transcriptionServiceId
     const dictationServiceId = stringOrEmpty(input.dictationServiceId)
     if (dictationServiceId) {
       const personId = yield* resolveTranscriptionPersonId(input)
@@ -125,50 +130,58 @@ function selectedTranscriptionService(input: TranscriptionRequestInput) {
         personId,
         dictationServiceId,
       })
-      if (backing) return backing
+      if (
+        !backing ||
+        (transcriptionServiceId && backing !== transcriptionServiceId)
+      )
+        return null
+      return backing
     }
+    if (transcriptionServiceId) return transcriptionServiceId
     const providerId = stringOrEmpty(input.providerId)
     if (providerId) return providerId
     const explicitService = input.service?.trim()
     if (explicitService) return explicitService
     if (input.inferSelectedDictationService) {
       const personId = yield* resolveTranscriptionPersonId(input)
+      const spaceId = yield* spaceIdOrMain(
+        personId,
+        stringOrEmpty(input.spaceSlug) || null,
+      )
       const state = yield* readSpaceDictationState({
         personId,
-        spaceSlug: stringOrEmpty(input.spaceSlug) || null,
+        spaceSlug: spaceId,
       })
+      const scope = yield* pluginScopeForSpace({ personId, spaceId })
+      const sources = yield* listActiveGatewayPluginRuntimeSourcesForUser(
+        personId,
+        { scope },
+      )
       const selected = resolveSelectedDictation({
         state,
-        services: yield* listDictationServices({ personId }),
-      })
-      if (selected === null) return null
-      return (
-        selected.transcriptionServiceId ??
-        (yield* backingTranscriptionServiceForDictationService({
+        services: yield* listDictationServices({
           personId,
-          dictationServiceId: selected.dictationServiceId,
-        }))
+          catalog: { spaceId, sources },
+        }),
+      })
+      if (!selected?.transcriptionServiceId) return null
+      const binding = transcriptionBinding(
+        sources,
+        selected.transcriptionServiceId,
       )
+      if (!binding || binding.source.pluginId !== selected.pluginId) return null
+      if (
+        state.selectionMode !== "selected" &&
+        transcriptionProcessing(binding.record) === "external"
+      )
+        return yield* new TranscriptionRefused({
+          code: "service_not_selected",
+          message:
+            "Choose an external transcription service explicitly in this Space before sending audio off this computer.",
+        })
+      return selected.transcriptionServiceId
     }
     return null
-  })
-}
-
-function runtimeSourcesForService(input: {
-  readonly personId: string
-  readonly transcriptionServiceId: string
-}) {
-  return Effect.gen(function* () {
-    return (yield* listActiveGatewayPluginRuntimeSourcesForUser(
-      input.personId,
-    )).filter((source) =>
-      providerCapabilities(source.providers, "transcription_service").some(
-        (provide) =>
-          metadataString(provide.transcriptionServiceId) ===
-            input.transcriptionServiceId ||
-          metadataString(provide.id) === input.transcriptionServiceId,
-      ),
-    )
   })
 }
 
@@ -195,27 +208,6 @@ function backingTranscriptionServiceForDictationService(input: {
         }
         return decoded.value.transcriptionServiceId?.trim() || null
       }
-    }
-    return null
-  })
-}
-
-function resolveRuntime(input: {
-  readonly personId: string
-  readonly spaceId: string
-  readonly transcriptionServiceId: string
-}) {
-  return Effect.gen(function* () {
-    for (const source of yield* runtimeSourcesForService({
-      personId: input.personId,
-      transcriptionServiceId: input.transcriptionServiceId,
-    })) {
-      return yield* artifactTranscriptionRuntime({
-        source,
-        personId: input.personId,
-        spaceId: input.spaceId,
-        transcriptionServiceId: input.transcriptionServiceId,
-      })
     }
     return null
   })
@@ -334,44 +326,69 @@ function transcribeWithRuntime(input: {
 
 function placeTranscription(input: {
   readonly personId: string
+  readonly spaceId: string
   readonly transcriptionServiceId: string
+  readonly peer?: boolean
 }) {
   return Effect.gen(function* () {
-    const source = (yield* runtimeSourcesForService(input))[0]
-    return source === undefined
-      ? ({ kind: "here" } as const)
-      : yield* transcriptionPlacement({
-          personId: input.personId,
-          pluginId: source.pluginId,
-        })
+    const scope = yield* pluginScopeForSpace(input)
+    const sources = yield* listActiveGatewayPluginRuntimeSourcesForUser(
+      input.personId,
+      { scope },
+    )
+    const binding = transcriptionBinding(sources, input.transcriptionServiceId)
+    if (!binding)
+      return yield* new TranscriptionRefused({
+        code: "service_unavailable",
+        message: `Transcription service "${input.transcriptionServiceId}" is unavailable for this Space.`,
+      })
+    const processing = transcriptionProcessing(binding.record)
+    if (input.peer && processing !== "legacy")
+      return yield* new TranscriptionRefused({
+        code: "service_unavailable",
+        message:
+          "This service does not accept clips forwarded from another computer.",
+      })
+    const placement = yield* transcriptionPlacement({
+      personId: input.personId,
+      pluginId: binding.source.pluginId,
+      processing,
+    })
+    if (placement.kind === "nowhere")
+      return yield* new TranscriptionRefused({
+        code: "service_unavailable",
+        message: placement.reason,
+      })
+    const { source } = binding
+    return { source, processing, placement }
   })
 }
+
+type PlacedTranscription = Effect.Success<ReturnType<typeof placeTranscription>>
 
 export function answerComputerTranscription(
   input: ComputerTranscriptionPeerRequest,
 ) {
   return Effect.gen(function* () {
     const personId = input.person.contextIdentityId
-    const placed = yield* placeTranscription({
+    const spaceId = yield* spaceIdOrMain(personId, input.space)
+    const { source, placement } = yield* placeTranscription({
       personId,
+      spaceId,
+      peer: true,
       transcriptionServiceId: input.transcriptionServiceId,
     })
-    if (placed.kind !== "here")
+    if (placement.kind !== "here")
       return {
         kind: "refused",
         message: "This computer is not set up for this service.",
       } satisfies ComputerTranscriptionPeerReply
-    const spaceId = yield* spaceIdOrMain(personId, input.space)
-    const runtime = yield* resolveRuntime({
+    const runtime = yield* artifactTranscriptionRuntime({
       personId,
       spaceId,
+      source,
       transcriptionServiceId: input.transcriptionServiceId,
     })
-    if (!runtime)
-      return {
-        kind: "refused",
-        message: `Transcription service "${input.transcriptionServiceId}" is unavailable on this computer.`,
-      } satisfies ComputerTranscriptionPeerReply
     const result = yield* transcribeWithRuntime({
       decoded: decodeTranscriptionInput({
         dataBase64: input.dataBase64,
@@ -403,7 +420,10 @@ export function answerComputerTranscription(
   )
 }
 
-function transcribeAudio(input: TranscriptionRequestInput) {
+function transcribeAudio(
+  input: TranscriptionRequestInput,
+  expected?: { readonly id: string; readonly placed: PlacedTranscription },
+) {
   return Effect.gen(function* () {
     const decoded = decodeTranscriptionInput(input)
     const explicitPersonId = decoded.personId?.trim()
@@ -438,19 +458,34 @@ function transcribeAudio(input: TranscriptionRequestInput) {
       personId,
       stringOrEmpty(decoded.spaceSlug) || null,
     )
-    const placed = yield* placeTranscription({
+    const { source, processing, placement } = yield* placeTranscription({
       personId,
+      spaceId,
       transcriptionServiceId: selectedService,
     })
-    if (placed.kind === "nowhere")
+    if (
+      expected &&
+      (selectedService !== expected.id ||
+        expected.placed.processing !== processing ||
+        expected.placed.source.pluginId !== source.pluginId ||
+        expected.placed.source.artifactFingerprint !==
+          source.artifactFingerprint)
+    )
       return yield* new TranscriptionRefused({
         code: "service_unavailable",
-        message: placed.reason,
+        message:
+          "The transcription selection changed while reading the file. Choose the service again.",
       })
-    if (placed.kind === "elsewhere") {
+    if (placement.kind === "elsewhere") {
+      if (processing !== "legacy")
+        return yield* new TranscriptionRefused({
+          code: "service_unavailable",
+          message: "This transcription service cannot forward clips.",
+        })
       const reply = yield* transcribeOnAnotherComputer({
         personId,
-        computers: placed.computers,
+        processing,
+        computers: placement.computers,
         request: {
           space: spaceId,
           transcriptionServiceId: selectedService,
@@ -477,17 +512,12 @@ function transcribeAudio(input: TranscriptionRequestInput) {
         transcriptionServiceId: selectedService,
       })
     }
-    const runtime = yield* resolveRuntime({
+    const runtime = yield* artifactTranscriptionRuntime({
       personId,
       spaceId,
+      source,
       transcriptionServiceId: selectedService,
     })
-    if (!runtime) {
-      return yield* new TranscriptionRefused({
-        code: "service_unavailable",
-        message: `Transcription service "${selectedService}" is unavailable for this space.`,
-      })
-    }
     const result = yield* transcribeWithRuntime({
       decoded,
       service: runtime,
@@ -653,7 +683,29 @@ export function readAttemptFolderFile(input: {
   })
 }
 
+function localAudioPlace(taskId: string, named: string | undefined) {
+  return Effect.gen(function* () {
+    const places = yield* Effect.serviceOption(TaskPlaces)
+    const asked = named ?? (yield* taskDefaultPlace(taskId))
+    if (Option.isNone(places))
+      return yield* Effect.fail(
+        new Error("This Gateway cannot verify the audio file's computer."),
+      )
+    const key = yield* places.value.keyOf(taskId, asked)
+    if (key.includes("@"))
+      return yield* Effect.fail(
+        new Error(
+          "This service only transcribes audio on this computer. Choose a local Place.",
+        ),
+      )
+    const { vm } = parsePlaceName(asked)
+    const here = places.value.ownPlace(key)
+    return vm === undefined ? here : `${here}:${vm}`
+  })
+}
+
 export function answerTranscriptionRequest(input: {
+  readonly personId: string
   readonly spaceId: string
   readonly taskId: string
   readonly attemptId: string
@@ -676,11 +728,32 @@ export function answerTranscriptionRequest(input: {
       return yield* Effect.fail(
         new Error("A transcription request answers only its own call."),
       )
+    const selection = {
+      personId: input.personId,
+      spaceSlug: input.spaceId,
+      inferSelectedDictationService: true,
+    }
+    const id = yield* selectedTranscriptionService(selection)
+    if (!id)
+      return yield* Effect.fail(
+        new Error(
+          "The Space has no available transcription service. Check the selected service on this computer before reading audio.",
+        ),
+      )
+    const placed = yield* placeTranscription({
+      personId: input.personId,
+      spaceId: input.spaceId,
+      transcriptionServiceId: id,
+    })
+    const place =
+      placed.processing === "local"
+        ? yield* localAudioPlace(input.taskId, request.place)
+        : request.place
     const audio = yield* readTaskPlaceFile({
       taskId: input.taskId,
       attemptId: input.attemptId,
       runnerPlace: input.runnerPlace,
-      place: request.place,
+      place,
       path: request.path,
       maximumBytes: TRANSCRIPTION_FILE_MAXIMUM_BYTES,
       use: "transcribed",
@@ -692,8 +765,7 @@ export function answerTranscriptionRequest(input: {
         ),
       )
     const transcription: Types.Mutable<TranscriptionRequestInput> = {
-      spaceSlug: input.spaceId,
-      inferSelectedDictationService: true,
+      ...selection,
       dataBase64: Buffer.from(audio).toString("base64"),
       mimeType: request.mimeType,
       filename: yield* Path.pipe(
@@ -701,7 +773,7 @@ export function answerTranscriptionRequest(input: {
         Effect.provide(BunPath.layer),
       ),
     }
-    const transcribed = yield* transcribeAudio(transcription)
+    const transcribed = yield* transcribeAudio(transcription, { id, placed })
     const answered: RunnerHostMcpRequestResult = {
       ok: true,
       result: { ...transcribed },

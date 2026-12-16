@@ -48,16 +48,23 @@ function steeredLines(task: TaskView, attached: AttachedByTurn) {
   const recorded = new Map(
     task.content.turns.map((turn) => [turn.turnId, turn]),
   )
+  const steered = taskSteeredTurns(task).filter((turn) => turn.text.length > 0)
   const notes = taskSteeringNotes(task)
-  return taskSteeredTurns(task)
-    .filter((turn) => turn.text.length > 0)
-    .map((turn, index) => {
-      const own = recorded.get(turn.turnId)
-      const files = attached.get(turn.turnId) ?? []
-      return own !== undefined && forwardedTurnLines(own).length > 0
-        ? consumedTurnLine({ turn: own, attached: files })
-        : [notes[index] ?? "", ...attachedFileLines(files)].join("\n")
-    })
+  const noteByTurnId = new Map(
+    steered.map((turn, index) => [turn.turnId, notes[index] ?? ""] as const),
+  )
+  return taskSteeredTurns(task).flatMap((turn) => {
+    const own = recorded.get(turn.turnId)
+    const files = attached.get(turn.turnId) ?? []
+    if (own !== undefined && forwardedTurnLines(own).length > 0)
+      return [consumedTurnLine({ turn: own, attached: files })]
+    if (turn.text.length === 0) return []
+    return [
+      [noteByTurnId.get(turn.turnId) ?? "", ...attachedFileLines(files)].join(
+        "\n",
+      ),
+    ]
+  })
 }
 
 function saidToGoallessTask(task: TaskView, attached: AttachedByTurn) {

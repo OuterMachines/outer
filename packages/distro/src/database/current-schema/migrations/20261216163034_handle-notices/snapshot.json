@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "e2a91834-3618-4244-812b-6a0cc7a6cbb6",
+  "id": "4b935e4b-7893-4df7-92be-8a5adec7ff00",
   "prevIds": [
-    "6ce8654c-6f76-471f-98a2-84d234089e09"
+    "c221f882-6b8c-4971-9ac2-465635db6081"
   ],
   "ddl": [
     {
@@ -208,6 +208,10 @@
     },
     {
       "name": "outer_handle_attachments",
+      "entityType": "tables"
+    },
+    {
+      "name": "outer_handle_notices",
       "entityType": "tables"
     },
     {
@@ -5263,6 +5267,126 @@
       "name": "ended_listed",
       "entityType": "columns",
       "table": "outer_handle_attachments"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "task_id",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "server_id",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "handle_id",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "attached_at_millis",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notice_key",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "text",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "mode",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "fallback",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "created_at_millis",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "claimed_by",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "grant_revision",
+      "entityType": "columns",
+      "table": "outer_handle_notices"
     },
     {
       "type": "text",
@@ -24811,6 +24935,15 @@
         "id"
       ],
       "nameExplicit": false,
+      "name": "outer_handle_notices_pk",
+      "table": "outer_handle_notices",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
       "name": "outer_hosted_place_receipts_pk",
       "table": "outer_hosted_place_receipts",
       "entityType": "pks"
@@ -26908,6 +27041,32 @@
           "isExpression": false
         },
         {
+          "value": "revision",
+          "isExpression": false
+        },
+        {
+          "value": "kind",
+          "isExpression": false
+        },
+        {
+          "value": "item_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_lead_feed_rev_kind_idx",
+      "entityType": "indexes",
+      "table": "outer_lead_feed"
+    },
+    {
+      "columns": [
+        {
+          "value": "owner",
+          "isExpression": false
+        },
+        {
           "value": "task",
           "isExpression": false
         },
@@ -27052,6 +27211,50 @@
       "name": "outer_handle_attachments_task_idx",
       "entityType": "indexes",
       "table": "outer_handle_attachments"
+    },
+    {
+      "columns": [
+        {
+          "value": "task_id",
+          "isExpression": false
+        },
+        {
+          "value": "claimed_by",
+          "isExpression": false
+        },
+        {
+          "value": "mode",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_handle_notices_task_idx",
+      "entityType": "indexes",
+      "table": "outer_handle_notices"
+    },
+    {
+      "columns": [
+        {
+          "value": "claimed_by",
+          "isExpression": false
+        },
+        {
+          "value": "mode",
+          "isExpression": false
+        },
+        {
+          "value": "created_at_millis",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "outer_handle_notices_outbox_idx",
+      "entityType": "indexes",
+      "table": "outer_handle_notices"
     },
     {
       "columns": [
@@ -27734,6 +27937,32 @@
       "where": "\"outer_records\".\"state\" = 'set_aside'",
       "origin": "manual",
       "name": "outer_records_set_aside_idx",
+      "entityType": "indexes",
+      "table": "outer_records"
+    },
+    {
+      "columns": [
+        {
+          "value": "owner",
+          "isExpression": false
+        },
+        {
+          "value": "record_ref",
+          "isExpression": false
+        },
+        {
+          "value": "stream",
+          "isExpression": false
+        },
+        {
+          "value": "record_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "\"outer_records\".\"state\" = 'pending'",
+      "origin": "manual",
+      "name": "outer_records_pending_owner_ref_idx",
       "entityType": "indexes",
       "table": "outer_records"
     },

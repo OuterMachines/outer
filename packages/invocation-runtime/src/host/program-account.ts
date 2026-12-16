@@ -92,6 +92,13 @@ export function accountCall(input: {
       { accountAlias: selected.alias, callableAddress },
       { callId, executionId, signal },
     )
+    const afterHookFields =
+      answer.afterHooksRequired === undefined
+        ? { afterHooks: answer.afterHooks }
+        : {
+            afterHooks: answer.afterHooks,
+            afterHooksRequired: answer.afterHooksRequired,
+          }
     const { accountId: _, account: __, ...params } = next
     if (choice.kind === "selected_space_account") {
       if (!implicit(schema) || "accountId" in schema.properties) return denied
@@ -101,11 +108,11 @@ export function accountCall(input: {
       return {
         kind: "changed",
         input: { ...params, accountId: choice.accountId },
-        afterHooks: answer.afterHooks,
+        ...afterHookFields,
       }
     }
     admitted = true
-    return { kind: "changed", input: params, afterHooks: answer.afterHooks }
+    return { kind: "changed", input: params, ...afterHookFields }
   }
   return { hook, confirmed: () => admitted }
 }

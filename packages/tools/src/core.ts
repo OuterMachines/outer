@@ -79,6 +79,7 @@ export interface CoreToolPlaceExecResult {
   exitCode: number | null
   sessionId?: number
   running?: boolean
+  timedOut?: boolean
 }
 
 export interface CoreToolPlaceStatResult {
@@ -138,6 +139,7 @@ interface LocalExecSession {
   stderrTruncated?: boolean
   exitCode: number | null
   settled: Promise<void>
+  timedOut?: boolean
   timeout?: ReturnType<typeof setTimeout>
   killTimeout?: ReturnType<typeof setTimeout>
 }
@@ -255,6 +257,7 @@ async function waitForSession(
       ...output,
       exitCode: session.exitCode ?? 0,
       running: false,
+      ...(session.timedOut === true ? { timedOut: true } : {}),
     }
   }
 
@@ -429,6 +432,7 @@ function registerLocalExecSession(input: {
     const boundedTimeoutMs = Math.min(timeoutMs, MAX_SETTIMEOUT_MS)
     session.timeout = setTimeout(() => {
       if (session.exitCode === null) {
+        session.timedOut = true
         session.stderr += `Command timed out after ${boundedTimeoutMs}ms.\n`
         terminateLocalExecSessionProcessTree(session)
       }

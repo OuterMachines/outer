@@ -1841,6 +1841,29 @@ function messageAskedSentence(input: {
   return `${sentTo} and asked the question. End your turn without settling: the answer comes back to you as a turn with one value per field.`
 }
 
+const SendMessageHintInputSchema = Schema.Struct({
+  text: Schema.optional(Schema.Unknown),
+  body: Schema.optional(Schema.Unknown),
+  to: Schema.optional(Schema.Unknown),
+})
+
+function sendMessageInputRefusal(argumentsValue: unknown): string | undefined {
+  const input = Option.getOrUndefined(
+    Schema.decodeUnknownOption(SendMessageHintInputSchema)(argumentsValue),
+  )
+  if (input === undefined) return undefined
+  const hints: Array<string> = []
+  if (input.body !== undefined && input.text === undefined)
+    hints.push(
+      'tools.tasks.sendMessage takes "text", not "body". Pass the message content in text.',
+    )
+  if (Predicate.isString(input.to))
+    hints.push(
+      'tools.tasks.sendMessage takes an object for "to", not a bare string — pass { kind: "conversation", taskId: "..." } or { kind: "channel", channel: "...", thread: "..." }.',
+    )
+  return hints.length === 0 ? undefined : `${hints.join(" ")} Nothing was sent.`
+}
+
 export function sendMessage(
   deps: MessageSendDependencies,
   invocation: TaskPublishedToolInvocationInput,
@@ -1854,6 +1877,9 @@ export function sendMessage(
       )?.question,
     )
     if (unsupported !== undefined) return yield* refusal(unsupported)
+    const inputHint = sendMessageInputRefusal(invocation.arguments)
+    if (inputHint !== undefined)
+      return yield* taskVerbRefusal(inputHint, "invalid_arguments")
     const args = yield* strictDecode(MessageSendInputSchema)(
       invocation.arguments,
     ).pipe(

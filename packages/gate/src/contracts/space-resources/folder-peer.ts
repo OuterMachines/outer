@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import {
+  DeclaredCommandJobRequestSchema,
   DeclaredJobRequestSchema,
   FolderCommitStatusSchema,
   FolderFileTargetSchema,
@@ -55,6 +56,10 @@ export const JobFolderPeerRequestSchema = Schema.Struct({
   ]),
 })
 export type JobFolderPeerRequest = typeof JobFolderPeerRequestSchema.Type
+export const CommandFolderPeerRequestSchema = Schema.Struct({
+  ...JobFolderPeerRequestSchema.fields,
+  request: DeclaredCommandJobRequestSchema,
+})
 export const JobFolderPeerReplySchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("manifest"),

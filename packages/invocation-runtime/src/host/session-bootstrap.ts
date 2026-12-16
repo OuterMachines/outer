@@ -835,6 +835,7 @@ async function bootstrapExecutorSession(
     publishedCallables: opening.publishedCallables,
     toolTools: toolPackageTools,
     mcpTools: mcpProxyTools,
+    mcpToolDefinitions: opening.mcpToolDefinitions,
   })
   if (executionSurfaceExecution?.capabilities?.toolDispatch)
     rawToolInventory.push(...(input.workspaceTools ?? []))

@@ -225,6 +225,8 @@ function nativeRootSpaceVisibilityReadLayer(input: {
         getStoredTask: queries.getStoredTask,
         getTaskForIdentity: queries.getTaskForIdentity,
         listTask: queries.listTask,
+        listTaskUsageMetadata: queries.listTaskUsageMetadata,
+        listAttemptUsageMetrics: queries.listAttemptUsageMetrics,
         listTaskForIdentity: queries.listTaskForIdentity,
         listTaskForPerson: queries.listTaskForPerson,
         listTaskUnsettledOrAttempting: queries.listTaskUnsettledOrAttempting,

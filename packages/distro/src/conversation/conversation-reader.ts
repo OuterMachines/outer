@@ -3817,6 +3817,9 @@ export const conversationReaderLayer = Layer.effect(
         const forwardedFromTurn = sql<
           string | null
         >`json_extract(${outerJournalContent.valueJson}, '$.metadata.steering.forwardedFrom.turnId')`
+        const forwardedEntriesJson = sql<
+          string | null
+        >`json_extract(${outerJournalContent.valueJson}, '$.metadata.steering.forwarded')`
         const forwardedTurns =
           counted.length === 0
             ? []
@@ -3825,6 +3828,7 @@ export const conversationReaderLayer = Layer.effect(
                   subject: outerRecords.recordRef,
                   taskId: forwardedFromTask,
                   turnId: forwardedFromTurn,
+                  forwarded: forwardedEntriesJson,
                 })
                 .from(
                   unreadIn(
@@ -3861,12 +3865,34 @@ export const conversationReaderLayer = Layer.effect(
                     readFailed("The threads' forwarded turns are unreadable."),
                   ),
                 )
+        const decodeForwardedList = Schema.decodeUnknownOption(
+          Schema.fromJsonString(
+            Schema.Array(
+              Schema.Struct({
+                from: Schema.Struct({
+                  taskId: Schema.NonEmptyString,
+                  turnId: Schema.NonEmptyString,
+                }),
+              }),
+            ),
+          ),
+        )
         const forwardedRead = new Map<string, Array<TaskThreadForwardedTurn>>()
         for (const row of forwardedTurns) {
-          if (row.taskId === null || row.turnId === null) continue
+          const listed =
+            row.forwarded === null
+              ? Option.none()
+              : decodeForwardedList(row.forwarded)
+          const entries =
+            Option.isSome(listed) && listed.value.length > 0
+              ? listed.value.map((entry) => entry.from)
+              : row.taskId !== null && row.turnId !== null
+                ? [{ taskId: row.taskId, turnId: row.turnId }]
+                : []
+          if (entries.length === 0) continue
           forwardedRead.set(row.subject, [
             ...(forwardedRead.get(row.subject) ?? []),
-            { taskId: row.taskId, turnId: row.turnId },
+            ...entries,
           ])
         }
         const replies = new Map<string, number>()

@@ -32,7 +32,6 @@ import {
   max,
   min,
   ne,
-  notExists,
   or,
   sql,
 } from "drizzle-orm"
@@ -84,6 +83,7 @@ import {
   undoSetAsideInCommit,
   type UndoneInCommit,
 } from "#outer/task/core/set-aside-undo"
+import { refoldReturnsOfSource } from "#outer/task/core/return-kinds"
 import {
   leadLinkedHub,
   leadResyncHub,
@@ -121,6 +121,8 @@ import {
   outerJournalContent,
   outerJournalHolds,
   outerRecords,
+  recordIsPending,
+  recordReceiptAbsent,
   recordTakesEffect,
   REFUSED_BY_ITS_KIND,
   REFUSED_BY_ITS_STREAM,
@@ -408,6 +410,12 @@ const takeOne = (input: {
           valueRef: piece.object.digest,
         }).pipe(Effect.mapError(notTaken))
     if (setAside !== null) {
+      if (entry.stream?.family === "task")
+        yield* refoldReturnsOfSource(
+          database,
+          { taskId: entry.subject, entryId: one.record.id },
+          false,
+        ).pipe(Effect.mapError(notTaken))
       const task =
         entry.stream?.family === "task" && entry.scope.kind === "space"
           ? Option.some({
@@ -759,17 +767,7 @@ const hasEarlierUntakenOrHeld = (
           eq(outerLeadFeed.owner, owner),
           lt(outerLeadFeed.revision, beforeRevision),
           inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-          notExists(
-            database.db
-              .select({ recordId: outerRecords.recordId })
-              .from(outerRecords)
-              .where(
-                and(
-                  eq(outerRecords.recordId, outerLeadFeed.itemId),
-                  eq(outerRecords.revision, outerLeadFeed.revision),
-                ),
-              ),
-          ),
+          recordReceiptAbsent(outerLeadFeed.itemId, outerLeadFeed.revision),
         ),
       )
       .limit(1)
@@ -784,9 +782,7 @@ const hasEarlierUntakenOrHeld = (
     const pending = yield* database.db
       .select({ recordId: outerRecords.recordId })
       .from(outerRecords)
-      .where(
-        and(eq(outerRecords.owner, owner), eq(outerRecords.state, "pending")),
-      )
+      .where(and(eq(outerRecords.owner, owner), recordIsPending))
       .limit(1)
       .get()
     return pending !== undefined
@@ -798,34 +794,38 @@ const untakenEntries = (
   after: number,
   through: number,
 ) =>
-  database.db
-    .select({
-      revision: outerLeadFeed.revision,
-      entryJson: outerLeadFeed.entryJson,
-    })
-    .from(outerLeadFeed)
-    .where(
-      and(
-        eq(outerLeadFeed.owner, owner),
-        gt(outerLeadFeed.revision, after),
-        lte(outerLeadFeed.revision, through),
-        inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-        notExists(
-          database.db
-            .select({ recordId: outerRecords.recordId })
-            .from(outerRecords)
-            .where(
-              and(
-                eq(outerRecords.recordId, outerLeadFeed.itemId),
-                eq(outerRecords.revision, outerLeadFeed.revision),
-              ),
-            ),
+  Effect.gen(function* () {
+    const revisions = (yield* database.db
+      .select({ revision: outerLeadFeed.revision })
+      .from(outerLeadFeed)
+      .where(
+        and(
+          eq(outerLeadFeed.owner, owner),
+          gt(outerLeadFeed.revision, after),
+          lte(outerLeadFeed.revision, through),
+          inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+          recordReceiptAbsent(outerLeadFeed.itemId, outerLeadFeed.revision),
         ),
-      ),
-    )
-    .orderBy(asc(outerLeadFeed.revision))
-    .limit(LEAD_MAX_WATCH_ENTRIES)
-    .all()
+      )
+      .orderBy(asc(outerLeadFeed.revision))
+      .limit(LEAD_MAX_WATCH_ENTRIES)
+      .all()).map((row) => row.revision)
+    if (revisions.length === 0) return []
+    return yield* database.db
+      .select({
+        revision: outerLeadFeed.revision,
+        entryJson: outerLeadFeed.entryJson,
+      })
+      .from(outerLeadFeed)
+      .where(
+        and(
+          eq(outerLeadFeed.owner, owner),
+          inArray(outerLeadFeed.revision, revisions),
+        ),
+      )
+      .orderBy(asc(outerLeadFeed.revision))
+      .all()
+  })
 
 const spaceFolderNeedsDerivation = (
   database: SqliteGatewayDatabaseService,
@@ -1538,16 +1538,9 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                   : eq(outerLeadFeed.space, one.record.body.space),
                 lt(outerLeadFeed.revision, one.revision),
                 inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-                notExists(
-                  database.db
-                    .select({ recordId: outerRecords.recordId })
-                    .from(outerRecords)
-                    .where(
-                      and(
-                        eq(outerRecords.recordId, outerLeadFeed.itemId),
-                        eq(outerRecords.revision, outerLeadFeed.revision),
-                      ),
-                    ),
+                recordReceiptAbsent(
+                  outerLeadFeed.itemId,
+                  outerLeadFeed.revision,
                 ),
               ),
             )
@@ -1923,16 +1916,9 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
                 lte(outerLeadFeed.revision, bf.value.cutRevision),
                 eq(outerLeadFeed.task, taskId),
                 inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-                notExists(
-                  database.db
-                    .select({ recordId: outerRecords.recordId })
-                    .from(outerRecords)
-                    .where(
-                      and(
-                        eq(outerRecords.recordId, outerLeadFeed.itemId),
-                        eq(outerRecords.revision, outerLeadFeed.revision),
-                      ),
-                    ),
+                recordReceiptAbsent(
+                  outerLeadFeed.itemId,
+                  outerLeadFeed.revision,
                 ),
               ),
             )
@@ -2038,16 +2024,9 @@ export const runLeadRecordIntake = (owner: LeadOwner) =>
             }
             seenInChunk.add(record.id)
           }
-          const notTaken = notExists(
-            database.db
-              .select({ recordId: outerRecords.recordId })
-              .from(outerRecords)
-              .where(
-                and(
-                  eq(outerRecords.recordId, outerLeadFeed.itemId),
-                  eq(outerRecords.revision, outerLeadFeed.revision),
-                ),
-              ),
+          const notTaken = recordReceiptAbsent(
+            outerLeadFeed.itemId,
+            outerLeadFeed.revision,
           )
           if (firstTaskRev.size > 0) {
             const rows = yield* database.db

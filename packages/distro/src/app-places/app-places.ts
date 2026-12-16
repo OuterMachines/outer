@@ -471,6 +471,7 @@ type HostedAppPlaceCall = {
 type AppPlaceCall = {
   readonly taskId: string
   readonly placeId: string
+  readonly localOnly?: boolean | undefined
   readonly operation: PlaceOperation
   readonly judge: PlaceJudge
   readonly secret?: PlaceSecretSend | undefined
@@ -1473,6 +1474,10 @@ export const appPlacesLayer = Layer.effect(
             `${input.placeId} does not belong to ${operation.server.serverId}, so nothing ran.`,
           )
         const remote = attached.computerId !== localComputer
+        if (remote && input.localOnly)
+          return yield* refuse(
+            "This tool can only run on the calling computer.",
+          )
         const calledAs = attached.name
         const server = yield* handleFor(
           attached,
@@ -2277,6 +2282,7 @@ const McpContentSchema = Schema.Struct({
 export function callAppPlaceTool(input: {
   readonly taskId: string
   readonly attemptId: string
+  readonly localOnly: boolean | undefined
   readonly serverId: string
   readonly toolName: string
   readonly args: Readonly<Record<string, Schema.Json>>
@@ -2341,6 +2347,7 @@ export function callAppPlaceTool(input: {
     const result = yield* appPlaces.value.call({
       taskId: input.taskId,
       placeId: named,
+      localOnly: input.localOnly,
       operation: {
         kind: "mcp.call",
         server: { serverId: input.serverId },

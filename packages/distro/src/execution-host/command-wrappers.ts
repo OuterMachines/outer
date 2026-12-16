@@ -3,7 +3,11 @@ export type CommandWord = string | null
 export type CommandWords = ReadonlyArray<CommandWord>
 
 type InnerCommand =
-  | { readonly kind: "command"; readonly words: CommandWords }
+  | {
+      readonly kind: "command"
+      readonly words: CommandWords
+      readonly start?: number | undefined
+    }
   | { readonly kind: "script"; readonly script: string | null }
   | { readonly kind: "stdin" }
   | { readonly kind: "file"; readonly path: CommandWord }
@@ -69,7 +73,7 @@ function commandAfter(
   if (found.kind === "unknown") return [{ kind: "unknown" }]
   const at = found.at + skipped
   if (at >= words.length) return []
-  return [{ kind: "command", words: words.slice(at) }]
+  return [{ kind: "command", words: words.slice(at), start: at }]
 }
 
 const shellNames = new Set([
@@ -175,7 +179,7 @@ function envInner(words: CommandWords): ReadonlyArray<InnerCommand> {
   }
   return index >= words.length
     ? []
-    : [{ kind: "command", words: words.slice(index) }]
+    : [{ kind: "command", words: words.slice(index), start: index }]
 }
 
 function xargsInner(words: CommandWords): ReadonlyArray<InnerCommand> {
@@ -209,7 +213,9 @@ function xargsInner(words: CommandWords): ReadonlyArray<InnerCommand> {
       ? null
       : word,
   )
-  return [{ kind: "command", words: [...replaced, null] }]
+  return index >= words.length
+    ? [{ kind: "command", words: [...replaced, null] }]
+    : [{ kind: "command", words: [...replaced, null], start: index }]
 }
 
 const findRunners = new Set(["-exec", "-execdir", "-ok", "-okdir"])
@@ -220,6 +226,7 @@ function findInner(words: CommandWords): ReadonlyArray<InnerCommand> {
     const word = words[index]
     if (word === null || word === undefined || !findRunners.has(word)) continue
     const command: Array<CommandWord> = []
+    const commandStart = index + 1
     index += 1
     for (; index < words.length; index += 1) {
       const part = words[index]
@@ -227,10 +234,11 @@ function findInner(words: CommandWords): ReadonlyArray<InnerCommand> {
         break
       command.push(part.includes("{}") ? null : part)
     }
-    inner.push({
-      kind: "command",
-      words: command.length === 0 ? [null] : command,
-    })
+    inner.push(
+      command.length === 0
+        ? { kind: "command", words: [null] }
+        : { kind: "command", words: command, start: commandStart },
+    )
   }
   return inner
 }
@@ -366,7 +374,7 @@ function watchInner(words: CommandWords): ReadonlyArray<InnerCommand> {
   return words
     .slice(1, found.at)
     .some((word) => word === "-x" || word === "--exec")
-    ? [{ kind: "command", words: command }]
+    ? [{ kind: "command", words: command, start: found.at }]
     : [{ kind: "script", script: literalJoined(command) }]
 }
 
@@ -382,7 +390,13 @@ function suInner(words: CommandWords): ReadonlyArray<InnerCommand> {
   const separator = words.indexOf("--")
   return separator === -1 || separator + 1 >= words.length
     ? [{ kind: "stdin" }]
-    : [{ kind: "command", words: words.slice(separator + 1) }]
+    : [
+        {
+          kind: "command",
+          words: words.slice(separator + 1),
+          start: separator + 1,
+        },
+      ]
 }
 
 function scriptProgramInner(words: CommandWords): ReadonlyArray<InnerCommand> {
@@ -398,7 +412,7 @@ function commandBuiltinInner(words: CommandWords): ReadonlyArray<InnerCommand> {
     return []
   return found.at >= words.length
     ? []
-    : [{ kind: "command", words: words.slice(found.at) }]
+    : [{ kind: "command", words: words.slice(found.at), start: found.at }]
 }
 
 function hashInner(words: CommandWords): ReadonlyArray<InnerCommand> {

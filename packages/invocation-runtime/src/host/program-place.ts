@@ -1,4 +1,5 @@
 import {
+  PROGRAM_RUN_MAX_TIMEOUT_MS,
   ProgramCommandChildRequest,
   ProgramImageResult,
   type ProgramPlaceCallContext,
@@ -17,7 +18,10 @@ import {
   workspaceWriteSandboxedCommand,
 } from "@outer/services/sandbox"
 import type { RunnerHostBridgeApi } from "@outer/invocation-runtime/tools/host-bridge"
-import type { ProgramForeground } from "#runner-host/program-foreground"
+import {
+  followForegroundProcess,
+  type ProgramForeground,
+} from "#runner-host/program-foreground"
 import type { CoreToolPlace } from "@outer/tools/core"
 import {
   type HarnessFolderView,
@@ -124,6 +128,34 @@ const COMMAND_POLL_MS = 30_000
 const MAX_PROGRAM_READ_BYTES = 16 * 1024 * 1024
 const MAX_PROGRAM_STREAM_CHARS = 16 * 1024 * 1024
 
+function clampRunTimeoutMs(timeoutMs: number | undefined): number | undefined {
+  if (timeoutMs === undefined) return undefined
+  return Math.min(
+    Math.max(1, Math.trunc(timeoutMs)),
+    PROGRAM_RUN_MAX_TIMEOUT_MS,
+  )
+}
+
+function timedOutRunResult(
+  stdout: string,
+  stderr: string,
+  timeoutMs: number,
+): ProgramRunResult {
+  const notice = `Command timed out after ${String(timeoutMs)}ms.`
+  const trimmed = stderr.trimEnd()
+  return {
+    stdout,
+    stderr: trimmed.includes(notice)
+      ? trimmed
+      : trimmed
+        ? `${trimmed}\n${notice}`
+        : notice,
+    exitCode: null,
+    timedOut: true,
+    timeoutMs,
+  }
+}
+
 function appendBounded(current: string, chunk: string): string {
   if (current.length >= MAX_PROGRAM_STREAM_CHARS) return current
   const remaining = MAX_PROGRAM_STREAM_CHARS - current.length
@@ -227,6 +259,7 @@ export function makeProgramPlaceHost(input: {
         input: before.input,
         result: ran,
         acceptTrailers: false,
+        required: before.afterHooksRequired,
       })
       if (after.kind === "failed")
         return yield* new ProgramPlaceRefusal({ message: after.message })
@@ -385,6 +418,7 @@ export function makeProgramPlaceHost(input: {
     Effect.tryPromise({
       try: async () => {
         const place = execution.shell
+        const timeoutMs = clampRunTimeoutMs(request.timeoutMs)
         const first = await place.exec(
           {
             command: request.command,
@@ -392,11 +426,13 @@ export function makeProgramPlaceHost(input: {
             stdin: request.stdin ?? "",
             tty: request.tty,
             yieldTimeMs: COMMAND_POLL_MS,
+            ...(timeoutMs === undefined ? {} : { timeoutMs }),
           },
           { signal },
         )
         let stdout = appendBounded("", first.stdout)
         let stderr = appendBounded("", first.stderr)
+        let timedOut = first.timedOut === true
         let current = first
         while (current.running === true && current.sessionId !== undefined) {
           current = await place.writeStdin(
@@ -405,7 +441,10 @@ export function makeProgramPlaceHost(input: {
           )
           stdout = appendBounded(stdout, current.stdout)
           stderr = appendBounded(stderr, current.stderr)
+          if (current.timedOut === true) timedOut = true
         }
+        if (timedOut && timeoutMs !== undefined)
+          return timedOutRunResult(stdout, stderr, timeoutMs)
         const explained =
           current.exitCode === 0
             ? null
@@ -442,9 +481,13 @@ export function makeProgramPlaceHost(input: {
           toolName: "run",
           permission: "bash",
           patterns: [command],
+          ...(detached && request.place !== undefined
+            ? { placeId: request.place }
+            : {}),
           metadata: {
             toolName: "run",
             decidedByHarness: !detached && input.confines(command),
+            ...(detached ? { commandChild: true } : {}),
             programCommand: {
               executionId: context.executionId,
               callId: context.callId,
@@ -575,46 +618,122 @@ export function makeProgramPlaceHost(input: {
   ) =>
     Effect.gen(function* () {
       const { callId, signal, waitsOutside } = context
+      const timeoutMs = clampRunTimeoutMs(request.timeoutMs)
+      const hasStdin = request.stdin !== undefined && request.stdin.length > 0
       const foreground =
         request.place !== undefined &&
         input.defaultPlace() !== undefined &&
-        request.stdin === undefined &&
+        !hasStdin &&
         request.tty !== true
           ? input.foreground
           : undefined
-      const answer = yield* inPlace(
-        {
-          placeId: request.place,
-          toolCallId: callId,
-          toolName: "run",
-          inputDigest: yield* Effect.promise(() =>
-            toolCallInputDigest(request),
-          ),
-          operation: foreground
-            ? { kind: "process.start", command: request.command }
-            : {
-                kind: "run",
-                command: request.command,
-                stdin: request.stdin,
-                tty: request.tty,
-              },
-        },
-        signal,
-        waitsOutside,
-      )
+      const usesProcessStream =
+        request.place !== undefined &&
+        !hasStdin &&
+        request.tty !== true &&
+        (foreground !== undefined || timeoutMs !== undefined)
+      const placeRequest: PlaceCallRequest = {
+        placeId: request.place,
+        toolCallId: callId,
+        toolName: "run",
+        inputDigest: yield* Effect.promise(() => toolCallInputDigest(request)),
+        operation: usesProcessStream
+          ? { kind: "process.start", command: request.command }
+          : {
+              kind: "run",
+              command: request.command,
+              stdin: request.stdin,
+              tty: request.tty,
+            },
+      }
+      const answer = yield* !usesProcessStream && timeoutMs !== undefined
+        ? Effect.suspend(() => {
+            const timeoutController = new AbortController()
+            let remainingMs = timeoutMs
+            let startedAtMs: number | undefined
+            let timer: ReturnType<typeof setTimeout> | undefined
+            let timedOut = false
+            const pauseTimer = () => {
+              if (timer !== undefined) {
+                clearTimeout(timer)
+                timer = undefined
+              }
+              if (startedAtMs !== undefined) {
+                remainingMs = Math.max(
+                  0,
+                  remainingMs - (Date.now() - startedAtMs),
+                )
+                startedAtMs = undefined
+              }
+            }
+            const resumeTimer = () => {
+              if (timedOut || timer !== undefined || signal.aborted) return
+              if (remainingMs <= 0) {
+                timedOut = true
+                timeoutController.abort()
+                return
+              }
+              startedAtMs = Date.now()
+              timer = setTimeout(() => {
+                timer = undefined
+                startedAtMs = undefined
+                timedOut = true
+                timeoutController.abort()
+              }, remainingMs)
+            }
+            const guardedWaitsOutside = (statement: string | null) => {
+              if (statement !== null && statement.trim().length > 0)
+                pauseTimer()
+              else resumeTimer()
+              waitsOutside?.(statement)
+            }
+            resumeTimer()
+            return inPlace(
+              placeRequest,
+              AbortSignal.any([signal, timeoutController.signal]),
+              guardedWaitsOutside,
+            ).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  pauseTimer()
+                }),
+              ),
+              Effect.catch((refusal) =>
+                timedOut && !signal.aborted
+                  ? Effect.succeed({
+                      kind: "timed_out" as const,
+                      timeoutMs,
+                    })
+                  : Effect.fail(refusal),
+              ),
+            )
+          })
+        : inPlace(placeRequest, signal, waitsOutside)
       if (answer === "local") return answer
+      if (answer.kind === "timed_out")
+        return timedOutRunResult("", "", answer.timeoutMs)
       const placeId = request.place
-      if (answer.kind === "process.start" && foreground && placeId) {
+      if (answer.kind === "process.start" && usesProcessStream && placeId) {
         const completed = yield* Effect.tryPromise({
           try: () =>
-            foreground.follow({
-              context,
-              command: request.command,
-              placeId,
-              processId: answer.processId,
-              call: input.callPlace,
-              child: input.command,
-            }),
+            foreground
+              ? foreground.follow({
+                  context,
+                  command: request.command,
+                  placeId,
+                  processId: answer.processId,
+                  call: input.callPlace,
+                  child: input.command,
+                  timeoutMs,
+                })
+              : followForegroundProcess({
+                  context,
+                  command: request.command,
+                  placeId,
+                  processId: answer.processId,
+                  call: input.callPlace,
+                  timeoutMs,
+                }),
           catch: () =>
             new ProgramPlaceRefusal({
               message:

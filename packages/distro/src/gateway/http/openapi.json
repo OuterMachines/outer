@@ -160004,6 +160004,50 @@
                     ],
                     "additionalProperties": true
                   },
+                  "forwarded": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "object",
+                          "properties": {
+                            "taskId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "turnId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "sentAt": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "taskId",
+                            "turnId",
+                            "sentAt"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "text"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "forwardedNote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "files": {
                     "type": "array",
                     "items": {

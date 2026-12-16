@@ -7,6 +7,7 @@ import {
   jobRequestDigestV1,
   jobOutputCommitIdV1,
   SpaceResourceFailureSchema,
+  ResourceBindingStampSchema,
   type DeclaredJobRequest,
   type JobReceiptLookup,
   type FolderCallScope,
@@ -106,7 +107,7 @@ export function jobFileGrant(
     )
     if (
       !alias ||
-      !binding ||
+      !Schema.is(ResourceBindingStampSchema)(binding) ||
       !ownerPrincipalRefsEqual(actor, request.principal) ||
       !ownerPrincipalRefsEqual(actor, folder.owner)
     )

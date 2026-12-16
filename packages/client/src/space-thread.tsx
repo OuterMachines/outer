@@ -114,6 +114,7 @@ import {
   TaskPreviews,
   type TaskPreview,
   type TaskWait,
+  type TaskRowEntry,
   type TaskRowLink,
   markdownPlainText,
   EmptyState,
@@ -187,6 +188,7 @@ import type {
   SpaceThreadAskAnswer,
   SpaceThreadAttachment,
   SpaceThreadCitation,
+  SpaceThreadDelegation,
   SpaceThreadDocuments,
   SpaceThreadPluginView,
   SpaceThreadPluginViewPage,
@@ -221,6 +223,7 @@ import {
   spaceThreadLastSpokenMessage,
   spaceThreadReportedDelegations,
   spaceThreadStartedTasks,
+  spaceThreadAutoApproveTask,
   spaceThreadMessageTargets,
   spaceThreadMessageEndsRun,
   spaceThreadAskOpen,
@@ -950,10 +953,12 @@ const spaceThreadSearchText = (message: SpaceThreadMessage) =>
   message.attachments.length === 0 &&
   message.ask === undefined &&
   message.links === undefined &&
-  message.delegations === undefined
+  message.delegations === undefined &&
+  message.forwardedNote === undefined
     ? message.body
     : [
         message.body,
+        message.forwardedNote?.text ?? "",
         ...message.attachments.map((attachment) => attachment.name),
         ...spaceThreadAskSearchText(message.ask),
         ...(message.links ?? []).map((link) => link.title),
@@ -2077,6 +2082,23 @@ const selectionQuoteItems = (
     kind: quote.kind,
     groupTitle: quote.groupTitle,
   }))
+
+const fileSelectionQuote = (
+  file: string,
+  text: string,
+): SpaceSelectionQuote => {
+  const id = crypto.randomUUID()
+  return { id, messageId: id, sender: file, text, file }
+}
+
+const focusPreviewComposer = (label: string) =>
+  requestAnimationFrame(() =>
+    document
+      .querySelector<HTMLTextAreaElement>(
+        `[data-outer-document-content] textarea[aria-label="${CSS.escape(label)}"]`,
+      )
+      ?.focus({ preventScroll: true }),
+  )
 
 const rememberedDocumentPlaces = new Map<string, SpaceDocumentPlace>()
 const seenDocumentVersions = new Map<string, string>()
@@ -3223,10 +3245,27 @@ export const SpaceThreadDelegations = ({
 
 const SHOWN_STARTED_TASKS = 3
 
+const startedTaskRuns = <T extends SpaceThreadDelegation>(
+  started: ReadonlyArray<T>,
+): ReadonlyArray<ReadonlyArray<T>> =>
+  started.reduce<Array<Array<T>>>((runs, task) => {
+    const run = runs.at(-1)
+    const previous = run?.at(-1)
+    if (
+      run !== undefined &&
+      previous !== undefined &&
+      spaceThreadAutoApproveTask(previous) &&
+      spaceThreadAutoApproveTask(task)
+    )
+      run.push(task)
+    else runs.push([task])
+    return runs
+  }, [])
+
 const useStartedTaskRows = (
   message: SpaceThreadMessage,
   onOpenTasks: (() => void) | undefined,
-): ReadonlyArray<TaskRowLink> => {
+): ReadonlyArray<TaskRowEntry> => {
   const openTask = useOpenSpaceTask()
   const started = spaceThreadStartedTasks(message)
   const row = (task: (typeof started)[number]): TaskRowLink => ({
@@ -3238,18 +3277,31 @@ const useStartedTaskRows = (
     onOpen: () => openTask(task.target),
     preview: spaceTaskPreviewOf([{ link: task.target, status: task.status }]),
   })
+  const runRow = (
+    run: ReadonlyArray<(typeof started)[number]>,
+  ): TaskRowEntry => {
+    const [first] = run
+    return first !== undefined && run.length === 1
+      ? row(first)
+      : {
+          id: `${run[0]?.id ?? message.id}:auto-approve`,
+          label: `Auto Approve ×${run.length}`,
+          rows: run.map(row),
+        }
+  }
+  const runs = startedTaskRuns(started)
   const more = message.startedMore
-  if (started.length + (more?.count ?? 0) <= SHOWN_STARTED_TASKS)
-    return started.map(row)
-  const shown = started.slice(0, SHOWN_STARTED_TASKS - 1)
-  const rest = started.slice(SHOWN_STARTED_TASKS - 1)
+  if (runs.length + (more?.count ?? 0) <= SHOWN_STARTED_TASKS)
+    return runs.map(runRow)
+  const shownRuns = runs.slice(0, SHOWN_STARTED_TASKS - 1)
+  const rest = runs.slice(SHOWN_STARTED_TASKS - 1).flat()
   const [firstHidden] = rest
   const restStatus = startedTasksStatus([
     ...rest.map((task) => task.status ?? "running"),
     ...(more?.statuses ?? []).map((entry) => entry.status),
   ])
   return [
-    ...shown.map(row),
+    ...shownRuns.map(runRow),
     {
       id: `${message.id}:more-tasks`,
       label: `${rest.length + (more?.count ?? 0)} more tasks`,
@@ -6377,26 +6429,43 @@ const SpaceTaskThreadTranscriptList = memo(
               onOpenAttachment,
               onOpenReply,
             ],
-            render: () => (
-              <SpaceThreadMessageView
-                space={space}
-                message={message}
-                spacing={spacing}
-                endsRun={endsRun}
-                forwardContinues={spaceThreadForwardContinues(message, after)}
-                receipt={receipt}
-                outgoingColor={senderColor}
-                reactionColor={senderColor}
-                onOpenAttachment={onOpenAttachment}
-                onOpenReply={onOpenReply}
-                reactionsSupported={reactable}
-                reactionTask={reactionTask}
-                askedFor={askedFor}
-                deferBody={false}
-                eagerVisible
-                error={error}
-              />
-            ),
+            render: () => {
+              const noteAuthor = message.forwardedNote?.author ?? askedFor
+              return (
+                <>
+                  <SpaceThreadMessageView
+                    space={space}
+                    message={message}
+                    spacing={spacing}
+                    endsRun={endsRun}
+                    forwardContinues={spaceThreadForwardContinues(
+                      message,
+                      after,
+                    )}
+                    receipt={receipt}
+                    outgoingColor={senderColor}
+                    reactionColor={senderColor}
+                    onOpenAttachment={onOpenAttachment}
+                    onOpenReply={onOpenReply}
+                    reactionsSupported={reactable}
+                    reactionTask={reactionTask}
+                    askedFor={askedFor}
+                    deferBody={false}
+                    eagerVisible
+                    error={error}
+                  />
+                  {message.forwardedNote === undefined ? null : (
+                    <TaskBrief
+                      author={noteAuthor}
+                      label={`Note from ${noteAuthor}`}
+                      spacing={4}
+                    >
+                      {message.forwardedNote.text}
+                    </TaskBrief>
+                  )}
+                </>
+              )
+            },
           },
         ]
       },
@@ -7363,6 +7432,13 @@ const DocumentPreviewTaskOverlay = ({
           },
         ])
       }
+      onQuote={(text) => {
+        setSelectionQuotes((current) => [
+          ...current.filter((held) => held.text !== text),
+          fileSelectionQuote(content.attachment.name, text),
+        ])
+        focusPreviewComposer(`Message ${title}`)
+      }}
     />
   )
 }
@@ -9648,6 +9724,16 @@ const SpaceThreadTranscriptView = ({
                     ],
                   })
                 }
+                onQuote={(text) => {
+                  setSelectionQuoting({
+                    space,
+                    quotes: [
+                      ...selectionQuotes.filter((held) => held.text !== text),
+                      fileSelectionQuote(previewAttachmentName, text),
+                    ],
+                  })
+                  focusPreviewComposer(`Reply in ${transcript.space.name}`)
+                }}
               />
             )
           })()

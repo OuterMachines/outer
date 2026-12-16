@@ -1,4 +1,11 @@
 import { Buffer } from "node:buffer"
+import type { GatewayRecord } from "@outer/gate"
+import { ServiceExecutionPolicySchema } from "@outer/gate/contracts/space-resources"
+import {
+  type GatewayPluginRuntimeSource,
+  metadataString,
+  sourceProviderCapabilities,
+} from "#outer/plugins/runtime-source-schema"
 import {
   COMPUTER_TRANSCRIPTION_PEER_MAXIMUM_BYTES,
   type ComputerTranscriptionPeerReply,
@@ -6,7 +13,7 @@ import {
   COMPUTER_TRANSCRIPTION_SCHEMA_VERSION,
 } from "@outer/gate/contracts/computer-setup"
 import { personRef } from "@outer/gate/contracts/context-identity"
-import { Duration, Effect, Option } from "effect"
+import { Duration, Effect, Option, Schema } from "effect"
 import { askComputerService } from "#outer/fleet/computer-services"
 import { ComputerSetup } from "#outer/fleet/computer-setup"
 import {
@@ -15,6 +22,58 @@ import {
 } from "#outer/fleet/computer-setup-overview"
 import { OuterComputerPairingRepository } from "#outer/computers/pairing-repository"
 import { LoadedPlugins } from "#outer/plugins/loaded-plugins-service"
+
+export function transcriptionBinding(
+  sources: readonly GatewayPluginRuntimeSource[],
+  id: string,
+) {
+  const matches = sources.flatMap((source) =>
+    sourceProviderCapabilities(source, "transcription_service")
+      .filter(
+        (record) =>
+          (metadataString(record.transcriptionServiceId) ??
+            metadataString(record.id)) === id,
+      )
+      .map((record) => ({ source, record })),
+  )
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function transcriptionProcessing(record: GatewayRecord) {
+  const local = record.localEngine === true
+  const external = record.modelEgress !== undefined
+  if (local && external) return "unavailable"
+  if (record.execution === undefined)
+    return local ? "local" : external ? "external" : "legacy"
+  const execution = Schema.decodeUnknownOption(ServiceExecutionPolicySchema, {
+    onExcessProperty: "error",
+  })(record.execution)
+  if (Option.isNone(execution)) return "unavailable"
+  const { mode, residency, network } = execution.value
+  if (
+    mode === "hosted" &&
+    local &&
+    residency === "local" &&
+    network === "inherit"
+  )
+    return "local"
+  if (
+    mode === "hosted" &&
+    external &&
+    residency === "external" &&
+    network === "brokered"
+  )
+    return "external"
+  if (
+    mode === "distributed" &&
+    !local &&
+    !external &&
+    network === "locked" &&
+    residency !== "external"
+  )
+    return "file"
+  return "unavailable"
+}
 
 type TranscriptionPlacement =
   | { readonly kind: "here" }
@@ -30,8 +89,17 @@ type TranscriptionPlacement =
 export function transcriptionPlacement(input: {
   readonly personId: string
   readonly pluginId: string
+  readonly processing: ReturnType<typeof transcriptionProcessing>
 }) {
   return Effect.gen(function* () {
+    if (input.processing === "unavailable" || input.processing === "file")
+      return {
+        kind: "nowhere",
+        reason:
+          input.processing === "file"
+            ? "This transcription service accepts committed Folder files through a declared tool job. Choose a dictation service on this computer for a recording."
+            : "This transcription service has no compatible processing policy.",
+      } satisfies TranscriptionPlacement
     const loaded = yield* Effect.serviceOption(LoadedPlugins)
     const setup = yield* Effect.serviceOption(ComputerSetup)
     if (Option.isNone(loaded) || Option.isNone(setup))
@@ -45,6 +113,11 @@ export function transcriptionPlacement(input: {
     if (here?.state === "ready")
       return { kind: "here" } satisfies TranscriptionPlacement
     const name = plugin.artifact.manifest.displayName
+    if (input.processing !== "legacy")
+      return {
+        kind: "nowhere",
+        reason: `${name} needs setup on this computer. No audio was sent to another computer.`,
+      } satisfies TranscriptionPlacement
     const pairs = yield* OuterComputerPairingRepository
     const paired = yield* pairs.listActivePairedComputers({
       personId: input.personId,
@@ -90,10 +163,11 @@ export function transcriptionPlacement(input: {
 
 export function transcribeOnAnotherComputer(input: {
   readonly personId: string
-  readonly computers: ReadonlyArray<{
-    readonly computerId: string
-    readonly name: string
-  }>
+  readonly processing: "legacy"
+  readonly computers: Extract<
+    TranscriptionPlacement,
+    { kind: "elsewhere" }
+  >["computers"]
   readonly request: Omit<
     ComputerTranscriptionPeerRequest,
     "schemaVersion" | "person"

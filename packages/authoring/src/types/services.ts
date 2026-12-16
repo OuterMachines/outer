@@ -6,7 +6,10 @@ import type { PlaceRequirements } from "@outer/gate/contracts/place-requirements
 import type { PlaceFeature, PlaceTarget } from "@outer/gate/contracts/place"
 import type { AppPlaceDeclaration } from "@outer/gate/contracts/app-place"
 import type { TypingDeclaration } from "@outer/gate/contracts/passwords"
-import type { ManagedMcpServerTool } from "@outer/gate/contracts/mcp"
+import type {
+  ManagedMcpToolDescriptor,
+  ServiceExecutionPolicy,
+} from "@outer/gate/contracts/space-resources"
 import type {
   ExecutionConfinementClass,
   ExecutionWorkspaceKind,
@@ -209,6 +212,7 @@ export type PluginProviderServiceCapability =
     } & PluginProviderCapabilityLifecycle)
   | (PluginProviderCapabilityBase<"transcription_service"> & {
       transcriptionServiceId: string
+      execution?: ServiceExecutionPolicy
       serviceId?: string
       displayName?: string | null
       description?: string | null
@@ -216,6 +220,7 @@ export type PluginProviderServiceCapability =
     } & PluginProviderCapabilityLifecycle)
   | (PluginProviderCapabilityBase<"image_service"> & {
       imageServiceId: string
+      execution?: ServiceExecutionPolicy
       serviceId?: string
       displayName?: string | null
       description?: string | null
@@ -264,7 +269,7 @@ export type PluginManagedRuntimeProviderCapability =
       transport?: "stdio" | "streamable_http" | "in_gateway"
       url?: string
       targets?: Partial<Record<PlaceTarget, { readonly entry: string }>>
-      tools?: ReadonlyArray<ManagedMcpServerTool>
+      tools?: ReadonlyArray<ManagedMcpToolDescriptor>
       hidden?: boolean
       locked?: boolean
       serviceId?: string

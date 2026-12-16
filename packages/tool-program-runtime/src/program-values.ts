@@ -170,6 +170,7 @@ export function programValue(
   entry: ToolExecutionCatalogEntry,
   value: ToolExecutionValue,
   path: string,
+  retainJob = false,
 ): ToolExecutionValue {
   if (!value.ok) {
     const explanation = taskRefusal(path, value)
@@ -185,9 +186,9 @@ export function programValue(
   if (Option.isNone(parsed)) return value
   const { content, details } = parsed.value
   const result = entry.program?.result
+  const keepContent = retainJob || hasNonTextContent(content)
   if (!result) {
-    if (entry.descriptor.source !== "mcp" || hasNonTextContent(content))
-      return value
+    if (entry.descriptor.source !== "mcp" || keepContent) return value
     const structured = structuredRecord(details?.structuredContent)
     return Option.isSome(structured)
       ? { ok: true, data: structured.value }
@@ -225,7 +226,7 @@ export function programValue(
     storedImageRead(data)
   )
     return { ok: true, data }
-  if (hasNonTextContent(content)) return value
+  if (keepContent) return value
   return { ok: true, data }
 }
 

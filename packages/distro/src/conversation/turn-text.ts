@@ -125,25 +125,46 @@ const decodeForwarding = Schema.decodeUnknownOption(
   Schema.Struct({
     steering: Schema.Struct({
       forwardedFrom: Schema.optional(Schema.Struct({ sentAt: Schema.String })),
+      forwarded: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            from: Schema.Struct({ sentAt: Schema.String }),
+            text: Schema.String,
+          }),
+        ),
+      ),
+      forwardedNote: Schema.optional(Schema.String),
       noteFollows: Schema.optional(Schema.Literal(true)),
       notesForwarded: Schema.optional(Schema.Literal(true)),
     }),
   }),
 )
 
+const FORWARDED_NOTE_HEADING = "The Task that forwarded it adds this note:"
+
+function forwardedHeading(sentAt: string) {
+  return `The person wrote this in their own conversation at ${sentAt}, and it was forwarded to this Task word for word:`
+}
+
 export function turnForwarding(turn: Pick<TaskTurn, "metadata">) {
   return Option.match(decodeForwarding(turn.metadata), {
-    onNone: () => ({ noteFollows: false, notesForwarded: false, lines: [] }),
+    onNone: () => ({
+      noteFollows: false,
+      notesForwarded: false,
+      forwardedNote: undefined,
+      forwarded: undefined,
+      lines: [],
+    }),
     onSome: ({ steering }) => ({
       noteFollows: steering.noteFollows === true,
       notesForwarded: steering.notesForwarded === true,
+      forwardedNote: steering.forwardedNote,
+      forwarded: steering.forwarded,
       lines:
         steering.forwardedFrom !== undefined
-          ? [
-              `The person wrote this in their own conversation at ${steering.forwardedFrom.sentAt}, and it was forwarded to this Task word for word:`,
-            ]
+          ? [forwardedHeading(steering.forwardedFrom.sentAt)]
           : steering.notesForwarded === true
-            ? ["The Task that forwarded it adds this note:"]
+            ? [FORWARDED_NOTE_HEADING]
             : [],
     }),
   })
@@ -151,4 +172,39 @@ export function turnForwarding(turn: Pick<TaskTurn, "metadata">) {
 
 export function forwardedTurnLines(turn: Pick<TaskTurn, "metadata">) {
   return turnForwarding(turn).lines
+}
+
+export function forwardedTurnBody(
+  turn: Pick<TaskTurn, "metadata" | "submission">,
+  bodyText: string,
+): ReadonlyArray<string> {
+  const forwarding = turnForwarding(turn)
+  const noteLines =
+    forwarding.forwardedNote === undefined
+      ? []
+      : ["", FORWARDED_NOTE_HEADING, forwarding.forwardedNote]
+  if (forwarding.forwarded !== undefined && forwarding.forwarded.length > 0) {
+    const sections = forwarding.forwarded.flatMap((entry, index) => [
+      ...(index === 0 ? [] : [""]),
+      forwardedHeading(entry.from.sentAt),
+      entry.text,
+    ])
+    return [...sections, ...noteLines]
+  }
+  return [
+    ...forwarding.lines,
+    ...(bodyText.length > 0 ? [bodyText] : []),
+    ...noteLines,
+  ]
+}
+
+export function turnDisplayText(
+  turn: Pick<TaskTurn, "metadata" | "submission">,
+) {
+  const base = turnText(turn.submission)
+  const note = turnForwarding(turn).forwardedNote
+  if (note === undefined) return base
+  return base.length === 0
+    ? `${FORWARDED_NOTE_HEADING}\n${note}`
+    : `${base}\n\n${FORWARDED_NOTE_HEADING}\n${note}`
 }

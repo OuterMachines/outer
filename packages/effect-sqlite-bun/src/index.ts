@@ -92,6 +92,7 @@ const LONGEST_KEPT_STATEMENT = 16384
 const WRITER_CACHE_SIZE_KIB = 65536
 const READER_CACHE_SIZE_KIB = 16384
 const MMAP_SIZE_BYTES = 268_435_456
+const ANALYSIS_LIMIT = 400
 
 const SqliteDriverErrorDetailsSchema = Schema.Struct({
   errno: Schema.optional(Schema.Number),
@@ -1282,6 +1283,8 @@ export const make = (
             `PRAGMA cache_size = -${role === "reader" ? READER_CACHE_SIZE_KIB : WRITER_CACHE_SIZE_KIB};`,
           )
           handle.exec(`PRAGMA mmap_size = ${MMAP_SIZE_BYTES};`)
+          if (role === "writer" && options.readonly !== true)
+            handle.exec(`PRAGMA analysis_limit = ${ANALYSIS_LIMIT};`)
         }
         if (checkpointer !== undefined)
           handle.exec("PRAGMA wal_autocheckpoint = 0;")
@@ -1297,6 +1300,16 @@ export const make = (
       yield* Effect.try({
         try: () => configureHandle(db),
         catch: (cause) => {
+          if (
+            isFileBacked &&
+            role === "writer" &&
+            options.readonly !== true &&
+            !db.inTransaction
+          ) {
+            try {
+              db.exec("PRAGMA optimize;")
+            } catch {}
+          }
           try {
             db.close()
           } catch {}
@@ -1327,6 +1340,16 @@ export const make = (
             safeIntegersDb = null
             try {
               handle.close()
+            } catch {}
+          }
+          if (
+            isFileBacked &&
+            role === "writer" &&
+            options.readonly !== true &&
+            !db.inTransaction
+          ) {
+            try {
+              db.exec("PRAGMA optimize;")
             } catch {}
           }
           try {

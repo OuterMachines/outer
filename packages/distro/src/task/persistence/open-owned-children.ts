@@ -85,3 +85,29 @@ export function openOwnedChildTaskIds(input: {
     Effect.map((rows) => rows.map((row) => row.taskId)),
   )
 }
+
+export function hasRunningCommandChildren(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly parentTaskId: string
+}) {
+  return Effect.gen(function* () {
+    if (!(yield* hasChildTasks(input.database, input.parentTaskId)))
+      return false
+    const row = yield* input.database.db
+      .select({ taskId: taskRows.taskId })
+      .from(taskRows)
+      .where(
+        and(
+          eq(taskRows.parentId, input.parentTaskId),
+          inArray(taskRows.status, ["waiting", "running"]),
+          sql`${taskRows.settlementJson} IS NULL`,
+          sql`json_extract(${taskRows.definitionJson}, '$.executor.kind') = 'program'`,
+          sql`json_extract(${taskRows.definitionJson}, '$.executor.language') = 'shell'`,
+          sql`json_extract(${taskRows.definitionJson}, '$.place.parentWorkspace') = ${input.parentTaskId}`,
+        ),
+      )
+      .limit(1)
+      .get()
+    return row !== undefined
+  })
+}

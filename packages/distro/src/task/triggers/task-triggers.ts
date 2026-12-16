@@ -1225,8 +1225,19 @@ const fireDueTaskSchedulesHere = (input: {
           triggerError(taskId, "The schedule's queued times are unknown."),
         ),
       )).some((ref) => ref.startsWith(triggerEventRef(trigger.key, "")))
-      const dropped =
-        backlogged || (yield* personAccessRevoked(task.identity.personId))
+      const revoked = yield* personAccessRevoked(task.identity.personId)
+      if (backlogged && !revoked)
+        yield* (yield* AttemptSchedulerService)
+          .startHeldByCrash(taskId)
+          .pipe(
+            Effect.mapError(
+              triggerError(
+                taskId,
+                "The schedule's queued run held by a crash did not start.",
+              ),
+            ),
+          )
+      const dropped = backlogged || revoked
       const beforeSetup =
         !dropped &&
         (yield* pluginRunDueBeforeSetup({ task: current, dueAt: latest }))

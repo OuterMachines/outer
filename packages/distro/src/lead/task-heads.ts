@@ -3,15 +3,23 @@ import { legacyTaskHistoryMissing, taskHead } from "#outer/lead/lead-task-head"
 import { getTableName, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import {
+  LEAD_FEED_SETTLED_ITEM_INDEX,
   outerLeadBackfill,
   outerLeadFeed,
   outerLeadTaskHeads,
   leadSettledRow,
 } from "#outer/lead/lead-schema"
-import { outerJournalHolds, outerRecords } from "#outer/lead/records-schema"
+import {
+  outerJournalHolds,
+  outerRecords,
+  RECORD_RECEIPT_INDEX,
+} from "#outer/lead/records-schema"
 
 import { tableReadFamily } from "#outer/database/table-read-cache"
-import { withSqliteReadSnapshot } from "#outer/database/sqlite-transaction"
+import {
+  asReadOnlySqliteWork,
+  withSqliteReadSnapshot,
+} from "#outer/database/sqlite-transaction"
 
 type Database = Pick<SqliteGatewayDatabaseService, "db">
 
@@ -37,7 +45,7 @@ const taskProgressOne = (database: Database, owner: string, task: string) =>
         lag(f.revision,1,0) over(order by f.revision) as prior,
         case when r.revision=f.revision and h.held_record_id is null then 1 else 0 end as applied
       from ${outerLeadFeed} f
-      left join ${outerRecords} r on r.record_id=f.item_id
+      left join ${outerRecords} as r indexed by ${sql.identifier(RECORD_RECEIPT_INDEX)} on r.record_id=f.item_id
       left join ${outerJournalHolds} h on h.held_record_id=f.item_id
       where f.owner=${owner} and f.task=${task}
     ),
@@ -93,7 +101,7 @@ export const explainTaskGap = (
       select f.revision, f.previous_task_revision as predecessor,
         lag(f.revision,1,0) over(order by f.revision) as prior,
         r.revision as receiptRevision, r.state, h.held_record_id is not null as held
-      from ${outerLeadFeed} f left join ${outerRecords} r on r.record_id=f.item_id
+      from ${outerLeadFeed} f left join ${outerRecords} as r indexed by ${sql.identifier(RECORD_RECEIPT_INDEX)} on r.record_id=f.item_id
       left join ${outerJournalHolds} h on h.held_record_id=f.item_id
       where f.owner=${owner} and f.task=${task}
     ), firstGap as (
@@ -154,10 +162,10 @@ const readOpenProgress = (database: Database, owner: string) =>
         select 1 from ${outerLeadTaskHeads} m where m.owner=${owner} and m.settled=1 and m.task=c.task
       )
       and not exists (
-        select 1 from ${outerLeadFeed} f
+        select 1 from ${outerLeadFeed} as f indexed by ${sql.identifier(LEAD_FEED_SETTLED_ITEM_INDEX)}
         where f.owner=${owner} and f.task=c.task and ${leadSettledRow(outerLeadFeed)}
           and exists (
-            select 1 from ${outerRecords} r
+            select 1 from ${outerRecords} as r indexed by ${sql.identifier(RECORD_RECEIPT_INDEX)}
             where r.record_id=f.item_id and r.revision=f.revision and r.state='confirmed'
               and not exists (select 1 from ${outerJournalHolds} h where h.held_record_id=r.record_id)
           )
@@ -194,7 +202,9 @@ const openProgress = (database: SqliteGatewayDatabaseService, owner: string) =>
   cachedProgress(database).read(
     owner,
     "",
-    withSqliteReadSnapshot(readOpenProgress(database, owner), database),
+    asReadOnlySqliteWork(
+      withSqliteReadSnapshot(readOpenProgress(database, owner), database),
+    ),
   )
 
 export const openTaskLag = (

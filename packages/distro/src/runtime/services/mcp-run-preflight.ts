@@ -19,6 +19,7 @@ import {
 } from "effect"
 import { McpListingProgressContext } from "#outer/apps/services/mcp-listing-progress"
 import { makeRevisionStamps } from "#outer/shared/revision-stamps"
+import { anySpaceProjectionRevision } from "#outer/spaces/services/space-projection-cache"
 import {
   hasMcpCapabilities,
   mcpCapabilitiesDeadline,
@@ -100,6 +101,29 @@ export type TaskMcpRunFields =
 
 const MCP_LATE_LISTING_BOUND = Duration.minutes(2)
 
+type LastKnownReadyMcpFields = {
+  readonly stamp: string
+  readonly fields: SandboxMcpRunFields
+}
+
+const lastKnownReadyMcpFieldsByService = new WeakMap<
+  McpServiceApi,
+  Map<string, LastKnownReadyMcpFields>
+>()
+
+function lastKnownReadyMcpFieldsMap(mcp: McpServiceApi) {
+  let map = lastKnownReadyMcpFieldsByService.get(mcp)
+  if (map === undefined) {
+    map = new Map()
+    lastKnownReadyMcpFieldsByService.set(mcp, map)
+  }
+  return map
+}
+
+function preflightFreshnessStamp(personId: string) {
+  return `${mcpToolsRevision(personId)}:${anySpaceProjectionRevision()}`
+}
+
 type McpListingStep = { readonly step: string; readonly atMs: number }
 
 const listingStepsText = (steps: ReadonlyArray<McpListingStep>) =>
@@ -118,6 +142,14 @@ export function taskMcpRunFields(input: {
     const elapsed = Clock.currentTimeMillis.pipe(
       Effect.map((now) => now - startedAt),
     )
+    const lastKnownMap = lastKnownReadyMcpFieldsMap(input.mcp)
+    const lastKnownKey = `${input.personId}\u0000${input.spaceSlug}`
+    const stampAtStart = preflightFreshnessStamp(input.personId)
+    const rememberLastKnown = (fields: SandboxMcpRunFields | undefined) => {
+      if (preflightFreshnessStamp(input.personId) !== stampAtStart) return
+      if (fields === undefined) lastKnownMap.delete(lastKnownKey)
+      else lastKnownMap.set(lastKnownKey, { stamp: stampAtStart, fields })
+    }
     const listing = yield* fetchCapabilities(input).pipe(
       Effect.map((capabilities) =>
         fieldsFromCapabilities({ capabilities, personId: input.personId }),
@@ -134,45 +166,72 @@ export function taskMcpRunFields(input: {
       Effect.forkDetach,
     )
     let late: SandboxMcpRunFields | undefined
-    const keepListing = Fiber.join(listing).pipe(
-      Effect.flatMap((fields) =>
-        Effect.gen(function* () {
-          late = fields
-          yield* Effect.logInfo(
-            fields === undefined
-              ? "The Space's MCP servers finished listing after this Attempt started without them, and listed no tools."
-              : "The Space's MCP servers listed their tools after this Attempt started without them, so the Task's next turn opens its session again with them.",
-            {
-              taskId: input.taskId,
-              afterMs: yield* elapsed,
-              tools: fields?.mcpToolDefinitions?.length ?? 0,
-              steps: listingStepsText(steps),
-            },
-          )
-        }),
-      ),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.gen(function* () {
-              yield* Effect.logWarning(
-                "The Space's MCP servers never listed their tools for this Task, so its session stays without them.",
-                {
-                  taskId: input.taskId,
-                  afterMs: yield* elapsed,
-                  steps: listingStepsText(steps),
-                  cause: Cause.pretty(cause),
-                },
-              )
-            }),
-      ),
-    )
+    const keepListing = (reusedLastKnown: boolean) =>
+      Fiber.join(listing).pipe(
+        Effect.flatMap((fields) =>
+          Effect.gen(function* () {
+            late = fields
+            rememberLastKnown(fields)
+            yield* Effect.logInfo(
+              reusedLastKnown
+                ? "The Space's MCP servers finished refreshing their tools in the background after this Attempt reused their last listed tools."
+                : fields === undefined
+                  ? "The Space's MCP servers finished listing after this Attempt started without them, and listed no tools."
+                  : "The Space's MCP servers listed their tools after this Attempt started without them, so the Task's next turn opens its session again with them.",
+              {
+                taskId: input.taskId,
+                afterMs: yield* elapsed,
+                tools: fields?.mcpToolDefinitions?.length ?? 0,
+                steps: listingStepsText(steps),
+              },
+            )
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.gen(function* () {
+                yield* Effect.logWarning(
+                  reusedLastKnown
+                    ? "The Space's MCP servers could not refresh their tools in the background after this Attempt reused their last listed tools."
+                    : "The Space's MCP servers never listed their tools for this Task, so its session stays without them.",
+                  {
+                    taskId: input.taskId,
+                    afterMs: yield* elapsed,
+                    steps: listingStepsText(steps),
+                    cause: Cause.pretty(cause),
+                  },
+                )
+              }),
+        ),
+      )
     return yield* withinMcpListingDeadline(
       Fiber.join(listing).pipe(
+        Effect.tap((fields) => Effect.sync(() => rememberLastKnown(fields))),
         Effect.map((fields): TaskMcpRunFields => ({ ready: true, fields })),
       ),
       () =>
         Effect.gen(function* () {
+          const cached = lastKnownMap.get(lastKnownKey)
+          if (
+            cached !== undefined &&
+            cached.stamp === preflightFreshnessStamp(input.personId)
+          ) {
+            yield* Effect.logWarning(
+              "The Space's MCP servers did not finish listing in time, so this Attempt reuses their last listed tools.",
+              {
+                taskId: input.taskId,
+                step: steps.at(-1)?.step ?? "start",
+                steps: listingStepsText(steps),
+                tools: cached.fields.mcpToolDefinitions?.length ?? 0,
+              },
+            )
+            yield* keepListing(true).pipe(Effect.forkDetach)
+            return {
+              ready: true,
+              fields: cached.fields,
+            } satisfies TaskMcpRunFields
+          }
           yield* Effect.logWarning(
             "The Space's MCP servers did not list their tools in time, so this Attempt starts without them.",
             {
@@ -181,7 +240,7 @@ export function taskMcpRunFields(input: {
               steps: listingStepsText(steps),
             },
           )
-          yield* keepListing.pipe(Effect.forkDetach)
+          yield* keepListing(false).pipe(Effect.forkDetach)
           return {
             ready: false,
             reason: `they did not list their tools within ${Duration.toSeconds(mcpCapabilitiesDeadline())} seconds.`,

@@ -1,0 +1,624 @@
+{
+  "id": "root-schedule-crashed-twice-runs-its-next-tick",
+  "lane": "L2",
+  "budgetMs": 300000,
+  "freshEnvironment": true,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "programs",
+    "shows": "A root Task on a schedule ticks once; then its Gateway is killed twice while the next tick runs and twice again while the crash's carry-on runs, so it crashes twice in a row and is held. Its next tick still starts it, told of the crash.",
+    "guards": "On 2026-12-16 a person's root Task on a daily schedule, ended twice in a row by take-overs when two laptops slept, was held by its crash until somebody messaged it, so its next morning's run never started."
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "sr-ticks-answered",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": "sr-task-tick-answer",
+            "match": {
+              "messageIncludes": ["Your trigger \"sr-task-tick\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Handled the tick."
+              }
+            ]
+          }
+        ]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-task",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "sr-task",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "sr-task",
+                "goal": {
+                  "statement": "Answer each tick of the schedule. [sr-task]",
+                  "details": null
+                },
+                "executionSelection": {
+                  "$binding": "harness",
+                  "pointer": "/selection"
+                },
+                "place": "local-computer-sandboxed",
+                "standing": true,
+                "triggers": [
+                  {
+                    "key": "sr-task-tick",
+                    "source": {
+                      "kind": "schedule",
+                      "schedule": {
+                        "kind": "interval",
+                        "anchorAt": "2026-01-01T00:00:00.000Z",
+                        "everyMs": 10000
+                      },
+                      "timezone": "UTC"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-first-tick",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sr-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/0/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 40000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-rules-off",
+      "operation": "model.rules",
+      "input": {
+        "rules": []
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-tick-held",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sr-task"
+        },
+        "match": {
+          "messageIncludes": ["Your trigger \"sr-task-tick\" fired"]
+        },
+        "timeoutMs": 40000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-gateway-1",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-kill-1",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "sr-gateway-1",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-restart-1",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-picked-up",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sr-task"
+        },
+        "match": {
+          "messageIncludes": ["[sr-task]", "cut off"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-gateway-2",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-kill-2",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "sr-gateway-2",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-restart-2",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-crashed-once",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sr-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/condition",
+            "equals": "crashed"
+          }
+        },
+        "pointer": "/0/condition",
+        "expect": {
+          "equals": "crashed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/0/condition",
+          "expect": {
+            "equals": "crashed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-woken",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sr-task"
+        },
+        "match": {
+          "messageIncludes": ["stopped again while it was picking up"]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-gateway-3",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-kill-3",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "sr-gateway-3",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-restart-3",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-woken-picked-up",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "sr-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "stopped again while it was picking up",
+            "cut off"
+          ]
+        },
+        "timeoutMs": 60000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-gateway-4",
+      "operation": "env.status",
+      "input": {},
+      "assert": [
+        {
+          "pointer": "/processes/0/processId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-kill-4",
+      "operation": "process.interrupt",
+      "input": {
+        "processId": {
+          "$binding": "sr-gateway-4",
+          "pointer": "/processes/0/processId"
+        },
+        "signal": "SIGKILL"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-restart-4",
+      "operation": "env.restart",
+      "input": {
+        "timeoutMs": 90000
+      },
+      "assert": [
+        {
+          "pointer": "/restarted",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-crashed-twice",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sr-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/condition",
+            "equals": "crashed"
+          }
+        },
+        "pointer": "/1/condition",
+        "expect": {
+          "equals": "crashed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/1/condition",
+          "expect": {
+            "equals": "crashed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-rules-on",
+      "operation": "model.rules",
+      "input": {
+        "rules": [
+          {
+            "id": "sr-task-tick-answer",
+            "match": {
+              "messageIncludes": ["Your trigger \"sr-task-tick\" fired"]
+            },
+            "actions": [
+              {
+                "say": "Handled the tick."
+              }
+            ]
+          }
+        ]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/configured",
+          "expect": {
+            "equals": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-next-tick-runs",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "sr-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts",
+          "filter": {
+            "pointer": "/status",
+            "equals": "completed"
+          }
+        },
+        "pointer": "/1/status",
+        "expect": {
+          "equals": "completed"
+        },
+        "timeoutMs": 60000,
+        "retryStatuses": [400, 404, 409, 503]
+      },
+      "retain": "",
+      "assert": [
+        {
+          "pointer": "/1/status",
+          "expect": {
+            "equals": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-told-of-crash",
+      "operation": "model.requests",
+      "input": {
+        "taskId": {
+          "$binding": "sr-task"
+        },
+        "match": {
+          "messageIncludes": [
+            "Your trigger \"sr-task-tick\" fired",
+            "This Task's last Attempt ended crashed: The computer running this Attempt stopped again"
+          ]
+        }
+      },
+      "assert": [
+        {
+          "pointer": "/count",
+          "expect": {
+            "atLeast": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sr-canceled",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.cancel",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "sr-task"
+            }
+          },
+          "body": {
+            "reason": "The scenario is done with the Task.",
+            "key": "sr-canceled"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    }
+  ]
+}

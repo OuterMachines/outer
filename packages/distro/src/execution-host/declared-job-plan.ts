@@ -2,6 +2,7 @@ import { permitsProgramFolder } from "#outer/execution-host/program-folders"
 import { allowedJobGpu, jobPlaceTarget } from "#outer/execution-host/job-gpu"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { leadDigest } from "@outer/gate/contracts/lead"
+import { TOOL_JOB_SERVICE } from "@outer/gate/contracts/lead-computer-services"
 import {
   DeclaredJobRequestSchema,
   FolderByteRangeSchema,
@@ -36,11 +37,18 @@ import type {
 } from "#outer/execution-host/declared-job-peer"
 import { jobBindingId } from "#outer/execution-host/declared-job-binding"
 import {
+  resolveJobTool,
+  type ToolPlan,
+} from "#outer/execution-host/declared-tool-catalog"
+import { mcpCallPattern } from "#outer/apps/mcp-call-pattern"
+import {
   jobFailure,
   uncertainCommand,
+  uncertainTool,
 } from "#outer/execution-host/declared-job-store"
 import { ExecutionSurfaceSelectionService } from "#outer/execution-host/surface-selection-service"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
+import { ComputerServiceCalls } from "#outer/fleet/computer-services"
 import {
   authorizedFolderReader,
   type BoundRead,
@@ -57,6 +65,7 @@ type FolderRead = Extract<ProgramJobInput, { kind: "folder_read" }>
 type Attempt = DeclaredJobRequest["attempt"]
 type Target = DeclaredJobRequest["executor"]
 type Offer = Extract<DeclaredJobPeerReply, { kind: "offer" }>
+type Work = ProgramJobCommand | ToolPlan
 
 export const noJobPlace = () =>
   jobFailure(
@@ -77,9 +86,9 @@ const invalid = () =>
 export function declaredOperation(
   call: ProgramJobCall,
   command:
-    | ProgramJobCommand
+    | Work
     | FolderOperation
-    | Extract<ProgramJobInput, { kind: "run" }>,
+    | Extract<ProgramJobInput, { kind: "run" | "tool" }>,
 ) {
   if ("kind" in command && command.kind === "folder_list") {
     const operationId = leadDigest(
@@ -113,7 +122,9 @@ export function declaredOperation(
     operationHash: leadDigest(
       canonicalJson([
         operationId,
-        call.payload.input.kind === "run" ? call.payload.input : command,
+        call.payload.input.kind === "run" || call.payload.input.kind === "tool"
+          ? call.payload.input
+          : command,
       ]),
     ),
   }
@@ -153,25 +164,30 @@ export function currentJobSeat(call: ProgramResourceCall) {
   })
 }
 
-function bindingOf(
-  call: ProgramJobCall,
-  command: ProgramJobCommand | FolderOperation,
-) {
+function bindingOf(call: ProgramJobCall, command: Work | FolderOperation) {
   return Effect.gen(function* () {
     const seat = yield* currentJobSeat(call)
     const operation = declaredOperation(call, command)
     let plan
-    if ("command" in command) {
-      plan = yield* programCommandPlan({
-        command: command.command,
-        require: command.require,
-      }).pipe(Effect.mapError(invalid))
+    if (!("kind" in command)) {
+      plan = yield* programCommandPlan(
+        "workload" in command
+          ? {
+              tool: command.workload.tool,
+              catalogFingerprint: command.workload.catalogFingerprint,
+              require: command.require,
+            }
+          : {
+              command: command.command,
+              require: command.require,
+            },
+      ).pipe(Effect.mapError(invalid))
       if (!plan) return yield* Effect.fail(noJobPlace())
     }
     return yield* joinCapabilityPlacementBinding({
       bindingId: jobBindingId(
         operation.operationId,
-        call.payload.input.kind === "run"
+        call.payload.input.kind === "run" || call.payload.input.kind === "tool"
           ? call.payload.executionId
           : undefined,
       ),
@@ -364,16 +380,17 @@ export function readProgramFolder(
   })
 }
 
-function scopedFiles(
-  call: ProgramJobCall,
-  attempt: Attempt,
-  command: ProgramJobCommand,
-) {
+function scopedFiles(call: ProgramJobCall, attempt: Attempt, command: Work) {
   return Effect.gen(function* () {
     const actor = personRef(call.personId)
     const guide = yield* taskResourceGuide(actor, call.spaceId)
     const aliases = new Map<string, string>()
-    const stamps = new Map<string, ResourceBindingStamp>()
+    const stamps = new Map<
+      string,
+      DeclaredJobRequest["job"]["bindings"][number]
+    >()
+    if ("workload" in command && command.binding)
+      stamps.set(canonicalJson(command.binding.resource), command.binding)
     const tasks = new Set<ResourceFolderAction>()
     const actions = (
       file: { readonly alias: string; readonly mode?: "versioned" | "volume" },
@@ -428,6 +445,16 @@ function scopedFiles(
         folder: reader.resource,
         path: input.path,
       })
+      if (
+        input.revision &&
+        canonicalJson(input.revision) !== canonicalJson(file.file.revision)
+      )
+        return yield* Effect.fail(
+          jobFailure(
+            "stale_revision",
+            "The input file no longer matches the requested revision.",
+          ),
+        )
       inputs.set(key, file)
     }
     const outputs = new Map<string, FolderPublishFile>()
@@ -594,9 +621,43 @@ export function discoverJobCommand<R>(
   }).pipe(Effect.orElseSucceed(() => "unknown" as const))
 }
 
+function toolCustodians(
+  personId: string,
+  holder: string,
+  bindings: DeclaredJobRequest["job"]["bindings"],
+) {
+  return Effect.gen(function* () {
+    const actor = personRef(personId)
+    const services = yield* ComputerServiceCalls
+    const checked = new Set([holder])
+    const custodians = new Map<string, string>()
+    for (const { resource } of bindings) {
+      if (resource.kind !== "folder") continue
+      const computerId = yield* jobFolderCustodian(actor, resource)
+      if (!checked.has(computerId)) {
+        const offered = yield* services.offers({
+          personId,
+          computerId,
+          service: TOOL_JOB_SERVICE,
+        })
+        if (!offered)
+          return yield* Effect.fail(
+            jobFailure(
+              "unsupported",
+              "A Folder host has not confirmed support for tool jobs. Reconnect or update it before starting the tool.",
+            ),
+          )
+        checked.add(computerId)
+      }
+      custodians.set(resource.id, computerId)
+    }
+    return custodians
+  })
+}
+
 export function planDeclaredJob<R>(
   call: ProgramJobCall,
-  command: ProgramJobCommand,
+  command: Work,
   probe: JobProbe<R>,
   gpu = false,
 ) {
@@ -610,7 +671,18 @@ export function planDeclaredJob<R>(
     )
     const actor = personRef(call.personId)
     const placement = command.placement ?? { kind: "automatic" }
+    const custodians = yield* "workload" in command
+      ? toolCustodians(
+          call.personId,
+          attempt.taskSeat.holderComputer.computerId,
+          files.bindings,
+        )
+      : Effect.succeed(undefined)
     const { order, candidates } = yield* jobCandidates(call, placement)
+    if ("workload" in command && command.localOnly)
+      for (const [key, target] of candidates)
+        if (target.computerId !== attempt.taskSeat.holderComputer.computerId)
+          candidates.delete(key)
     const ordered = order.automatic === "ordered"
     const localBytes = new Map<string, bigint>()
     let pinnedBytes = 0n
@@ -618,10 +690,11 @@ export function planDeclaredJob<R>(
       const bytes = byteCount(input.bytes)
       pinnedBytes += bytes
       if (ordered || candidates.size < 2) continue
-      const custodian = yield* jobFolderCustodian(
-        actor,
-        input.file.folder,
-      ).pipe(Effect.orElseSucceed(() => null))
+      const custodian = custodians
+        ? custodians.get(input.file.folder.id)
+        : yield* jobFolderCustodian(actor, input.file.folder).pipe(
+            Effect.orElseSucceed(() => null),
+          )
       if (custodian)
         localBytes.set(custodian, (localBytes.get(custodian) ?? 0n) + bytes)
     }
@@ -645,6 +718,13 @@ export function planDeclaredJob<R>(
       pinnedBytes,
       localBytes,
     })
+    if (!selected && "workload" in command)
+      return yield* Effect.fail(
+        jobFailure(
+          "unavailable",
+          "No authorized worker confirmed this tool, catalog and capacity. Update incompatible computers or wait for an eligible Place.",
+        ),
+      )
     if (!selected && missing.has("unknown"))
       return yield* Effect.fail(
         jobFailure(
@@ -709,7 +789,10 @@ export function planDeclaredJob<R>(
         operationId: attempt.operationRef.operationId,
         spaceId,
         ...files,
-        workload: { kind: "command", argv: command.command },
+        workload:
+          "workload" in command
+            ? command.workload
+            : { kind: "command", argv: command.command },
         require,
         prefer: command.prefer ?? {},
         placement,
@@ -718,15 +801,60 @@ export function planDeclaredJob<R>(
       },
     }).pipe(Effect.mapError(invalid))
     yield* checkJobInputBases(actor, request)
-    const pattern = command.command
-      .map((word) => "'" + word.replaceAll("'", "'\"'\"'") + "'")
-      .join(" ")
     const description = Object.entries({
       ...command.inputs,
       ...command.outputs,
     })
       .map(([key, target]) => key + " = " + target.alias + "/" + target.path)
       .join("\n")
+    if ("workload" in command) {
+      const { workload, serverId, toolName } = command
+      if (call.payload.input.kind !== "tool")
+        return yield* Effect.fail(denied())
+      const inputDigest = leadDigest(
+        canonicalJson([workload, files, policy, access]),
+      )
+      const reviewReceipt = yield* uncertainTool(call, workload.tool)
+      const approved = yield* call.authorize({
+        permission: "mcp",
+        reviewReceipt,
+        tool: { serverId, toolName, listed: command.listed },
+        inputDigest,
+        pattern: mcpCallPattern({
+          serverId,
+          toolName,
+          arguments: call.payload.input.arguments,
+          scope: inputDigest,
+        }),
+        place: { name: selected.place.name, ...selected.target },
+        message:
+          (reviewReceipt
+            ? "Check unconfirmed receipt " +
+              reviewReceipt +
+              " and its effects before approving another call.\n\n"
+            : "") +
+          "Run " +
+          serverId +
+          "." +
+          toolName +
+          (workload.provider ? " with " + workload.provider.id : "") +
+          (command.model ? " (" + command.model + ")" : "") +
+          " in a private offline workspace on " +
+          selected.place.name +
+          "?\n" +
+          description,
+      })
+      if (!approved) return yield* Effect.fail(denied())
+      yield* checkedJobTarget({ call, target: selected.target })
+      yield* checkJobInputBases(actor, request)
+      const current = yield* resolveJobTool(call, workload.tool)
+      if (current.catalogFingerprint !== workload.catalogFingerprint)
+        return yield* Effect.fail(denied())
+      return { request, access }
+    }
+    const pattern = command.command
+      .map((word) => "'" + word.replaceAll("'", "'\"'\"'") + "'")
+      .join(" ")
     const packs = command.require?.runtimePacks
       ?.map(
         (pack) =>

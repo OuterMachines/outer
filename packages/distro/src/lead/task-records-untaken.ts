@@ -1,8 +1,8 @@
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
-import { and, eq, inArray, notExists } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import { Effect } from "effect"
 import { outerLeadFeed } from "#outer/lead/lead-schema"
-import { outerRecords } from "#outer/lead/records-schema"
+import { recordReceiptAbsent } from "#outer/lead/records-schema"
 
 export const taskRecordLeftUntaken = (
   database: SqliteGatewayDatabaseService,
@@ -17,17 +17,7 @@ export const taskRecordLeftUntaken = (
         eq(outerLeadFeed.owner, owner),
         eq(outerLeadFeed.task, taskId),
         inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-        notExists(
-          database.db
-            .select({ recordId: outerRecords.recordId })
-            .from(outerRecords)
-            .where(
-              and(
-                eq(outerRecords.recordId, outerLeadFeed.itemId),
-                eq(outerRecords.revision, outerLeadFeed.revision),
-              ),
-            ),
-        ),
+        recordReceiptAbsent(outerLeadFeed.itemId, outerLeadFeed.revision),
       ),
     )
     .limit(1)

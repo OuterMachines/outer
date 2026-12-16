@@ -22,10 +22,11 @@ import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import type { RunnerHarnessToolAuthority } from "@outer/invocation-runtime-protocol"
-import type {
-  ExecutorDefinition,
-  ExecutorOwnFile,
-  ExecutorPorts,
+import {
+  type ExecutorDefinition,
+  type ExecutorOwnFile,
+  type ExecutorPorts,
+  workspaceRefusal,
 } from "@outer/processor/executor"
 import type { ProcessorToolDefinition } from "@outer/processor"
 import type { HostToolInventoryEntry } from "#runner-host/tool-runtime"
@@ -1174,7 +1175,11 @@ function makeHarnessNativeToolAuthorizer(input: {
   const intended = new Map<string, string>()
   const hookedResults = new Map<
     string,
-    { readonly toolName: string; readonly input: HookedInput }
+    {
+      readonly toolName: string
+      readonly input: HookedInput
+      readonly required: boolean
+    }
   >()
   const admitted = input.authority
     ? Schema.decodeUnknownEffect(HarnessToolCapabilityManifestSchema, {
@@ -1382,7 +1387,7 @@ function makeHarnessNativeToolAuthorizer(input: {
           message: `A plugin's tool-call hook changed this ${toolName} call, and the ${input.harnessId} harness runs only the call it made, so the call was refused.`,
         })
       if (
-        hooked.afterHooks &&
+        hooked.afterHooksRequired &&
         (decoded.value.returnsChangedResult !== true ||
           toolCallId === undefined)
       )
@@ -1406,8 +1411,16 @@ function makeHarnessNativeToolAuthorizer(input: {
           })
           if (decision.decision !== "allow") return decision
         }
-        if (hooked.afterHooks && toolCallId !== undefined)
-          hookedResults.set(toolCallId, { toolName, input: hooked.input })
+        if (
+          hooked.afterHooks &&
+          decoded.value.returnsChangedResult === true &&
+          toolCallId !== undefined
+        )
+          hookedResults.set(toolCallId, {
+            toolName,
+            input: hooked.input,
+            required: hooked.afterHooksRequired,
+          })
         return {
           decision: "allow" as const,
           harnessId: input.harnessId,
@@ -1475,8 +1488,48 @@ function makeHarnessNativeToolAuthorizer(input: {
       const pathTargets = [
         args.file_path,
         args.path,
+        args.filePath,
         args.notebook_path,
       ].filter((candidate) => candidate !== undefined)
+      const badPathTarget = pathTargets.find(
+        (candidate) =>
+          typeof candidate !== "string" || candidate.trim().length === 0,
+      )
+      if (badPathTarget !== undefined) {
+        if (toolCallId !== undefined)
+          yield* Effect.tryPromise(() => recordResult(toolCallId)).pipe(
+            Effect.ignore,
+          )
+        return deny({
+          harnessId: input.harnessId,
+          toolName,
+          reason: "policy_invalid",
+          message: "Invalid path argument: expected a non-empty string.",
+        })
+      }
+      const pathModule = yield* Path
+      const aliasPaths = [args.file_path, args.path, args.filePath]
+        .filter(
+          (candidate): candidate is string => typeof candidate === "string",
+        )
+        .map((candidate) =>
+          input.workspaceDirectory === undefined
+            ? candidate
+            : pathModule.resolve(input.workspaceDirectory, candidate),
+        )
+      if (new Set(aliasPaths).size > 1) {
+        if (toolCallId !== undefined)
+          yield* Effect.tryPromise(() => recordResult(toolCallId)).pipe(
+            Effect.ignore,
+          )
+        return deny({
+          harnessId: input.harnessId,
+          toolName,
+          reason: "policy_invalid",
+          message:
+            "Provide either file_path or path, not two different values.",
+        })
+      }
       const hasPatch = args.patch !== undefined
       let allTargetsInsideWorkspace =
         !annotations.openWorldHint && (pathTargets.length > 0 || hasPatch)
@@ -1582,15 +1635,23 @@ function makeHarnessNativeToolAuthorizer(input: {
               ...(resolvedArgs ?? args),
               command: sandboxedCommand,
             })
-      if (hooked.afterHooks && toolCallId !== undefined)
-        hookedResults.set(toolCallId, { toolName, input: hooked.input })
+      if (
+        hooked.afterHooks &&
+        decoded.value.returnsChangedResult === true &&
+        toolCallId !== undefined
+      )
+        hookedResults.set(toolCallId, {
+          toolName,
+          input: hooked.input,
+          required: hooked.afterHooksRequired,
+        })
       return {
         decision: "allow" as const,
         harnessId: input.harnessId,
         toolName,
         ...(finalArgs === null ? {} : { changedArguments: finalArgs }),
       }
-    }).pipe(Effect.runPromise)
+    }).pipe(Effect.provide(BunPath.layer), Effect.runPromise)
   const hookResult = (request: {
     readonly toolCallId: string
     readonly result: unknown
@@ -1607,6 +1668,7 @@ function makeHarnessNativeToolAuthorizer(input: {
               toolCallId: request.toolCallId,
               input: pending.input,
               result: request.result,
+              required: pending.required,
             })
       if (after?.kind === "failed")
         return { kind: "failed" as const, message: after.message }
@@ -1625,13 +1687,61 @@ function makeHarnessNativeToolAuthorizer(input: {
         ? { kind: "unchanged" as const }
         : { kind: "changed" as const, result: jsonResult.value }
       return changedResult
-    }).pipe(Effect.runPromise)
+    }).pipe(Effect.provide(BunPath.layer), Effect.runPromise)
   return { authorize, recordResult, hookResult }
 }
 
 const workspaceObject = Schema.decodeUnknownOption(
   Schema.Record(Schema.String, Schema.Unknown),
 )
+
+const PathTargetFieldsSchema = Schema.Struct({
+  file_path: Schema.optional(Schema.Unknown),
+  path: Schema.optional(Schema.Unknown),
+  filePath: Schema.optional(Schema.Unknown),
+  notebook_path: Schema.optional(Schema.Unknown),
+})
+
+function requiredPathMissing(
+  tool: HarnessToolCapability,
+  args: Schema.Schema.Type<typeof Schema.Unknown>,
+): string | undefined {
+  const decodedArgs = Schema.decodeUnknownOption(PathTargetFieldsSchema)(args)
+  if (Option.isNone(decodedArgs)) return undefined
+  const fields = decodedArgs.value
+  const schema = tool.inputSchema
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema))
+    return undefined
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter(
+        (entry): entry is string => typeof entry === "string",
+      )
+    : []
+  const readPaths =
+    tool.reads !== undefined && "paths" in tool.reads ? tool.reads.paths : []
+  const editPaths =
+    tool.edits !== undefined && "paths" in tool.edits ? tool.edits.paths : []
+  const pathKeys = [...readPaths, ...editPaths].filter(
+    (key) =>
+      key === "file_path" ||
+      key === "path" ||
+      key === "filePath" ||
+      key === "notebook_path",
+  )
+  const requiredPathKey = pathKeys.find((key) => required.includes(key))
+  if (requiredPathKey === undefined) return undefined
+  const hasAnyPath =
+    (requiredPathKey === "notebook_path" &&
+      fields.notebook_path !== undefined) ||
+    (requiredPathKey !== "notebook_path" &&
+      (fields.file_path !== undefined ||
+        fields.path !== undefined ||
+        fields.filePath !== undefined))
+  if (hasAnyPath) return undefined
+  return requiredPathKey === "notebook_path"
+    ? "Missing required parameter: notebook_path."
+    : "Missing required path parameter: provide file_path or path."
+}
 
 function workspaceSchema(jsonSchema: HarnessToolCapability["inputSchema"]) {
   return {
@@ -1732,6 +1842,9 @@ export function workspaceToolsFor(input: {
             throw new Error(
               "This Task cannot use " + name + " in its current workspace.",
             )
+          const missingRequiredPath = requiredPathMissing(tool, args)
+          if (missingRequiredPath !== undefined)
+            return workspaceRefusal(missingRequiredPath)
           return workspace.invoke(active.handle, {
             name,
             toolCallId: context.toolCallId,

@@ -106,6 +106,9 @@ import {
   PLACE_SERVER_STATE_ENVIRONMENT,
   PLACE_SERVER_UNKEPT_ENVIRONMENT,
   PLACE_HANDLE_META,
+  PLACE_LISTED_HANDLES_META,
+  ListedPlaceHandlesSchema,
+  type PlaceHandleMeta,
   PlaceHandleMetaSchema,
   type PlaceHandles,
 } from "@outer/gate/contracts/place-server"
@@ -359,6 +362,7 @@ import {
   liveHandlesOfServerInSpace,
   wakeablePlaceHandles,
 } from "#outer/execution-host/place-handles"
+import { placeHandleRoutes } from "#outer/execution-host/place-handle-routes"
 import {
   askPluginServers,
   makeHostedPluginStreams,
@@ -714,6 +718,7 @@ export type PlaceHostJudge = {
     readonly patterns: ReadonlyArray<string>
     readonly place: PlaceRef
     readonly review?: OuterPermissionReview | undefined
+    readonly scratch?: TemporaryScratchScope | undefined
   }) => Effect.Effect<{
     readonly allowed: boolean
     readonly message?: string
@@ -793,6 +798,7 @@ export type PlaceCall = {
   readonly taskId: string
   readonly toolCallId: string
   readonly placeId: string
+  readonly localOnly?: boolean | undefined
   readonly operation: PlaceOperation
   readonly pluginServer?: PlacePluginServer | undefined
   readonly pluginPack?: PlacePluginPack | undefined
@@ -810,6 +816,7 @@ export type PlaceCall = {
 }
 
 export type PlaceHandleAsk = {
+  readonly attemptId: string
   readonly taskId: string
   readonly server: { readonly tool: string } | { readonly serverId: string }
   readonly name: string
@@ -848,6 +855,7 @@ export type PlaceHandleRoute =
     }
 
 type HeldHandle = {
+  readonly releaseOn: "attempt_stop" | "task_end"
   readonly key: string
   readonly vm: string | undefined
   readonly mode: string | undefined
@@ -865,7 +873,10 @@ type ServerHandles = {
 
 const decodeHandleResult = Schema.decodeUnknownOption(
   Schema.Struct({
-    _meta: Schema.Struct({ [PLACE_HANDLE_META]: PlaceHandleMetaSchema }),
+    _meta: Schema.Struct({
+      [PLACE_HANDLE_META]: Schema.optionalKey(PlaceHandleMetaSchema),
+      [PLACE_LISTED_HANDLES_META]: Schema.optionalKey(ListedPlaceHandlesSchema),
+    }),
   }),
 )
 
@@ -2083,8 +2094,28 @@ function scratchScopeOf(
   session: PlaceSession,
   contextFolder?: string,
 ): TemporaryScratchScope | undefined {
-  if (!session.confined || session.folder === "" || session.folder === "/")
-    return undefined
+  const cwd =
+    contextFolder !== undefined &&
+    contextFolder.length > 0 &&
+    nodePath.isAbsolute(contextFolder)
+      ? contextFolder
+      : session.cwd
+  const home =
+    session.environment.HOME !== undefined &&
+    session.environment.HOME.length > 0
+      ? session.environment.HOME
+      : undefined
+  if (!session.confined || session.folder === "" || session.folder === "/") {
+    return home === undefined
+      ? undefined
+      : {
+          cwd,
+          home,
+          scratchDirs: [],
+          protectedPaths: [],
+          envValues: {},
+        }
+  }
   const taskScratch = nodePath.resolve(session.folder, TASK_TEMPORARY)
   const scratchDirs = [
     taskScratch,
@@ -2094,7 +2125,17 @@ function scratchScopeOf(
     (entry): entry is string =>
       entry !== undefined && entry.length > 0 && entry !== "/",
   )
-  if (scratchDirs.length === 0) return undefined
+  if (scratchDirs.length === 0) {
+    return home === undefined
+      ? undefined
+      : {
+          cwd,
+          home,
+          scratchDirs: [],
+          protectedPaths: [],
+          envValues: {},
+        }
+  }
   const protectedPaths = [
     ...scratchDirs,
     session.folder,
@@ -2107,24 +2148,27 @@ function scratchScopeOf(
   for (const key of [
     "TMPDIR",
     TASK_TEMPORARY_TARGET_ENVIRONMENT,
+    "OUTER_TASK_TEMPORARY_TARGET",
     "TMP",
     "TEMP",
   ] as const) {
     const value = session.environment[key]
     if (value !== undefined && value.length > 0) envValues[key] = value
   }
-  const cwd =
-    contextFolder !== undefined &&
-    contextFolder.length > 0 &&
-    nodePath.isAbsolute(contextFolder)
-      ? contextFolder
-      : session.cwd
-  return {
-    cwd,
-    scratchDirs,
-    protectedPaths,
-    envValues,
-  }
+  return home === undefined
+    ? {
+        cwd,
+        scratchDirs,
+        protectedPaths,
+        envValues,
+      }
+    : {
+        cwd,
+        home,
+        scratchDirs,
+        protectedPaths,
+        envValues,
+      }
 }
 
 const TASK_HOME = `${TASK_TEMPORARY}/home`
@@ -12146,6 +12190,7 @@ export const taskPlacesLayer = Layer.effect(
 
     const serverSecrets = new Map<string, string>()
 
+    const routes = yield* placeHandleRoutes
     const handlesByTask = new Map<string, Map<string, ServerHandles>>()
 
     const handlesStoreWarning = (taskId: string) => (cause: unknown) =>
@@ -12181,6 +12226,7 @@ export const taskPlacesLayer = Layer.effect(
             vm: row.vm ?? undefined,
             mode: row.mode ?? undefined,
             spaceId: row.spaceId,
+            releaseOn: row.releaseOn,
             ended: row.endedReason ?? undefined,
             endedListed: row.endedListed,
             stopOwed: row.stopOwedWhy !== null,
@@ -12190,6 +12236,63 @@ export const taskPlacesLayer = Layer.effect(
         const raced = handlesByTask.get(taskId)
         if (raced !== undefined) return raced
         handlesByTask.set(taskId, held)
+        return held
+      })
+
+    const restoredAttempts = new Map<string, string>()
+    const closedHandle = "it was closed in its original Place"
+
+    const handlesForAttempt = (ask: PlaceHandleAsk) =>
+      Effect.gen(function* () {
+        const local = yield* loadHandles(ask.taskId)
+        if (restoredAttempts.get(ask.taskId) === ask.attemptId) return local
+        const task = yield* queries
+          .getTask(ask.taskId)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+        if (Option.isNone(task)) return local
+        const restored = yield* routes.read(task.value).pipe(Effect.option)
+        if (Option.isNone(restored)) return local
+        const held =
+          handlesByTask.get(ask.taskId) ??
+          local ??
+          new Map<string, ServerHandles>()
+        for (const route of restored.value) {
+          const server = held.get(route.serverId) ?? {
+            handles: {
+              argument: route.argument,
+              ...(route.list === null ? {} : { list: route.list }),
+            },
+            wake: route.wake ?? undefined,
+            ids: new Map<string, HeldHandle>(),
+          }
+          const original = server.ids.get(route.handleId)
+          const key = keyOf(route)
+          const vm = route.vm ?? undefined
+          if (original) {
+            if (
+              original.key !== key ||
+              original.vm !== vm ||
+              server.handles.argument !== route.argument
+            )
+              original.ended = "the recorded Places disagree"
+            else if (route.ended) original.ended ??= closedHandle
+            continue
+          }
+          server.ids.set(route.handleId, {
+            key,
+            vm,
+            spaceId: task.value.spaceRef.spaceId,
+            mode: route.mode ?? undefined,
+            releaseOn: route.releaseOn,
+            ended: route.ended ? closedHandle : undefined,
+            endedListed: false,
+            stopOwed: false,
+          })
+          held.set(route.serverId, server)
+        }
+        restoredAttempts.set(ask.taskId, ask.attemptId)
+        if (held.size === 0) return undefined
+        handlesByTask.set(ask.taskId, held)
         return held
       })
 
@@ -12262,68 +12365,145 @@ export const taskPlacesLayer = Layer.effect(
           !result.ok ||
           result.answer.kind !== "mcp.call"
         )
-          return
+          return undefined
         const meta = decodeHandleResult(result.answer.result)
-        if (Option.isNone(meta)) return
+        if (Option.isNone(meta)) return undefined
+        const primary = meta.value._meta[PLACE_HANDLE_META]
+        const listed = new Set(meta.value._meta[PLACE_LISTED_HANDLES_META])
+        const updates: PlaceHandleMeta[] = []
+        if (primary) {
+          updates.push(primary)
+          listed.delete(primary.id)
+        }
+        for (const id of listed) updates.push({ id })
+        if (updates.length === 0) return undefined
         const task = yield* queries
           .getTask(given.taskId)
           .pipe(Effect.orElseSucceed(() => Option.none()))
-        if (Option.isNone(task)) return
+        if (Option.isNone(task)) return undefined
         const spaceId = task.value.spaceRef.spaceId
-        const held =
-          (yield* loadHandles(given.taskId)) ?? new Map<string, ServerHandles>()
-        const ids =
-          held.get(server.serverId)?.ids ?? new Map<string, HeldHandle>()
-        const madeHandle = meta.value._meta[PLACE_HANDLE_META]
-        ids.set(madeHandle.id, {
-          key: place.key,
-          vm: place.vm,
-          mode: madeHandle.mode,
-          spaceId,
-          ended: undefined,
-          endedListed: false,
-          stopOwed: false,
+        yield* loadHandles(given.taskId)
+        const defaults = resolveHandleDefaults(handles, {
+          serverId: server.serverId,
+          runsOnGateway: false,
         })
-        held.set(server.serverId, { handles, wake: server.wake, ids })
-        handlesByTask.set(given.taskId, held)
-        if (Option.isSome(database)) {
-          const defaults = resolveHandleDefaults(handles, {
-            serverId: server.serverId,
-            runsOnGateway: false,
-          })
-          yield* recordPlaceHandle(database.value, {
-            taskId: given.taskId,
-            spaceId,
-            personId: task.value.identity.personId,
+        for (const madeHandle of updates) {
+          const closing =
+            madeHandle.action === "close" || madeHandle.action === "detach"
+          const held =
+            handlesByTask.get(given.taskId) ?? new Map<string, ServerHandles>()
+          const ids =
+            held.get(server.serverId)?.ids ?? new Map<string, HeldHandle>()
+          const known = ids.get(madeHandle.id)
+          const conflict =
+            "The tool returned a session ID already bound to a different or ended session. Check the original Place before trying again."
+          if (
+            known &&
+            (known.key !== place.key ||
+              known.vm !== place.vm ||
+              known.spaceId !== spaceId ||
+              (!closing && known.ended !== undefined))
+          )
+            return conflict
+          if (known && listed.has(madeHandle.id)) continue
+          const binding = {
             serverId: server.serverId,
             handleId: madeHandle.id,
-            kind: madeHandle.kind ?? defaults.kind,
-            argument: handles.argument,
-            listTool: handles.list ?? null,
-            wakeTool: server.wake ?? null,
-            placeKey: place.key,
+            placeId: place.placeId,
+            computerId: place.computerId,
             vm: place.vm ?? null,
-            mode: madeHandle.mode ?? null,
-            label: madeHandle.label ?? null,
-            sharing: defaults.sharing,
-            inherit: madeHandle.inherit ?? defaults.inherit,
-            releaseOn: defaults.releaseOn,
-            destroyWhen: defaults.destroyWhen,
-            blocksSettle: defaults.blocksSettle,
-            restricted:
-              task.value.tools !== undefined || task.value.replyOnly === true,
-            recordedAtMillis: yield* Clock.currentTimeMillis,
-          }).pipe(
-            Effect.catchCause((cause) =>
-              handlesStoreWarning(given.taskId)(Cause.pretty(cause)),
-            ),
-          )
+            argument: handles.argument,
+            list: handles.list ?? null,
+            wake: server.wake ?? null,
+            mode: known?.mode ?? madeHandle.mode ?? null,
+            releaseOn: known?.releaseOn ?? defaults.releaseOn,
+            ended: closing,
+          }
+          if (Option.isSome(database)) {
+            const store = database.value
+            const row = {
+              taskId: given.taskId,
+              spaceId,
+              serverId: server.serverId,
+              handleId: madeHandle.id,
+              placeKey: place.key,
+            }
+            const saved = yield* (
+              closing
+                ? endPlaceHandlesOfServer(store, {
+                    ...row,
+                    reason: closedHandle,
+                  }).pipe(Effect.as(true))
+                : recordPlaceHandle(store, {
+                    ...row,
+                    personId: task.value.identity.personId,
+                    kind: madeHandle.kind ?? defaults.kind,
+                    argument: binding.argument,
+                    listTool: binding.list,
+                    wakeTool: binding.wake,
+                    vm: binding.vm,
+                    mode: binding.mode,
+                    label: madeHandle.label ?? null,
+                    sharing: defaults.sharing,
+                    inherit: madeHandle.inherit ?? defaults.inherit,
+                    releaseOn: binding.releaseOn,
+                    destroyWhen: defaults.destroyWhen,
+                    blocksSettle: defaults.blocksSettle,
+                    restricted:
+                      task.value.tools !== undefined ||
+                      task.value.replyOnly === true,
+                    recordedAtMillis: yield* Clock.currentTimeMillis,
+                  })
+            ).pipe(
+              Effect.catchCause((cause) =>
+                handlesStoreWarning(given.taskId)(Cause.pretty(cause)).pipe(
+                  Effect.as(false),
+                ),
+              ),
+            )
+            if (!saved) return conflict
+          }
+          const recorded = yield* routes
+            .record(task.value, binding)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "This Gateway could not confirm the Place session update with the lead.",
+                  { taskId: given.taskId, cause: String(cause) },
+                ).pipe(Effect.as(undefined)),
+              ),
+            )
+          const current = handlesByTask.get(given.taskId) ?? held
+          const active = current.get(server.serverId)?.ids ?? ids
+          active.set(madeHandle.id, {
+            key: place.key,
+            vm: place.vm,
+            mode: binding.mode ?? undefined,
+            spaceId,
+            releaseOn: binding.releaseOn,
+            ended:
+              recorded === false
+                ? conflict
+                : closing
+                  ? closedHandle
+                  : undefined,
+            endedListed: false,
+            stopOwed: false,
+          })
+          current.set(server.serverId, {
+            handles,
+            wake: server.wake,
+            ids: active,
+          })
+          handlesByTask.set(given.taskId, current)
+          if (recorded === false) return conflict
         }
         if (yield* taskEnded(given.taskId))
           yield* endHandledPlaces(given.taskId, TASK_SETTLED, {
             final: true,
             wake: false,
           })
+        return undefined
       })
 
     const handledServersIn = (input: {
@@ -12674,7 +12854,7 @@ export const taskPlacesLayer = Layer.effect(
         const reason = stoppedReason(why)
         for (const server of held.values())
           for (const at of server.ids.values())
-            if (at.ended === undefined) {
+            if (at.releaseOn === "attempt_stop" && at.ended === undefined) {
               at.ended = reason
               at.endedListed = false
               at.stopOwed = true
@@ -12961,6 +13141,7 @@ export const taskPlacesLayer = Layer.effect(
       Effect.gen(function* () {
         owedEndings.delete(taskId)
         handlesByTask.delete(taskId)
+        restoredAttempts.delete(taskId)
         yield* forgetTaskHolders(taskId)
         yield* forgetTaskServerSecrets(taskId)
         yield* releaseKeepers(taskId, why)
@@ -13168,7 +13349,7 @@ export const taskPlacesLayer = Layer.effect(
 
     const handleOf = (ask: PlaceHandleAsk) =>
       Effect.gen(function* () {
-        const held = yield* loadHandles(ask.taskId)
+        const held = yield* handlesForAttempt(ask)
         if (held === undefined) return NO_HANDLE_ROUTE
         const found = [...held].flatMap(([serverId, server]) => {
           const called = placeToolOfServer({
@@ -13192,24 +13373,24 @@ export const taskPlacesLayer = Layer.effect(
               message: `${id} ended: ${at.ended.replace(/\.$/u, "")}.`,
             } satisfies PlaceHandleRoute
           const name = nameOfHeld(at)
-          if (ask.named === undefined)
-            return {
-              kind: "held",
-              place: heldPlace(at),
-              name,
-              recorded: { id, mode: at.mode },
-            } satisfies PlaceHandleRoute
+          const route = {
+            kind: "held",
+            place: heldPlace(at),
+            name,
+            recorded: { id, mode: at.mode },
+          } satisfies PlaceHandleRoute
+          if (ask.named === undefined) return route
           const asked = yield* placeNamed(ask.taskId, ask.named).pipe(
             Effect.option,
           )
-          if (Option.isNone(asked) || asked.value.place === undefined)
-            return NO_HANDLE_ROUTE
           const vm = parsePlaceName(ask.named).vm
           if (
+            Option.isSome(asked) &&
+            asked.value.place !== undefined &&
             keyOf(asked.value.place) === at.key &&
-            (vm === undefined || at.vm === undefined || vm === at.vm)
+            (vm === undefined || vm === at.vm)
           )
-            return NO_HANDLE_ROUTE
+            return route
           return {
             kind: "refused",
             message: `${id} is in ${name}, not ${ask.named}; call it with its id alone, or name ${name}.`,
@@ -14921,7 +15102,15 @@ export const taskPlacesLayer = Layer.effect(
                     cutOff(session.place, cause.message),
                   ),
                 ),
-              (placed) => drop(placed.owner, placed),
+              (placed) =>
+                (placed.exit === null
+                  ? Effect.sync(() => {
+                      placed.stopped = true
+                    }).pipe(
+                      Effect.andThen(placed.process.stop.pipe(Effect.ignore)),
+                    )
+                  : Effect.void
+                ).pipe(Effect.andThen(drop(placed.owner, placed))),
             )
           }
           case "process.start": {
@@ -15840,7 +16029,16 @@ export const taskPlacesLayer = Layer.effect(
             given.operation.kind === "process.start")
         const began = measure ? performance.now() : 0
         return callReaching(given, reach).pipe(
-          Effect.tap((result) => noteHandle(given, reach.place, result)),
+          Effect.flatMap((result) =>
+            noteHandle(given, reach.place, result).pipe(
+              Effect.map(
+                (message): PlaceCallResult =>
+                  message === undefined
+                    ? result
+                    : { ok: false, code: "interrupted", message },
+              ),
+            ),
+          ),
           Effect.tap((result) =>
             Effect.gen(function* () {
               const at = reach.place
@@ -15934,6 +16132,12 @@ export const taskPlacesLayer = Layer.effect(
         const { place } =
           (yield* followedWhileAway(input.taskId, input.placeId, operation)) ??
           (yield* resolvePlace(input.taskId, input.placeId))
+        if (input.localOnly && place.computerId !== localComputer)
+          return {
+            ok: false as const,
+            code: "refused" as const,
+            message: "This tool can only run on the calling computer.",
+          }
         if (
           operation.kind !== "process.output" &&
           operation.kind !== "process.status" &&

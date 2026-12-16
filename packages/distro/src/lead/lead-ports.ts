@@ -1,5 +1,9 @@
 import type { ContextMemberRecord } from "@outer/gate/contracts/context-identity"
-import type { LeadCursor, LeadOwner } from "@outer/gate/contracts/lead"
+import type {
+  LeadCursor,
+  LeadOwner,
+  LeadTerm,
+} from "@outer/gate/contracts/lead"
 import type { LeadConnectionServerFrame } from "@outer/gate/contracts/lead-connection"
 import {
   Context,
@@ -48,6 +52,12 @@ export type LeadRoleApi<Standing = { readonly storeStuck: boolean }> = {
     computer: string,
     heard: number,
     declines: boolean,
+  ) => Effect.Effect<void>
+  readonly heardDisplaces: (
+    owner: LeadOwner,
+    computer: string,
+    heard: LeadCursor,
+    terms: ReadonlyArray<LeadTerm>,
   ) => Effect.Effect<void>
   readonly servedLevel: (
     owner: LeadOwner,

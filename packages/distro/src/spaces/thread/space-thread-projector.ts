@@ -48,7 +48,11 @@ import {
   taskProgressReadsOf,
 } from "#outer/task/queries/task-view-reads"
 import { messageSentKind } from "#outer/conversation/conversation-kinds"
-import { outerRecords, recordTakesEffect } from "#outer/lead/records-schema"
+import {
+  outerRecords,
+  RECORD_FAMILY_SUBJECT_POSITION_INDEX,
+  recordTakesEffect,
+} from "#outer/lead/records-schema"
 import { AdmissionReceiptRepository } from "#outer/task/ingress/admission-receipts"
 import {
   deriveStoredTaskStatus,
@@ -1118,36 +1122,33 @@ export const spaceThreadProjectionLayer = Layer.effect(
             >()
             const reportedTaskIds = new Set<string>()
             const conversationSpaces = [...new Set(spaceByTask.values())]
+            const headTargets = taskIds.flatMap((taskId) => {
+              const spaceId = spaceByTask.get(taskId)
+              return spaceId === undefined ? [] : [{ spaceId, taskId }]
+            })
             const headRows =
-              taskIds.length === 0
+              headTargets.length === 0
                 ? []
-                : (yield* db
-                    .select({
-                      taskId: outerRecords.recordRef,
-                      spaceId: outerRecords.scopeIdentityId,
-                      recordId: outerRecords.recordId,
-                      position: sql<number>`max(${outerRecords.position})`,
-                    })
-                    .from(outerRecords)
-                    .where(
-                      and(
-                        eq(outerRecords.scopeKind, "space"),
-                        inArray(
-                          outerRecords.scopeIdentityId,
-                          conversationSpaces,
-                        ),
-                        eq(outerRecords.recordFamily, "conversation"),
-                        inArray(outerRecords.recordRef, taskIds),
-                        recordTakesEffect,
-                      ),
-                    )
-                    .groupBy(
-                      outerRecords.recordRef,
-                      outerRecords.scopeIdentityId,
-                    )
-                    .all()).flatMap((row) =>
-                    spaceByTask.get(row.taskId) === row.spaceId ? [row] : [],
-                  )
+                : yield* db.all<{
+                    readonly taskId: string
+                    readonly recordId: string
+                    readonly position: number
+                  }>(sql`select
+                    json_extract(req.value, '$.taskId') as "taskId",
+                    ${outerRecords.recordId} as "recordId",
+                    ${outerRecords.position} as "position"
+                  from json_each(${JSON.stringify(headTargets)}) as req
+                  join ${outerRecords} on ${outerRecords}.rowid = (
+                    select r.rowid
+                    from ${outerRecords} as r indexed by ${sql.identifier(RECORD_FAMILY_SUBJECT_POSITION_INDEX)}
+                    where r.scope_kind = 'space'
+                      and r.scope_identity_id = json_extract(req.value, '$.spaceId')
+                      and r.record_family = 'conversation'
+                      and r.record_ref = json_extract(req.value, '$.taskId')
+                      and r.state <> 'set_aside'
+                    order by r.position desc, r.rowid desc
+                    limit 1
+                  )`)
             const conversationHeads = new Map(
               headRows.map((row) => [row.taskId, row.recordId] as const),
             )

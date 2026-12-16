@@ -181,6 +181,8 @@
         "wake-does-not-rerun-dispatched-tool-call",
         "agent-is-told-of-crashed-child-it-does-not-wait-on",
         "crashed-workspace-child-is-canceled-when-its-parent-settles",
+        "scheduled-child-crashed-mid-tick-keeps-ticking",
+        "root-schedule-crashed-twice-runs-its-next-tick",
         "stop-ends-live-codemode-call",
         "program-llm-call-is-metered",
         "program-command-card-is-answered-from-its-root",
@@ -310,7 +312,8 @@
         "re-added-remote-mcp-server-answers-in-the-same-turn",
         "removed-remote-mcp-server-is-refused-at-the-proxy",
         "python3-command-server-is-listed-and-answers",
-        "tasks-run-in-a-space-with-a-dozen-mcp-servers"
+        "tasks-run-in-a-space-with-a-dozen-mcp-servers",
+        "concurrent-tasks-keep-ready-mcp-tools"
       ]
     },
     "memory": {
@@ -320,7 +323,9 @@
         "remembered-note-lands-in-the-notes",
         "next-task-finds-then-forgets-the-note",
         "first-task-after-restart-is-offered-memory",
-        "maintenance-runs-with-large-history"
+        "maintenance-runs-with-large-history",
+        "maintenance-saves-a-fact-with-null-expiry",
+        "maintenance-recovers-invalid-plan"
       ]
     },
     "goals": {
@@ -613,7 +618,10 @@
       "units": [
         "stopped-holder-is-taken-over",
         "cut-off-holder-accepts-the-take-over",
-        "message-after-a-restart-reaches-its-task"
+        "displaced-lead-meets-the-take-over",
+        "message-after-a-restart-reaches-its-task",
+        "scheduled-child-cut-off-mid-tick-keeps-ticking",
+        "take-over-alone-takes-a-lately-heard-leads-task"
       ]
     },
     "agents": {
@@ -669,6 +677,7 @@
         "checkout-on-another-computer-carries-an-empty-file",
         "slow-send-to-another-computer-completes",
         "place-answers-after-a-stopped-turn-was-opening-it",
+        "closed-browser-tabs-cannot-address-replacement-pages",
         "a-terminal-on-another-computer-is-reached-by-its-id",
         "terminal-on-another-computer-ends-with-its-task",
         "terminal-on-an-away-computer-ends-when-it-returns",

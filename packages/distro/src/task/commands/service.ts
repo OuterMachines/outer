@@ -67,7 +67,7 @@ import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { asc, eq } from "drizzle-orm"
 import { executionStoredValues } from "#outer/execution-core/schema"
 import { readAttemptView } from "#outer/task/persistence/task-attempts"
-import { hasUnreadInputs } from "#outer/execution-core/rows"
+import { queuedInputsOf } from "#outer/execution-core/rows"
 import { outerTaskCancellationIntents } from "#outer/database/task-cancellation-schema"
 import { dependsOnAny } from "#outer/execution-core/dependencies"
 import type { DeclaredRootRecord } from "#outer/spaces/declared-root-follow"
@@ -136,6 +136,7 @@ import {
 } from "#outer/folders/service"
 import {
   dropTurnEndRequests,
+  filterAuthoritativeQueuedInputs,
   settleRequestOf,
   turnEndRequestOf,
   waitsOnItsDecider,
@@ -160,7 +161,10 @@ import {
   OuterTaskRepository,
   type TaskRepositoryFailure,
 } from "#outer/task/persistence/repository"
-import { openHoldingChildren } from "#outer/task/persistence/open-owned-children"
+import {
+  hasRunningCommandChildren,
+  openHoldingChildren,
+} from "#outer/task/persistence/open-owned-children"
 import { callEndedIn } from "#outer/task/core/call-end"
 import { awayStopKey, stoppedAwayOrGivenUp } from "#outer/task/core/away-stop"
 import {
@@ -1374,20 +1378,40 @@ export const taskCommandServiceLayer = Layer.effectContext(
     const getRequiredTask = (taskId: string) =>
       getRequiredStoredTask(taskId).pipe(Effect.flatMap(projectStoredTask))
 
-    const unreadKeepsOpen = (task: TaskRecord) =>
+    const unreadKeepsOpen = (
+      task: TaskRecord,
+      turns: TaskView["content"]["turns"],
+    ) =>
       Effect.gen(function* () {
-        if (!(yield* hasUnreadInputs(task.taskId))) return false
-        return (
+        const relevant = (yield* queuedInputsOf(task.taskId)).filter(
+          (entry) => entry.kind === "turn" || entry.kind === "event",
+        )
+        if (relevant.length === 0) return false
+        if (
           latestOwnAttempt(task)?.settlement?.terminalOutcome?.kind !==
-            "succeeded" ||
+          "succeeded"
+        )
+          return true
+        if (!(yield* askedToSettle(task)))
+          return (
+            !(yield* endsItself(task)) ||
+            relevant.some((entry) => entry.kind === "turn")
+          )
+        const authoritative = filterAuthoritativeQueuedInputs(relevant, turns)
+        if (authoritative.length === 0) return false
+        return (
           !(yield* endsItself(task)) ||
-          (yield* hasUnreadInputs(task.taskId, ["turn"]))
+          authoritative.some((entry) => entry.kind === "turn")
         )
       }).pipe(Effect.provideService(SqliteGatewayDatabase, sqlite))
 
-    const unreadOf = (task: TaskRecord, resultsPending: boolean) =>
+    const unreadOf = (
+      task: TaskRecord,
+      resultsPending: boolean,
+      turns: TaskView["content"]["turns"],
+    ) =>
       Effect.gen(function* () {
-        if (!resultsPending && !(yield* unreadKeepsOpen(task)))
+        if (!resultsPending && !(yield* unreadKeepsOpen(task, turns)))
           return "none" satisfies UnreadInputs
         const latest = latestOwnAttempt(task)
         const outcome = latest?.settlement?.terminalOutcome?.kind
@@ -1414,7 +1438,11 @@ export const taskCommandServiceLayer = Layer.effectContext(
           gates,
           closedGates: closed,
           turns,
-          unread: yield* unreadOf(record, pendingResults(gates).length > 0),
+          unread: yield* unreadOf(
+            record,
+            pendingResults(gates).length > 0,
+            turns,
+          ),
         })
       }).pipe(
         Effect.mapError(
@@ -1945,6 +1973,22 @@ export const taskCommandServiceLayer = Layer.effectContext(
         Effect.map(({ jobs, handles }) => jobs || handles.length > 0),
       )
 
+    const hasRunningCommands = (taskId: string) =>
+      hasRunningCommandChildren({
+        database: sqlite,
+        parentTaskId: taskId,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new TaskCommandPolicyError({
+              taskId,
+              operation: "hasRunningCommandChildren",
+              reason: cause.message,
+              cause,
+            }),
+        ),
+      )
+
     const settlementBlockedReason = (
       blockers: Effect.Success<ReturnType<typeof settlementBlockers>>,
     ) => {
@@ -2305,7 +2349,8 @@ export const taskCommandServiceLayer = Layer.effectContext(
         if (
           decision.outcome === "succeeded" &&
           !staysOpen &&
-          (yield* hasRunningJobs(input.task.taskId))
+          ((yield* hasRunningJobs(input.task.taskId)) ||
+            (!final && (yield* hasRunningCommands(input.task.taskId))))
         )
           return { task: input.task, decision: { kind: "open" } as const }
         if (decision.asksStillOpen === true && decision.attempt !== undefined) {
@@ -2795,7 +2840,10 @@ export const taskCommandServiceLayer = Layer.effectContext(
             attempt: decision.attempt,
             final: false,
             asksStillOpen: decision.asksStillOpen,
-          }))
+          })) ||
+          (decision.outcome === "succeeded" &&
+            ((yield* hasRunningJobs(task.taskId)) ||
+              (yield* hasRunningCommands(task.taskId))))
         )
           return gathered
         const merges = yield* folders.value.taskMerges

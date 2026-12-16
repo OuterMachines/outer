@@ -510,6 +510,122 @@ export function taskWithAttempts(input: {
   )
 }
 
+const AttemptUsageViewSchema = Schema.fromJsonString(
+  Schema.Struct({
+    taskId: Schema.String,
+    display: Schema.Struct({
+      label: Schema.String,
+    }),
+    status: Schema.String,
+    metrics: Schema.Struct({
+      tools: Schema.Struct({
+        requested: Schema.Number,
+        completed: Schema.Number,
+        failed: Schema.Number,
+        syncKernel: Schema.Number,
+        batchedRuntime: Schema.Number,
+      }),
+      time: Schema.Struct({
+        startedAt: Schema.String,
+        completedAt: Schema.NullOr(Schema.String),
+        durationMs: Schema.NullOr(Schema.Number),
+      }),
+    }),
+  }),
+)
+
+const decodeAttemptUsageView = Schema.decodeUnknownEffect(
+  AttemptUsageViewSchema,
+)
+
+export type AttemptUsageMetrics = {
+  readonly attemptId: string
+  readonly taskId: string
+  readonly label: string
+  readonly status: string
+  readonly toolCalls: {
+    readonly requested: number
+    readonly completed: number
+    readonly failed: number
+    readonly syncKernel: number
+    readonly batchedRuntime: number
+  }
+  readonly durationMs: number | undefined
+  readonly startedAt: string
+  readonly completedAt: string | undefined
+}
+
+const ATTEMPT_METRICS_BATCH_SIZE = 256
+
+export function readAttemptUsageMetrics(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly attemptIds: ReadonlyArray<string>
+}) {
+  return Effect.gen(function* () {
+    const unique = [...new Set(input.attemptIds)]
+    const metrics: Array<AttemptUsageMetrics> = []
+    for (let at = 0; at < unique.length; at += ATTEMPT_METRICS_BATCH_SIZE) {
+      const rows = yield* input.database.db
+        .select({
+          attemptId: executionAttempts.attemptId,
+          outcome: executionAttempts.outcome,
+          viewJson: executionAttempts.viewJson,
+        })
+        .from(executionAttempts)
+        .where(
+          and(
+            inArray(
+              executionAttempts.attemptId,
+              unique.slice(at, at + ATTEMPT_METRICS_BATCH_SIZE),
+            ),
+            isNotNull(executionAttempts.viewJson),
+          ),
+        )
+        .all()
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new TaskAttemptsError({
+                message: "Attempt rows are unreadable.",
+                cause,
+              }),
+          ),
+        )
+      for (const row of rows) {
+        if (row.viewJson === null) continue
+        const view = yield* decodeAttemptUsageView(row.viewJson).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TaskAttemptsError({
+                message: `Attempt ${row.attemptId}'s usage view is unreadable.`,
+                cause,
+              }),
+          ),
+        )
+        const live =
+          view.status === "planned" ||
+          view.status === "queued" ||
+          view.status === "running"
+        const status =
+          (row.outcome === "crashed" || row.outcome === "canceled") && live
+            ? "canceled"
+            : view.status
+        metrics.push({
+          attemptId: row.attemptId,
+          taskId: view.taskId,
+          label: view.display.label,
+          status,
+          toolCalls: { ...view.metrics.tools },
+          durationMs: view.metrics.time.durationMs ?? undefined,
+          startedAt: view.metrics.time.startedAt,
+          completedAt: view.metrics.time.completedAt ?? undefined,
+        })
+      }
+    }
+    return metrics
+  })
+}
+
 export function readTaskAttempt(input: {
   readonly database: SqliteGatewayDatabaseService
   readonly taskId: string

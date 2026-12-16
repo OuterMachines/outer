@@ -60,6 +60,7 @@ export type StartGate = {
   readonly consumed: boolean
   readonly returnQueued: boolean
   readonly wakesOwn: boolean
+  readonly commandChild: boolean
 }
 
 export type ReleaseView = {
@@ -438,13 +439,19 @@ export class ExecutionCoreTasks extends Context.Service<
     readonly subtree: (
       taskId: string,
     ) => Effect.Effect<ReadonlyArray<SubtreeTask>, ExecutionCoreTaskError>
-    readonly parent: (
+    readonly crashLeftToParent: (
       taskId: string,
-    ) => Effect.Effect<string | null, ExecutionCoreTaskError>
+    ) => Effect.Effect<boolean, ExecutionCoreTaskError>
     readonly restart: (
       taskId: string,
       told?: string,
     ) => Effect.Effect<void, ExecutionCoreTaskError>
+    readonly crashHoldGivesWay: (
+      taskId: string,
+    ) => Effect.Effect<boolean, ExecutionCoreTaskError>
+    readonly startHeldByCrash: (
+      taskId: string,
+    ) => Effect.Effect<boolean, ExecutionCoreTaskError>
     readonly heldBy: (
       taskId: string,
     ) => Effect.Effect<HeldUnder | null, ExecutionCoreTaskError>

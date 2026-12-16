@@ -5,6 +5,7 @@ export type SpaceSelectionQuote = {
   readonly text: string
   readonly kind?: "quote" | "comment"
   readonly groupTitle?: string
+  readonly file?: string
 }
 
 export const formatSelectionQuotes = (
@@ -17,6 +18,8 @@ export const formatSelectionQuotes = (
         .split("\n")
         .map((line) => `> ${line}`)
         .join("\n")
+      if (quote.file !== undefined)
+        return `Quoting ${quote.file}:\n${quotedBody}`
       if (quote.kind !== "comment") return quotedBody
       const source =
         quote.groupTitle === undefined

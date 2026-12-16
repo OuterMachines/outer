@@ -285,6 +285,7 @@ import {
 import { OuterRootRepository } from "#outer/roots/repository"
 import { takeUpCarriedTaskCopies } from "#outer/task/invocation/runtime/task-branch-take-up"
 import {
+  type AuthorizedCommandLaunch,
   captureRunnerSpaceProjectionBinding,
   type DistributionRunnerRpcHandlerContext,
   type RunnerSpaceProjectionServices,
@@ -766,6 +767,7 @@ function makeSessionHostRpcHandler(input: {
   RunnerError,
   Crypto.Crypto | StreamingHash
 > {
+  const authorizedCommandLaunches = new Map<string, AuthorizedCommandLaunch>()
   return (request, live, turn) =>
     Effect.gen(function* () {
       const decodedBrokeredPayload =
@@ -780,6 +782,7 @@ function makeSessionHostRpcHandler(input: {
       const turnContext: DistributionRunnerRpcHandlerContext = {
         ...input.context,
         live,
+        authorizedCommandLaunches,
         programInput: turn.programInput,
         crashedRun: turn.crashedRun,
       }
@@ -2124,6 +2127,7 @@ function openHeldHarnessSession(
     const mcpCalls = makeMcpCalls<RunnerHostMcpCalled>({
       scope: sessionScope,
       taskId: task.taskId,
+      onThisComputer: thinksOnManagerComputer || onThisComputer,
       placeServers: (mcp?.mcpServerExecutions ?? []).map(
         (execution) => execution.serverId,
       ),

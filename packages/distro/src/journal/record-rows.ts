@@ -16,6 +16,7 @@ import {
   SET_ASIDE_HELD_NO_REVISION,
   REFUSED_BY_ITS_KIND,
   REFUSED_BY_ITS_STREAM,
+  TAKEN_AFTER_SET_ASIDE,
 } from "#outer/lead/records-schema"
 
 export type RecordPlace = {
@@ -299,7 +300,7 @@ export const settleRecordRow = (
     if (row.state === "set_aside" && state === "confirmed")
       return {
         recordId: input.recordId,
-        reason: "taken after it was set aside",
+        reason: TAKEN_AFTER_SET_ASIDE,
       }
     if (
       state === "set_aside" &&

@@ -254,7 +254,13 @@ function preview(
                     ? "cancel"
                     : action.kind,
           })
-      } else operations.push({ operation: bridgeOperation(call.path) })
+      } else
+        operations.push({
+          operation:
+            call.path === "__outerNextTask" && !Array.isArray(call.input)
+              ? "wait"
+              : bridgeOperation(call.path),
+        })
       return id
     },
   })

@@ -30,6 +30,7 @@ export type PlaceHandleRow = {
   readonly vm: string | null
   readonly mode: string | null
   readonly recordedAtMillis: number
+  readonly releaseOn: "attempt_stop" | "task_end"
   readonly endedReason: string | null
   readonly endedListed: boolean
   readonly stopOwedWhy: string | null
@@ -57,6 +58,7 @@ function toPlaceHandleRow(row: {
     vm: row.handle.vm,
     mode: row.handle.mode,
     recordedAtMillis: row.attachment.attachedAtMillis,
+    releaseOn: row.attachment.releaseOn,
     endedReason: row.attachment.detachedReason ?? row.handle.endedReason,
     endedListed: row.attachment.endedListed,
     stopOwedWhy: row.attachment.stopOwedWhy,
@@ -104,7 +106,6 @@ export function recordPlaceHandle(
     readonly label?: string | null
     readonly sharing?: "exclusive" | "subtree" | "space_person" | "space"
     readonly inherit?: "none" | "children"
-    readonly releaseOn?: "attempt_stop" | "task_end"
     readonly destroyWhen?: "owner_ended" | "no_holders" | "explicit"
     readonly blocksSettle?: boolean
     readonly restricted?: boolean
@@ -138,21 +139,31 @@ export function recordPlaceHandle(
         endedReason: null,
         goneAtMillis: null,
       })
-      .onConflictDoUpdate({
-        target: [outerHandles.serverId, outerHandles.handleId],
-        set: {
-          spaceId: row.spaceId,
-          argument: row.argument,
-          listTool: row.listTool,
-          wakeTool: row.wakeTool,
-          placeKey: row.placeKey,
-          vm: row.vm,
-          mode: row.mode,
-          endedReason: null,
-          goneAtMillis: null,
-        },
-      })
+      .onConflictDoNothing()
       .run()
+    const bound = yield* database.db
+      .select()
+      .from(outerHandles)
+      .where(
+        and(
+          eq(outerHandles.serverId, row.serverId),
+          eq(outerHandles.handleId, row.handleId),
+        ),
+      )
+      .get()
+    if (
+      !bound ||
+      bound.locationKind !== "place" ||
+      bound.spaceId !== row.spaceId ||
+      bound.personId !== (row.personId ?? "") ||
+      bound.madeByTaskId !== row.taskId ||
+      bound.placeKey !== row.placeKey ||
+      bound.vm !== row.vm ||
+      bound.argument !== row.argument ||
+      bound.endedReason !== null ||
+      bound.goneAtMillis !== null
+    )
+      return false
     yield* database.db
       .insert(outerHandleAttachments)
       .values({
@@ -161,7 +172,7 @@ export function recordPlaceHandle(
         taskId: row.taskId,
         role: "owner",
         inherit: row.inherit ?? "none",
-        releaseOn: row.releaseOn ?? "attempt_stop",
+        releaseOn: row.releaseOn,
         attachedAtMillis: row.recordedAtMillis,
         usedAtMillis: row.recordedAtMillis,
         detachedReason: null,
@@ -174,14 +185,21 @@ export function recordPlaceHandle(
           outerHandleAttachments.handleId,
           outerHandleAttachments.taskId,
         ],
-        set: {
-          usedAtMillis: row.recordedAtMillis,
-          detachedReason: null,
-          stopOwedWhy: null,
-          endedListed: false,
-        },
+        set: { usedAtMillis: row.recordedAtMillis },
       })
       .run()
+    const attachment = yield* database.db
+      .select({ detached: outerHandleAttachments.detachedReason })
+      .from(outerHandleAttachments)
+      .where(
+        and(
+          eq(outerHandleAttachments.serverId, row.serverId),
+          eq(outerHandleAttachments.handleId, row.handleId),
+          eq(outerHandleAttachments.taskId, row.taskId),
+        ),
+      )
+      .get()
+    return attachment?.detached === null
   })
 }
 
@@ -249,6 +267,7 @@ export function endPlaceHandlesOfServer(
     readonly placeKey: string
     readonly spaceId: string
     readonly taskId: string | undefined
+    readonly handleId?: string
     readonly reason: string
   },
 ) {
@@ -275,6 +294,9 @@ export function endPlaceHandlesOfServer(
           eq(outerHandles.spaceId, input.spaceId),
           eq(outerHandles.locationKind, "place"),
           isNull(outerHandleAttachments.detachedReason),
+          ...(input.handleId === undefined
+            ? []
+            : [eq(outerHandles.handleId, input.handleId)]),
           ...(input.taskId === undefined
             ? []
             : [eq(outerHandleAttachments.taskId, input.taskId)]),

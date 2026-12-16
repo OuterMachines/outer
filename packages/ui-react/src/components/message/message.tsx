@@ -26,7 +26,10 @@ import { Text } from "#components/text/text"
 import { Markdown } from "#components/markdown/markdown"
 import { MessageTime } from "#components/message/message-time"
 import { MessageFold } from "#components/message/message-fold"
-import { TaskRows, type TaskRowLink } from "#components/task-bubble/task-bubble"
+import {
+  TaskRows,
+  type TaskRowEntry,
+} from "#components/task-bubble/task-bubble"
 
 export { foldedMessageBodyHeight } from "#components/message/message-fold"
 
@@ -158,7 +161,7 @@ export function Message({
     readonly label: string
     readonly onOpen: () => void
   }
-  readonly tasks?: ReadonlyArray<TaskRowLink>
+  readonly tasks?: ReadonlyArray<TaskRowEntry>
   readonly error?: string
   readonly failure?: {
     readonly status: string

@@ -337,14 +337,12 @@ export const journalLayer = Layer.effect(
         const ids = [...new Set(causes.map((cause) => cause.factId))]
         if (ids.length === 0) return []
         const rows = yield* database.db
-          .select({ recordId: outerRecords.recordId })
+          .select({
+            recordId: outerRecords.recordId,
+            owner: outerRecords.owner,
+          })
           .from(outerRecords)
-          .where(
-            and(
-              eq(outerRecords.owner, owner),
-              inArray(outerRecords.recordId, ids),
-            ),
-          )
+          .where(inArray(outerRecords.recordId, ids))
           .all()
           .pipe(
             Effect.mapError((cause) =>
@@ -355,7 +353,9 @@ export const journalLayer = Layer.effect(
               ),
             ),
           )
-        const held = new Set(rows.map((row) => row.recordId))
+        const held = new Set(
+          rows.filter((row) => row.owner === owner).map((row) => row.recordId),
+        )
         const missing = ids.filter((id) => !held.has(id))
         if (missing.length > 0)
           return yield* Effect.fail(

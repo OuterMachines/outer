@@ -8,7 +8,7 @@ import {
 import { journalDisclosureRestriction } from "@outer/gate/contracts/journal"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 import { outerTaskReturns } from "#outer/database/task-return-schema"
 import {
@@ -16,7 +16,14 @@ import {
   journalRefusal,
   type JournalEntry,
 } from "#outer/journal/entry"
+import { readJournalEntry } from "#outer/journal/record-reads"
 import { defineJournalKind } from "#outer/journal/registry"
+import {
+  outerRecords,
+  recordEntryValuePath,
+  recordJsonValue,
+  recordTakesEffect,
+} from "#outer/lead/records-schema"
 import { announceTaskCommit } from "#outer/task/persistence/task-commits"
 import { withheldSettlement } from "#outer/task/core/withheld-settlement"
 
@@ -69,6 +76,51 @@ function withheldReturn(
     }
   })
 }
+
+const sourceSetAside = (
+  database: SqliteGatewayDatabaseService,
+  sourceEntryId: string,
+) =>
+  database.db
+    .select({ recordId: outerRecords.recordId })
+    .from(outerRecords)
+    .where(
+      and(
+        eq(outerRecords.recordId, sourceEntryId),
+        eq(outerRecords.state, "set_aside"),
+      ),
+    )
+    .get()
+    .pipe(
+      Effect.map((row) => row !== undefined),
+      Effect.mapError(
+        journalPersistence("A returned result's source entry is unreadable."),
+      ),
+    )
+
+const dropReturn = (input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly entry: JournalEntry
+  readonly value: Schema.Schema.Type<typeof TaskReturnedSchema>
+}) =>
+  input.database.db
+    .delete(outerTaskReturns)
+    .where(
+      and(
+        eq(outerTaskReturns.taskId, input.entry.subject),
+        eq(outerTaskReturns.sourceTaskId, input.value.sourceTaskId),
+        eq(outerTaskReturns.sourceEntryId, input.value.sourceEntryId),
+        eq(outerTaskReturns.entryId, input.entry.entryId),
+      ),
+    )
+    .run()
+    .pipe(
+      Effect.mapError(
+        journalPersistence(
+          "A return whose source entry was set aside could not be dropped.",
+        ),
+      ),
+    )
 
 function projectReturn(input: {
   readonly database: SqliteGatewayDatabaseService
@@ -142,6 +194,10 @@ export const taskReturnedKind = defineJournalKind({
   summary: ({ value }) => `Received the result of ${value.sourceTaskId}.`,
   fold: ({ entry, value, database }) =>
     Effect.gen(function* () {
+      if (yield* sourceSetAside(database, value.sourceEntryId)) {
+        yield* dropReturn({ database, entry, value })
+        return yield* announceTaskCommit(database, entry.subject)
+      }
       const contents = yield* readJournalContent({
         database,
         digests: [value.resultRef],
@@ -216,6 +272,73 @@ export const taskReturnedKind = defineJournalKind({
         ),
       ),
 })
+
+export const refoldReturnsOfSource = (
+  database: SqliteGatewayDatabaseService,
+  source: { readonly taskId: string; readonly entryId: string },
+  takenAgain: boolean,
+) =>
+  Effect.gen(function* () {
+    const sourceEntryId = source.entryId
+    if (yield* sourceSetAside(database, sourceEntryId)) {
+      const dropped = yield* database.db
+        .delete(outerTaskReturns)
+        .where(
+          and(
+            eq(outerTaskReturns.sourceTaskId, source.taskId),
+            eq(outerTaskReturns.sourceEntryId, sourceEntryId),
+          ),
+        )
+        .returning({ taskId: outerTaskReturns.taskId })
+        .all()
+        .pipe(
+          Effect.mapError(
+            journalPersistence(
+              "The returns of a set-aside source entry could not be dropped.",
+            ),
+          ),
+        )
+      for (const taskId of new Set(dropped.map((row) => row.taskId)))
+        yield* announceTaskCommit(database, taskId)
+      return
+    }
+    if (!takenAgain) return
+    const citing = yield* database.db
+      .select({ recordId: outerRecords.recordId })
+      .from(outerRecords)
+      .where(
+        and(
+          eq(outerRecords.recordFamily, taskReturnedKind.group),
+          inArray(outerRecords.recordSchemaVersion, [
+            ...taskReturnedKind.recordSchemaVersions,
+          ]),
+          recordTakesEffect,
+          sql`${recordJsonValue(outerRecords.recordJson, recordEntryValuePath("$.sourceEntryId"))} = ${sourceEntryId}`,
+        ),
+      )
+      .all()
+      .pipe(
+        Effect.mapError(
+          journalPersistence(
+            "The returns citing a source entry are unreadable.",
+          ),
+        ),
+      )
+    for (const one of citing) {
+      const entry = yield* readJournalEntry({
+        database,
+        entryId: one.recordId,
+      })
+      if (entry !== null)
+        yield* taskReturnedKind.fold({
+          entry,
+          causes: [],
+          stream: [],
+          database,
+          localComputerId: null,
+        })
+    }
+  })
 
 export const taskReturnAcknowledgedKind = defineJournalKind({
   kind: "task.return.acknowledged",

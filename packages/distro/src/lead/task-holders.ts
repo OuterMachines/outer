@@ -51,7 +51,7 @@ import {
 } from "#outer/lead/lead-client"
 import { LeadMembers } from "#outer/lead/lead-members"
 import { outerLeadObjects } from "#outer/lead/lead-schema"
-import { outerRecords } from "#outer/lead/records-schema"
+import { outerRecords, recordIsPending } from "#outer/lead/records-schema"
 import { executionAttempts } from "#outer/execution-core/schema"
 
 const RECORDS_SENT_POLL_MS = 50
@@ -735,7 +735,7 @@ export const taskHoldersLayer = Layer.effect(
             if (free.kind === "after") {
               const until = (yield* Clock.currentTimeMillis) + RECORDS_FIRST_MS
               while (
-                (yield* recordsWaitingFor(taskId)) &&
+                (yield* recordsWaitingFor(owner, taskId)) &&
                 (yield* Clock.currentTimeMillis) < until
               )
                 yield* Effect.sleep(RECORDS_SENT_POLL_MS)
@@ -933,15 +933,16 @@ export const taskHoldersLayer = Layer.effect(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         )
-    const recordsWaitingFor = (taskId: string) =>
+    const recordsWaitingFor = (owner: LeadOwner, taskId: string) =>
       database.db
         .select({ recordId: outerRecords.recordId })
         .from(outerRecords)
         .where(
           and(
+            eq(outerRecords.owner, leadOwnerId(owner)),
             eq(outerRecords.recordRef, taskId),
             eq(outerRecords.stream, "task"),
-            eq(outerRecords.state, "pending"),
+            recordIsPending,
           ),
         )
         .limit(1)
@@ -976,7 +977,7 @@ export const taskHoldersLayer = Layer.effect(
       Effect.gen(function* () {
         const key = cacheKey(owner, taskId)
         const waitsForRecords = (recordsWithinMs ?? 0) > 0
-        if ((yield* recordsWaitingFor(taskId)) && !waitsForRecords)
+        if ((yield* recordsWaitingFor(owner, taskId)) && !waitsForRecords)
           return "claimed_since" as const
         const here = yield* computer
         const begun = yield* underLease(
@@ -1020,7 +1021,7 @@ export const taskHoldersLayer = Layer.effect(
           }
           const until =
             (yield* Clock.currentTimeMillis) + (recordsWithinMs ?? 0)
-          while (yield* recordsWaitingFor(taskId)) {
+          while (yield* recordsWaitingFor(owner, taskId)) {
             if (
               !waitsForRecords ||
               askedSince() ||

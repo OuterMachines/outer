@@ -15,7 +15,7 @@ export function jobProcesses(
       jobs.map(({ request, startedAt }) => {
         const { workload } = request.job
         const command =
-          workload.kind === "command" ? workload.argv[0] : "compute"
+          workload.kind === "command" ? workload.argv[0] : workload.tool
         const seconds = Math.max(
           0,
           Math.round((now - (startedAt ?? now)) / 1000),

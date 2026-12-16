@@ -20,6 +20,13 @@ import {
 import { programFolderDescriptors } from "#outer/spaces/resource-access"
 import { SpaceIdSchema } from "@outer/gate/contracts/folder-space"
 import { personRef } from "@outer/gate/contracts/context-identity"
+import { leadDigest } from "@outer/gate/contracts/lead"
+import { TOOL_JOB_SERVICE } from "@outer/gate/contracts/lead-computer-services"
+import {
+  planToolInput,
+  resolveJobTool,
+  type ToolPlan,
+} from "#outer/execution-host/declared-tool-catalog"
 import {
   type DeclaredJobRequest,
   type TaskFileResult,
@@ -28,6 +35,7 @@ import {
 } from "@outer/gate/contracts/space-resources"
 import {
   DeclaredJobPeerReplySchema,
+  jobResultMatches,
   type DeclaredJobPeerRequest,
 } from "@outer/gate/contracts/space-resources/job-peer"
 import { VOLUME_PROVIDER } from "@outer/gate/contracts/volume"
@@ -91,6 +99,7 @@ import {
 } from "#outer/execution-host/declared-job-worker"
 import { askComputerService } from "#outer/fleet/computer-services"
 import { fileComputer, fileFailure } from "#outer/folders/job-file-identity"
+import { HandleService } from "#outer/handles/service"
 import { taskJobFiles } from "#outer/folders/job-files"
 import {
   recordJobReceiptHandoff,
@@ -124,6 +133,7 @@ function askWorker(
   call: Pick<ProgramJobCall, "personId">,
   target: Target,
   message: DeclaredJobPeerRequest,
+  tool = false,
 ) {
   return Effect.gen(function* () {
     const fromComputer = yield* fileComputer
@@ -131,30 +141,35 @@ function askWorker(
     const { computerId } = target
     const changes = message.kind === "admit" || message.kind === "cancel"
     const route =
-      message.kind === "capacity"
-        ? ({
-            service: "declared-job-capacity-v1",
-            name: "declared-job-capacity.request",
-          } as const)
-        : message.kind === "result"
+      tool ||
+      message.kind === "tool_probe" ||
+      (message.kind === "admit" && message.request.job.workload.kind === "tool")
+        ? ({ service: TOOL_JOB_SERVICE, name: "tool-job.request" } as const)
+        : message.kind === "capacity"
           ? ({
-              service: "declared-job-result-v1",
-              name: "declared-job-result.request",
+              service: "declared-job-capacity-v1",
+              name: "declared-job-capacity.request",
             } as const)
-          : message.kind === "assignment"
+          : message.kind === "result"
             ? ({
-                service: "declared-job-handoff-v1",
-                name: "declared-job-handoff.request",
+                service: "declared-job-result-v1",
+                name: "declared-job-result.request",
               } as const)
-            : ({
-                service: "declared-jobs-v1",
-                name: "declared-job.request",
-              } as const)
+            : message.kind === "assignment"
+              ? ({
+                  service: "declared-job-handoff-v1",
+                  name: "declared-job-handoff.request",
+                } as const)
+              : ({
+                  service: "declared-jobs-v1",
+                  name: "declared-job.request",
+                } as const)
     const received =
       computerId === fromComputer
         ? yield* (yield* DeclaredJobHost).serve({
             personId,
             fromComputer,
+            toolService: route.service === TOOL_JOB_SERVICE,
             message,
           })
         : yield* askComputerService({
@@ -164,10 +179,14 @@ function askWorker(
             ...route,
             value: message,
             within: Duration.seconds(
-              message.kind === "capacity" || message.kind === "probe" ? 8 : 30,
+              message.kind === "capacity" ||
+                message.kind === "probe" ||
+                message.kind === "tool_probe"
+                ? 8
+                : 30,
             ),
             changes,
-            what: "Checking a declared command job",
+            what: "Checking a declared job",
             cannot: "contact the selected worker",
           }).pipe(
             Effect.mapError((cause) =>
@@ -225,6 +244,18 @@ function authority(call: ManagedJob, record: RecordedJob, action: Action) {
       return yield* Effect.fail(denied())
     const actor = personRef(call.personId)
     const { request } = record
+    if (request.job.workload.kind === "tool" && action !== "cancel") {
+      if (
+        "dispatch" in call &&
+        !(yield* call.dispatch.admitsTool(request.job.workload.tool))
+      )
+        return yield* Effect.fail(denied())
+      const current = yield* resolveJobTool(call, request.job.workload.tool)
+      if (
+        current.catalogFingerprint !== request.job.workload.catalogFingerprint
+      )
+        return yield* Effect.fail(denied())
+    }
     if (
       call.taskId !== request.attempt.operationRef.taskId ||
       call.spaceId !== request.spaceId
@@ -278,6 +309,7 @@ function readWorker(
       action === "admit"
         ? { schemaVersion: protocol, kind: "admit", request, access }
         : { schemaVersion: protocol, kind: action, lookup },
+      request.job.workload.kind === "tool",
     )
     if (response.kind !== "receipt") return yield* Effect.fail(mismatch())
     const { evidence, receipt } = response
@@ -417,12 +449,17 @@ function commandOutput(
     )
       return undefined
     const { lookup } = yield* authority(call, record, "lookup")
-    const response = yield* askWorker(call, record.request.executor, {
-      schemaVersion: protocol,
-      kind: "result",
-      lookup,
-      revision: receipt.revision,
-    }).pipe(
+    const response = yield* askWorker(
+      call,
+      record.request.executor,
+      {
+        schemaVersion: protocol,
+        kind: "result",
+        lookup,
+        revision: receipt.revision,
+      },
+      record.request.job.workload.kind === "tool",
+    ).pipe(
       Effect.catch((error) =>
         error.code === "unsupported"
           ? Effect.succeed(null)
@@ -436,8 +473,11 @@ function commandOutput(
       response.requestDigest !== lookup.requestDigest ||
       response.revision !== receipt.revision ||
       (response.result &&
-        receipt.outcome.state === "completed" &&
-        response.result.exitCode !== 0)
+        !jobResultMatches(
+          record.request.job.workload,
+          response.result,
+          receipt.outcome.state === "completed",
+        ))
     )
       return yield* Effect.fail(mismatch())
     if (!response.result) return undefined
@@ -564,6 +604,17 @@ function recoverOutput(
         permission: "edit",
         pattern: path,
         place,
+        ...(request.job.workload.kind === "tool" && {
+          inputDigest: leadDigest(
+            canonicalJson([
+              "outer.tool-output-approval.v1",
+              lookup,
+              alias,
+              action,
+              source,
+            ]),
+          ),
+        }),
         message:
           (merge
             ? "Merge the approved Task change into "
@@ -616,7 +667,7 @@ function recoverOutput(
       path: target.path,
       expected: target.expected,
     }
-    if (privateStage && "accepted" in recovered && recovered.accepted)
+    if (privateStage && (recovered.accepted || recovered.retained))
       return { ...stage, status: "staged" } as const
     if (
       !("status" in recovered) ||
@@ -653,13 +704,19 @@ function recoverAssignment(
       (target) =>
         Effect.gen(function* () {
           yield* checkedJobTarget({ call, target })
-          const reply = yield* askWorker(call, target, {
+          const lookup = {
             schemaVersion: protocol,
             kind: "assignment",
             receiptId,
             spaceId,
             currentSeat,
-          })
+          } as const
+          const reply = yield* askWorker(call, target, lookup, true).pipe(
+            Effect.catchIf(
+              (error) => error.code === "unsupported",
+              () => askWorker(call, target, lookup),
+            ),
+          )
           if (reply.kind !== "assignment") return null
           const { request } = reply
           if (
@@ -761,14 +818,31 @@ function taskWork(
   })
 }
 
+function noteJobFiles(
+  taskId: string,
+  toolName: string,
+  files: readonly { readonly alias: string; readonly path: string }[],
+) {
+  return Effect.gen(function* () {
+    if (!files.length) return
+    const handles = yield* HandleService
+    if (!(yield* handles.hasHookWork(taskId))) return
+    yield* handles.observeToolActivity({
+      taskId,
+      toolName,
+      input: { files: files.map(({ alias, path }) => ({ alias, path })) },
+    })
+  })
+}
+
 function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
   return Effect.gen(function* () {
     const { input } = call.payload
     const { personId, taskId } = call
     if (input.kind === "select_account") return yield* Effect.fail(denied())
     if (
-      input.kind === "run" &&
-      (input.inputs || input.outputs) &&
+      (input.kind === "tool" ||
+        (input.kind === "run" && (input.inputs || input.outputs))) &&
       !call.dispatch.bindings
     )
       return yield* Effect.fail(denied())
@@ -780,17 +854,24 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
         executable: string,
         require: DeclaredJobRequest["job"]["require"] = {},
         resources?: ProgramJobCommand["resources"],
+        tool?: ToolPlan,
       ) =>
       (target: Target, attempt: DeclaredJobRequest["attempt"]) =>
         askWorker(call, target, {
           schemaVersion: protocol,
-          ...(resources
-            ? ({ kind: "capacity", resources } as const)
-            : ({ kind: "probe" } as const)),
+          ...(tool
+            ? ({
+                kind: "tool_probe",
+                tool: tool.workload.tool,
+                catalogFingerprint: tool.workload.catalogFingerprint,
+                ...(resources ? { resources } : {}),
+              } as const)
+            : resources
+              ? ({ kind: "capacity", executable, resources } as const)
+              : ({ kind: "probe", executable } as const)),
           spaceId,
           placeId: target.placeId,
           attempt,
-          executable,
           require,
         }).pipe(
           Effect.timeout("8 seconds"),
@@ -806,15 +887,22 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
     if (input.kind === "volume_describe")
       return yield* describeProgramVolume(call, input)
     if (input.kind === "folder_read")
-      return yield* readScopedProgramFolder(approvals, call, input)
+      return yield* readScopedProgramFolder(approvals, call, input).pipe(
+        Effect.tap(() => noteJobFiles(taskId, input.kind, [input])),
+      )
     if (input.kind === "folder_list")
       return yield* listProgramFolder(call, input)
     if ("stageId" in input) {
       const source = yield* jobForStage(call, input.stageId)
-      if (source) return yield* finishJobFile(call, source, input)
+      if (source)
+        return yield* finishJobFile(call, source, input).pipe(
+          Effect.tap(() => noteJobFiles(taskId, input.kind, [input])),
+        )
     }
     if ("alias" in input)
-      return yield* mutateProgramFolder(approvals, call, input)
+      return yield* mutateProgramFolder(approvals, call, input).pipe(
+        Effect.tap(() => noteJobFiles(taskId, input.kind, [input])),
+      )
     if (input.kind === "availability") {
       const executable = yield* discoverJobCommand(
         call,
@@ -829,7 +917,7 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
       principal: personRef(personId),
       taskId,
     } as const
-    if (input.kind === "run") {
+    if (input.kind === "run" || input.kind === "tool") {
       const { operationId, operationHash } = declaredOperation(call, input)
       const existing = yield* findJob({ ...key, identity: { operationId } })
       if (existing) {
@@ -846,12 +934,16 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
         )
       }
       const before = yield* currentJobSeat(call)
-      const command = yield* sandboxCommand(call, input)
+      const command = yield* input.kind === "tool"
+        ? planToolInput(call, input)
+        : sandboxCommand(call, input)
       const plan = yield* planDeclaredJob(
         call,
         command,
-        probe(command.command[0], command.require, command.resources),
-        needsGpu(input),
+        "workload" in command
+          ? probe(command.toolName, command.require, command.resources, command)
+          : probe(command.command[0], command.require, command.resources),
+        input.kind === "run" && needsGpu(input),
       ).pipe(Effect.result)
       if (Result.isFailure(plan)) {
         const error = plan.failure
@@ -872,7 +964,13 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
           return yield* Effect.fail(unknown())
         return {
           ok: false as const,
-          error: { ...error, missingRequirement: ELIGIBLE_JOB_PLACE },
+          error: {
+            _tag: error._tag,
+            code: error.code,
+            message: error.message,
+            next: error.next,
+            missingRequirement: ELIGIBLE_JOB_PLACE,
+          },
         }
       }
       if ((yield* jobTaskStatus(taskId, spaceId)) !== "open")
@@ -897,7 +995,20 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
               ),
         ),
       )
-      return yield* submission(confirmed)
+      const result = yield* submission(confirmed)
+      if (result.revision > 0) {
+        yield* noteJobFiles(
+          taskId,
+          "job_inputs",
+          Object.values(command.inputs ?? {}),
+        )
+        yield* noteJobFiles(
+          taskId,
+          "job_outputs_write",
+          Object.values(command.outputs ?? {}),
+        )
+      }
+      return result
     }
     const local = yield* findJob({
       ...key,
@@ -918,7 +1029,11 @@ function invokeJob(call: ProgramJobCall, approvals: FileApprovals) {
           : current,
       )
     }
-    const deadline = (yield* Clock.currentTimeMillis) + 10000
+    const waitSliceMs =
+      input.kind === "wait" && input.timeoutMs !== undefined
+        ? Math.min(10000, Math.max(0, Math.ceil(input.timeoutMs)))
+        : 10000
+    const deadline = (yield* Clock.currentTimeMillis) + waitSliceMs
     const read = (record: RecordedJob) =>
       Effect.gen(function* () {
         if (record.canceled && jobRunning(record)) {
@@ -1125,7 +1240,7 @@ export const installDeclaredJobs = Effect.gen(function* () {
       Effect.suspend(() => {
         const input = call.payload.input
         const execute = invokeJob(call, approvals)
-        if (input.kind !== "run") return execute
+        if (input.kind !== "run" && input.kind !== "tool") return execute
         const { operationId } = declaredOperation(call, input)
         if (submitting.has(operationId)) return Effect.fail(unknown())
         submitting.add(operationId)

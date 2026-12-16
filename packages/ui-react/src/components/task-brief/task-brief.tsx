@@ -5,11 +5,13 @@ import { Icon } from "#components/icon/icon"
 
 export function TaskBrief({
   author,
+  label,
   children,
   attachments,
   spacing = 0,
 }: {
   readonly author: string
+  readonly label?: string
   readonly children: string
   readonly attachments?: ReactNode
   readonly spacing?: number
@@ -27,9 +29,9 @@ export function TaskBrief({
           <span {...stylex.props(s0.chevron, open && s0.chevronOpen)}>
             <Icon name="chevron" size={12} tone="inherit" />
           </span>
-          <span
-            {...stylex.props(s0.labelText)}
-          >{`Message from ${author}`}</span>
+          <span {...stylex.props(s0.labelText)}>
+            {label ?? `Message from ${author}`}
+          </span>
         </span>
         <span {...stylex.props(s0.body, !open && s0.clamped)}>{children}</span>
       </button>

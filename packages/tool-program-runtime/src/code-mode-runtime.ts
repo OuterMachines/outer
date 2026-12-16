@@ -1,5 +1,5 @@
 import { programDirectory } from "#program-search"
-import { programToolsSource } from "#program-tools"
+import { programToolsSource, webGlobalsSource } from "#program-tools"
 import {
   exactResult,
   oversizedResult,
@@ -24,6 +24,7 @@ import {
 } from "@outer/gate/contracts/program-activity"
 import {
   ProgramJobInputSchema,
+  type RunnerJobResult,
   RunnerJobResultSchema,
   isUnplacedJob,
 } from "@outer/services/sandbox/runner"
@@ -165,6 +166,15 @@ type ToolProgramPlainValue = Schema.Schema.Type<
 >
 const decodeUnknownRecordOption =
   Schema.decodeUnknownOption(UnknownRecordSchema)
+const decodeToolJob = Schema.decodeUnknownOption(
+  Schema.Struct({
+    details: Schema.Struct({
+      serverId: Schema.NonEmptyString,
+      toolName: Schema.NonEmptyString,
+      job: RunnerJobResultSchema,
+    }),
+  }),
+)
 const CatalogSearchInput = Schema.UndefinedOr(
   Schema.Struct({
     query: Schema.optionalKey(Schema.String),
@@ -486,6 +496,14 @@ type SupervisedToolProgramOperation = {
 
   record: ToolProgramOperationRecord
   abortController: AbortController
+}
+
+function jobActivity(
+  name: string,
+  job: Extract<RunnerJobResult, { receiptId: string }>,
+) {
+  const { receiptId, computerId, placeId, revision } = job
+  return { name, receiptId, computerId, placeId, revision }
 }
 
 type ToolProgramExecutionRegistry = Map<string, ToolProgramExecutionState>
@@ -1915,14 +1933,14 @@ function createSearchHelpers(
 const PROGRAM_RUN_GUIDE = [
   "Pass TypeScript source or a Task-relative .ts file under a checked-out Folder name or temporary/, plus optional JSON input. Modules use export default async function(input) { ... }. A saved entry can import ./helper.ts. Editing a file only affects new runs.",
   "Call known operations directly with await tools.namespace.method(input). No imports needed. Calls return values and throw on failure. Inside a program, tools.search() lists namespaces, {namespace} lists operations, {query} finds signatures and {paths} looks up exact signatures in order. Page with nextCursor as cursor. Use tools.search.describe({path}) for details.",
-  "Bare run('git status') and read(path) use the Place selected for this Attempt. Use tools.places.list({}) to find other Places. For work elsewhere, use const linux = place('firecracker@omarchy') and await linux.run('bun test'). It chooses on first use and keeps that workspace for plain calls. The Attempt’s Place stays the same. Use tools.places.lookup({command:['ffmpeg']}) for executable discovery.",
-  "Use folder('footage') or volume('renders') for an authorized alias. file(path) binds a job input or output. read(path), list(), stage(path,{contentBase64}), then merge(stage) on Folders or publish(stage) on Volumes use current permissions. model('reviewer').ask({prompt}) selects an authorized model. Pass account('alias') as account only to a compatible provider.",
+  "Bare run('git status') and read(path) use the Attempt's Place. Bound foreground run() with {timeoutMs}. Find Places with tools.places.list({}) and executables with tools.places.lookup({command:['ffmpeg']}). const linux = place('firecracker@omarchy') selects on first use and reuses that workspace for calls like await linux.run('bun test') without moving the Attempt.",
+  "Use folder('footage') or volume('renders') with authorized aliases. file(path) binds a job file. Pass {revision} as its second argument to pin an input or {expected} to guard an output. Use read(path), list(), stage(path,{contentBase64}), then merge(stage) on Folders or publish(stage) on Volumes. Select an authorized model via model('reviewer').ask({prompt}). Pass account('alias') as account only to compatible providers.",
   "For a fresh private sandbox, pass sandbox:true or map inputs and outputs to committed alias/path files. Example: const h = await place({gpu:true}).run(['ffmpeg','-i','in.mov','out.mp4'], {inputs:{'in.mov':'footage/in.mov'}, outputs:{'out.mp4':'renders/out.mp4'}, detached:true}). Each sandbox selects independently within your requirements and pins.",
-  "Steering while a foreground workspace command runs can move the running command to a child Task. If run returns taskId, keep that handle for wait or cancel. Do not start the command again.",
-  "detached:true returns a handle to a workspace command child or sandbox job. Use await wait(h), cancel(h), or work({cursor,limit}) for this Task's work. wait(job,{timeoutMs:0}) reads its receipt. Waiting never publishes. Authorize tools.files.merge({alias,path,stageId}) for Versioned changes or tools.files.publish({alias,path,stageId}) for a staged Volume output separately.",
+  "Steering can move a foreground command to a child Task. If run returns taskId, use that handle to wait or cancel. Never restart that command.",
+  "detached:true returns a command child or sandbox job handle. Use await wait(h), cancel(h) or work({cursor,limit}). await wait(h,{timeoutMs}) returns the result or {timedOut:true,...} at the deadline. wait(job,{timeoutMs:0}) reads its receipt. Waiting never publishes. Authorize tools.files.merge({alias,path,stageId}) for Versioned changes or tools.files.publish({alias,path,stageId}) for a Volume separately.",
   'For a child Task that needs an AI agent, use tools.tasks.spawn({goal,placement:"auto"}) and for await (const child of tools.tasks.asCompleted(handles)). Pin a Place only when required. Use a command child Task for a long-lived process such as a dev server.',
-  "Keep large results in variables. store(key,value) and load(key) persist JSON in this Task. await image(path) displays a workspace, temporary/, or authorized image file (PNG/JPEG/GIF/WebP), and image(entry) displays a tool-returned image file entry. globalThis.budget.remaining() reports time and calls left. Limit a module with export const budget = {maxToolCalls:8, timeoutMs:10000}.",
-  "MCP calls returning structured data (with no files or images) resolve directly to that structured object, even when their output type is unknown; plain text or media results resolve to { content, details }.",
+  "Keep large results in variables. store(key,value) and load(key) use Task-local JSON synchronously, without await or .catch(). Missing keys return undefined. TextEncoder, TextDecoder, btoa, atob and Buffer are available. await image(path) displays PNG/JPEG/GIF/WebP from a workspace, temporary/ or an authorized file. image(entry) accepts tool image entries. globalThis.budget.remaining() reports time and calls left. Limit a module with export const budget = {maxToolCalls:8, timeoutMs:10000}.",
+  "Independent MCP jobs return { content, details } with a details.job receipt even without a preview. Recover results and private stages via work() and wait({receiptId}). Other MCP calls return structured data directly without media, even for unknown output types, or { content, details } for text, images or files.",
   "Use program_resume with the same execution_id to check a running program or answer a model pause. A failed run is terminal. Check completed effects and reconcile any unconfirmed operations before submitting only the remaining work with program_run.",
 ].join("\n")
 
@@ -2652,6 +2670,7 @@ function buildExecutionSource(
           "globalThis.tools = __makeToolsProxy();",
         ]
       : [programToolsSource]),
+    webGlobalsSource,
     `const __registeredBridgePaths = ${JSON.stringify(bridgeGuestPaths)};`,
     "const __llmCall = (invokeBridge) => (prompt, options) => {",
     "  if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) throw new TypeError('llm(prompt, options) takes an options object as its second argument.');",
@@ -3881,6 +3900,22 @@ async function runQuickJsProgramExecution(input: {
         dispatchedValue = restoreValue(operationId, replayStep.outcome)
       } else dispatchedValue = await dispatchToolPath()
       const result = decodeCodeModeProgramToolResult(dispatchedValue)
+      const deliver = (value: ToolExecutionValue) => {
+        const details =
+          value.ok && entry.descriptor.source === "mcp"
+            ? Option.getOrUndefined(decodeToolJob(value.data))?.details
+            : undefined
+        if (
+          details?.job.ok &&
+          "receiptId" in details.job &&
+          details.serverId === entry.descriptor.serviceId &&
+          details.toolName === entry.program?.method
+        ) {
+          operation.sdk = jobActivity(path, details.job)
+          return programValue(entry, value, path, true)
+        }
+        return programValue(entry, value, path)
+      }
       if (result.status === "completed" && result.result.ok)
         input.execution.effects.completed(operationId)
       if (
@@ -3892,7 +3927,7 @@ async function runQuickJsProgramExecution(input: {
       const delivered =
         legacy || replayStep.kind === "replayed" || result.status === "paused"
           ? result.result
-          : programValue(entry, result.result, path)
+          : deliver(result.result)
       if (replayStep.kind === "run" && result.status !== "paused") {
         replayStep = undefined
         await recordValue(
@@ -3985,7 +4020,7 @@ async function runQuickJsProgramExecution(input: {
             ),
           }),
         })
-        return legacy ? resumeValue : programValue(entry, resumeResult, path)
+        return legacy ? resumeValue : deliver(resumeResult)
       }
       const completedAt = currentIsoTimestamp()
       if (result.status === "error" || !result.result.ok) {
@@ -4115,8 +4150,7 @@ async function runQuickJsProgramExecution(input: {
           "run_refused: " + value.error.code + ": " + value.error.message,
         )
       if (value.ok && "receiptId" in value) {
-        const { receiptId, computerId, placeId, revision } = value
-        operation.sdk = { name, receiptId, computerId, placeId, revision }
+        operation.sdk = jobActivity(name, value)
       } else if (value.ok && "file" in value) {
         operation.sdk = { name, receiptId: value.file.stageId }
       }
@@ -5335,7 +5369,7 @@ async function startToolProgramExecution(input: {
 
   const clampedYieldTimeMs = Math.min(
     Math.max(0, Math.trunc(input.yieldTimeMs)),
-    timeoutMs,
+    input.timeoutMs,
   )
   await (clampedYieldTimeMs === 0
     ? raceWithTimeout(

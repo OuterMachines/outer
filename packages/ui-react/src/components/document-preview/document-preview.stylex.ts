@@ -100,6 +100,13 @@ export const styles = stylex.create({
   stageFrameWithThread: {
     marginRight: 8,
   },
+  bodyStage: {
+    position: "relative",
+    flex: 1,
+    minHeight: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
   body: {
     flex: 1,
     overflow: "auto",

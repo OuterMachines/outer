@@ -1,6 +1,7 @@
 import { TaskWhenBusySchema } from "@outer/gate/contracts/task-intake"
 import {
   ForwardedFromSchema,
+  ForwardedMessageSchema,
   StoredMessageFileSchema,
 } from "@outer/gate/contracts/task-files"
 import {
@@ -259,6 +260,10 @@ export const TaskVerbCommandSchema = Schema.Union([
       Schema.Struct({
         taskId: TaskAuthorityIdSchema,
         forwardedFrom: Schema.optional(ForwardedFromSchema),
+        forwarded: Schema.optional(Schema.Array(ForwardedMessageSchema)),
+        forwardedNote: Schema.optional(
+          Schema.String.check(Schema.isMinLength(1)),
+        ),
         files: Schema.optional(Schema.Array(StoredMessageFileSchema)),
         passesOnFiles: Schema.optional(Schema.Literal(false)),
         channel: Schema.optional(TurnFromChannelSchema).annotate({

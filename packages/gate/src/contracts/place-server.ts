@@ -346,6 +346,10 @@ export const PluginCommandListSchema = Schema.Struct({
 })
 
 export const PLACE_HANDLE_META = HANDLE_META
+export const PLACE_LISTED_HANDLES_META = "outer/listed-handles" as const
+export const ListedPlaceHandlesSchema = Schema.Array(
+  Schema.NonEmptyString,
+).check(Schema.isMaxLength(64))
 
 export const PlaceHandleMetaSchema = HandleMetaSchema
 export type PlaceHandleMeta = HandleMeta

@@ -63,6 +63,7 @@ import {
 } from "#outer/execution-host/surface-placement-repository"
 import { ExecutionSurfaceSelectionService } from "#outer/execution-host/surface-selection-service"
 import { TaskPlaceAuthority } from "#outer/execution-host/task-place"
+import { checkedWorker } from "#outer/execution-host/declared-job-place"
 import { TaskPlaces } from "#outer/execution-host/task-places-service"
 import { fileFailure } from "#outer/folders/job-file-identity"
 import {
@@ -72,18 +73,23 @@ import {
   verifyJobReceiptAuthority,
 } from "#outer/spaces/job-receipt-authority"
 
-type Probe = Extract<DeclaredJobPeerRequest, { kind: "probe" | "capacity" }>
+import {
+  resolveJobTool,
+  verifyToolProbe,
+  workerTool,
+} from "#outer/execution-host/declared-tool-catalog"
+import { programCommandPlan } from "#outer/task/invocation/runtime/program-command"
+
+type Probe = Extract<
+  DeclaredJobPeerRequest,
+  { kind: "probe" | "capacity" | "tool_probe" }
+>
 type Admission = Extract<DeclaredJobPeerRequest, { kind: "admit" }>
 type Active = Map<string, Deferred.Deferred<void>>
 const mismatch = () =>
   jobFailure(
     "identity_mismatch",
     "The job does not match the admitted worker, source, seat or requirements.",
-  )
-const isolated = () =>
-  jobFailure(
-    "denied",
-    "The job requires a currently authorized isolated Place on this computer.",
   )
 const protocol = "outer.declared-job.v1"
 const instant = Clock.currentTimeMillis.pipe(
@@ -95,49 +101,10 @@ const interruption = () =>
     "The worker stopped before confirming this command’s outcome. Review its effects before running it again.",
   )
 
-function checkedWorker(
-  actor: ReturnType<typeof personRef>,
-  spaceId: string,
-  executor: DeclaredJobRequest["executor"],
-) {
-  return Effect.gen(function* () {
-    const authority = yield* TaskPlaceAuthority
-    const here = yield* authority.localComputerId
-    if (executor.computerId !== here) return yield* Effect.fail(isolated())
-    const choice = {
-      placeId: executor.placeId,
-      source: "chosen",
-      host: { computerId: here },
-    } as const
-    const checked = yield* authority.check({
-      spaceId,
-      author: actor,
-      choice,
-      isolatedOnly: true,
-      needs: ["commands"],
-    })
-    if (
-      checked.refusal ||
-      checked.waitsForSetup ||
-      checked.attachment?.computer.computerId !== here ||
-      checked.declaration?.host.computerId !== here ||
-      checked.declaration.placeId !== executor.placeId ||
-      checked.declaration.confinement === "unconfined" ||
-      !checked.declaration.available
-    )
-      return yield* Effect.fail(isolated())
-    return {
-      placement: { spaceId, place: choice, packet: false, checkPlace: true },
-      vmSize: checked.attachment.vmSize ?? null,
-      checked,
-    } as const
-  }).pipe(Effect.mapError(fileFailure))
-}
-
 function offerJob({ personId, fromComputer }: JobCall, probe: Probe) {
   return Effect.gen(function* () {
     const actor = personRef(personId)
-    const { spaceId, placeId, attempt, executable } = probe
+    const { spaceId, placeId, attempt } = probe
     const computerId = yield* (yield* TaskPlaceAuthority).localComputerId
     const executor = { computerId, placeId }
     const checked = verifyJobProbeAuthority({
@@ -148,7 +115,11 @@ function offerJob({ personId, fromComputer }: JobCall, probe: Probe) {
       executor,
     })
     yield* checked
-    const { placement, vmSize } = yield* checkedWorker(actor, spaceId, executor)
+    const {
+      placement,
+      vmSize,
+      checked: place,
+    } = yield* checkedWorker(actor, spaceId, executor)
     const { taskId, rootId } = attempt.operationRef
     const selection = yield* ExecutionSurfaceSelectionService
     const { runtimePackRequirementPlan: plan } = attempt
@@ -180,6 +151,21 @@ function offerJob({ personId, fromComputer }: JobCall, probe: Probe) {
     const { profile, capacity } = selected.offer
     const execution = declaredJobExecution(profile, runtimePacks.length)
     if (!execution) return yield* Effect.fail(noJobPlace())
+    if (probe.kind === "tool_probe") {
+      const resolved = yield* resolveJobTool(
+        { personId, taskId, spaceId },
+        probe.tool,
+      )
+      if (
+        execution !== "host" ||
+        place.attachment?.toolServersOff?.some(
+          (id) =>
+            id === resolved.server.serverId || id === resolved.worker.serverId,
+        ) ||
+        !verifyToolProbe(resolved, probe, computerId, fromComputer)
+      )
+        return yield* Effect.fail(noJobPlace())
+    }
     const sized = spaceVmSizeAttemptCapacity({
       vmSize,
       confinementClass: profile.confinementClass,
@@ -188,7 +174,7 @@ function offerJob({ personId, fromComputer }: JobCall, probe: Probe) {
     const resources = jobAllocation(
       selected.offer,
       sized,
-      probe.kind === "capacity" ? probe.resources : undefined,
+      probe.kind !== "probe" ? probe.resources : undefined,
     )
     if (!resources) return yield* Effect.fail(noJobPlace())
     const database = yield* SqliteGatewayDatabase
@@ -213,32 +199,34 @@ function offerJob({ personId, fromComputer }: JobCall, probe: Probe) {
           )
     if (availableSlots === 0) return yield* Effect.fail(noJobPlace())
     const status =
-      execution === "disposable"
-        ? "unknown"
-        : runtimePacks.some((pack) => pack.entrypoint === executable)
-          ? "present"
-          : yield* (yield* TaskPlaces).lookupExecutable({
-              taskId,
-              placeId,
-              computerId,
-              name: executable,
-              worker: {
-                spaceId,
-                personId,
-                holder: fromComputer,
-                discoveryScope: leadDigest(
-                  canonicalJson([
-                    spaceId,
-                    personId,
-                    taskId,
-                    executor,
-                    attempt.taskSeat,
-                    plan.requirements,
-                    plan.placeRequirements ?? {},
-                  ]),
-                ),
-              },
-            })
+      probe.kind === "tool_probe"
+        ? "present"
+        : execution === "disposable"
+          ? "unknown"
+          : runtimePacks.some((pack) => pack.entrypoint === probe.executable)
+            ? "present"
+            : yield* (yield* TaskPlaces).lookupExecutable({
+                taskId,
+                placeId,
+                computerId,
+                name: probe.executable,
+                worker: {
+                  spaceId,
+                  personId,
+                  holder: fromComputer,
+                  discoveryScope: leadDigest(
+                    canonicalJson([
+                      spaceId,
+                      personId,
+                      taskId,
+                      executor,
+                      attempt.taskSeat,
+                      plan.requirements,
+                      plan.placeRequirements ?? {},
+                    ]),
+                  ),
+                },
+              })
     yield* checked
     const current = yield* checkedWorker(actor, spaceId, executor)
     const gpu = yield* jobGpuAvailable(
@@ -331,7 +319,14 @@ function runWorker(input: {
             : latest.canceled
               ? { state: "canceled" }
               : uncertain
-                ? { state: "needs_review", reason: interruption().message }
+                ? {
+                    state: "needs_review",
+                    reason:
+                      record.request.job.workload.kind === "tool" &&
+                      error.code === "interrupted"
+                        ? error.message.slice(0, 256)
+                        : interruption().message,
+                  }
                 : { state: "failed", error },
           undefined,
           latest.canceled || uncertain ? undefined : pending.commandResult,
@@ -497,7 +492,6 @@ function receiveJob(
     const actor = personRef(personId)
     if (
       fromComputer !== attempt.taskSeat.holderComputer.computerId ||
-      job.workload.kind !== "command" ||
       !attempt.runtimePackRequirementPlan
     )
       return yield* Effect.fail(mismatch())
@@ -519,6 +513,20 @@ function receiveJob(
       fromComputer: yield* (yield* TaskPlaceAuthority).localComputerId,
     })
     yield* check
+    if (job.workload.kind === "tool") {
+      yield* workerTool(request, access.aliases)
+      const plan = yield* programCommandPlan({
+        tool: job.workload.tool,
+        catalogFingerprint: job.workload.catalogFingerprint,
+        require: job.require,
+      })
+      if (
+        !plan ||
+        canonicalJson(plan) !==
+          canonicalJson(attempt.runtimePackRequirementPlan)
+      )
+        return yield* Effect.fail(mismatch())
+    }
     const lookup = jobLookup(request)
     const { taskId, operationId } = attempt.operationRef
     const existing = yield* findJob({
@@ -625,7 +633,18 @@ export function makeJobWorker(scope: Scope.Scope) {
         DeclaredJobPeerRequestSchema,
         { onExcessProperty: "error" },
       )(call.message).pipe(Effect.mapError(mismatch))
-      if (message.kind === "probe" || message.kind === "capacity")
+      if (
+        !call.toolService &&
+        (message.kind === "tool_probe" ||
+          (message.kind === "admit" &&
+            message.request.job.workload.kind === "tool"))
+      )
+        return yield* Effect.fail(mismatch())
+      if (
+        message.kind === "probe" ||
+        message.kind === "capacity" ||
+        message.kind === "tool_probe"
+      )
         return yield* offerJob(call, message)
       if (message.kind === "admit")
         return yield* gate.withPermits(1)(
@@ -653,6 +672,10 @@ export function makeJobWorker(scope: Scope.Scope) {
           currentSeat,
           fromComputer,
         })
+        if (request.job.workload.kind === "tool") {
+          if (!call.toolService) return yield* Effect.fail(mismatch())
+          yield* workerTool(request, access.aliases)
+        }
         return {
           schemaVersion: protocol,
           kind: "assignment",
@@ -684,6 +707,11 @@ export function makeJobWorker(scope: Scope.Scope) {
         lookup,
         action,
       })
+      if (prior.request.job.workload.kind === "tool") {
+        if (!call.toolService) return yield* Effect.fail(mismatch())
+        if (action !== "cancel")
+          yield* workerTool(prior.request, prior.access.aliases)
+      }
       if (message.kind === "result") {
         const { receipt, commandResult, physical } = prior
         if (

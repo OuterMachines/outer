@@ -476,6 +476,67 @@ export const toolProgramLifecycleRepositoryLayer = Layer.effect(
       )
     }
 
+    const canceledAttemptIdsOf = (candidates: ReadonlyArray<ExecutionRow>) =>
+      Effect.gen(function* () {
+        const attemptIds = [...new Set(candidates.map((row) => row.attemptId))]
+        if (attemptIds.length === 0) return new Set<string>()
+        const rows = yield* database.db
+          .select({ attemptId: executionAttempts.attemptId })
+          .from(executionAttempts)
+          .where(
+            and(
+              inArray(executionAttempts.attemptId, attemptIds),
+              eq(executionAttempts.outcome, "canceled"),
+            ),
+          )
+        return new Set(rows.map((row) => row.attemptId))
+      })
+
+    const reconcileCandidateRow = (input: {
+      readonly row: ExecutionRow
+      readonly cancellationWon: boolean
+      readonly now: string
+      readonly retentionExpiresAt: string
+      readonly requireStartedAtLteNow?: boolean
+    }) =>
+      database.db
+        .update(outerToolProgramExecutions)
+        .set({
+          status: input.cancellationWon ? "terminated" : "lost",
+          activeTimeMs: activeTimeAt(input.row, input.now),
+          activeStartedAt: null,
+          pauseId: null,
+          pauseLeaseExpiresAt: null,
+          pausedChildToolCallId: null,
+          pausedToolPath: null,
+          pausedActionDigest: null,
+          reconciliationReason: input.cancellationWon
+            ? "explicit_termination"
+            : "runtime_lease_lost",
+          updatedAt: input.now,
+          terminalAt: input.now,
+          retentionExpiresAt: input.retentionExpiresAt,
+        })
+        .where(
+          input.requireStartedAtLteNow
+            ? and(
+                eq(
+                  outerToolProgramExecutions.executionId,
+                  input.row.executionId,
+                ),
+                inArray(outerToolProgramExecutions.status, LIVE_STATUSES),
+                lte(outerToolProgramExecutions.startedAt, input.now),
+              )
+            : and(
+                eq(
+                  outerToolProgramExecutions.executionId,
+                  input.row.executionId,
+                ),
+                inArray(outerToolProgramExecutions.status, LIVE_STATUSES),
+              ),
+        )
+        .returning()
+
     const reconcileProcessBoundaryLoss: ToolProgramLifecycleRepositoryApi["reconcileProcessBoundaryLoss"] =
       (input) =>
         Effect.gen(function* () {
@@ -490,58 +551,16 @@ export const toolProgramLifecycleRepositoryLayer = Layer.effect(
             )
           if (candidates.length === 0) return { reconciled: [] }
 
-          const attemptIds = [
-            ...new Set(candidates.map((row) => row.attemptId)),
-          ]
-          const canceledAttempts = new Set(
-            (yield* database.db
-              .select({ attemptId: executionAttempts.attemptId })
-              .from(executionAttempts)
-              .where(
-                and(
-                  inArray(executionAttempts.attemptId, attemptIds),
-                  eq(executionAttempts.outcome, "canceled"),
-                ),
-              )).map((row) => row.attemptId),
-          )
-          const protection = {
-            canceledExecutionIds: new Set(
-              candidates
-                .filter((row) => canceledAttempts.has(row.attemptId))
-                .map((row) => row.executionId),
-            ),
-          }
+          const canceledAttempts = yield* canceledAttemptIdsOf(candidates)
 
           const reconciled: ToolProgramLifecycleLedgerRecord[] = []
           for (const row of candidates) {
-            const cancellationWon = protection.canceledExecutionIds.has(
-              row.executionId,
-            )
-            const changed = yield* database.db
-              .update(outerToolProgramExecutions)
-              .set({
-                status: cancellationWon ? "terminated" : "lost",
-                activeTimeMs: activeTimeAt(row, input.now),
-                activeStartedAt: null,
-                pauseId: null,
-                pauseLeaseExpiresAt: null,
-                pausedChildToolCallId: null,
-                pausedToolPath: null,
-                pausedActionDigest: null,
-                reconciliationReason: cancellationWon
-                  ? "explicit_termination"
-                  : "runtime_lease_lost",
-                updatedAt: input.now,
-                terminalAt: input.now,
-                retentionExpiresAt: input.retentionExpiresAt,
-              })
-              .where(
-                and(
-                  eq(outerToolProgramExecutions.executionId, row.executionId),
-                  inArray(outerToolProgramExecutions.status, LIVE_STATUSES),
-                ),
-              )
-              .returning()
+            const changed = yield* reconcileCandidateRow({
+              row,
+              cancellationWon: canceledAttempts.has(row.attemptId),
+              now: input.now,
+              retentionExpiresAt: input.retentionExpiresAt,
+            })
             if (changed[0]) reconciled.push(rowToRecord(changed[0]))
           }
           return { reconciled }
@@ -819,32 +838,19 @@ export const toolProgramLifecycleRepositoryLayer = Layer.effect(
               ),
             )
           const live = new Set(input.liveLeaseIds)
+          const stale = candidates.filter(
+            (row) => !(row.runtimeLeaseId && live.has(row.runtimeLeaseId)),
+          )
+          if (stale.length === 0) return []
+          const canceledAttempts = yield* canceledAttemptIdsOf(stale)
           const reconciled: ToolProgramLifecycleLedgerRecord[] = []
-          for (const row of candidates) {
-            if (row.runtimeLeaseId && live.has(row.runtimeLeaseId)) continue
-            const changed = yield* database.db
-              .update(outerToolProgramExecutions)
-              .set({
-                status: "lost",
-                activeTimeMs: activeTimeAt(row, input.now),
-                activeStartedAt: null,
-                pauseId: null,
-                pauseLeaseExpiresAt: null,
-                pausedChildToolCallId: null,
-                pausedToolPath: null,
-                pausedActionDigest: null,
-                reconciliationReason: "runtime_lease_lost",
-                updatedAt: input.now,
-                terminalAt: input.now,
-                retentionExpiresAt: input.retentionExpiresAt,
-              })
-              .where(
-                and(
-                  eq(outerToolProgramExecutions.executionId, row.executionId),
-                  inArray(outerToolProgramExecutions.status, LIVE_STATUSES),
-                ),
-              )
-              .returning()
+          for (const row of stale) {
+            const changed = yield* reconcileCandidateRow({
+              row,
+              cancellationWon: canceledAttempts.has(row.attemptId),
+              now: input.now,
+              retentionExpiresAt: input.retentionExpiresAt,
+            })
             if (changed[0]) reconciled.push(rowToRecord(changed[0]))
           }
           return reconciled
@@ -869,32 +875,17 @@ export const toolProgramLifecycleRepositoryLayer = Layer.effect(
                 lte(outerToolProgramExecutions.startedAt, input.now),
               ),
             )
+          if (candidates.length === 0) return []
+          const canceledAttempts = yield* canceledAttemptIdsOf(candidates)
           const reconciled: ToolProgramLifecycleLedgerRecord[] = []
           for (const row of candidates) {
-            const changed = yield* database.db
-              .update(outerToolProgramExecutions)
-              .set({
-                status: "lost",
-                activeTimeMs: activeTimeAt(row, input.now),
-                activeStartedAt: null,
-                pauseId: null,
-                pauseLeaseExpiresAt: null,
-                pausedChildToolCallId: null,
-                pausedToolPath: null,
-                pausedActionDigest: null,
-                reconciliationReason: "runtime_lease_lost",
-                updatedAt: input.now,
-                terminalAt: input.now,
-                retentionExpiresAt: input.retentionExpiresAt,
-              })
-              .where(
-                and(
-                  eq(outerToolProgramExecutions.executionId, row.executionId),
-                  inArray(outerToolProgramExecutions.status, LIVE_STATUSES),
-                  lte(outerToolProgramExecutions.startedAt, input.now),
-                ),
-              )
-              .returning()
+            const changed = yield* reconcileCandidateRow({
+              row,
+              cancellationWon: canceledAttempts.has(row.attemptId),
+              now: input.now,
+              retentionExpiresAt: input.retentionExpiresAt,
+              requireStartedAtLteNow: true,
+            })
             if (changed[0]) reconciled.push(rowToRecord(changed[0]))
           }
           return reconciled

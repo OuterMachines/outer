@@ -1,3 +1,4 @@
+import { gatewayHandleHostLayer } from "#outer/handles/peer"
 import { agentChildHostLayer } from "#outer/task/core/agent-child-host"
 import { startComputerReports } from "#outer/fleet/computer-report-publisher"
 import { historyQueryLayer } from "#outer/history/history-query"
@@ -23,6 +24,7 @@ import type { TaskQueryService } from "#outer/task/queries/service"
 import type { TurnIntake } from "#outer/task/ingress/turn-intake"
 import type { UserRuntimeRefreshRequestService } from "#outer/runtime/user-runtime-refresh-request-service"
 import { startStoreIntegrityCheck } from "#outer/database/store-integrity-watch"
+import { startStoreOptimize } from "#outer/database/store-optimize"
 import { startGatewayStartRecord } from "#outer/runtime/gateway-start-record"
 import { startTaskCheckpoints } from "#outer/lead/task-checkpoint-worker"
 import { startComputerStatusObject } from "#outer/lead/computer-status-object"
@@ -2764,12 +2766,19 @@ export function outerRuntimeServices(
           Layer.provideMerge(agentChildHostLayer),
           Layer.provideMerge(
             taskPlacesLayer.pipe(
+              Layer.provide(leadRuntimeLayer),
               Layer.provide(vmSetupRuntimeLayer),
               Layer.provide(computerAwayRuntimeLayer),
             ),
           ),
           Layer.provideMerge(appPlacesLayer),
-          Layer.provideMerge(handlesLayer),
+          Layer.provideMerge(
+            handlesLayer.pipe(
+              Layer.provide(taskHoldersRuntimeLayer),
+              Layer.provide(leadRuntimeLayer),
+            ),
+          ),
+          Layer.provideMerge(gatewayHandleHostLayer),
         )
         .pipe(
           Layer.provideMerge(
@@ -3019,6 +3028,7 @@ export function outerRuntimeServices(
               yield* (yield* History).fill
               yield* startConversationCompaction
               yield* startStoreIntegrityCheck
+              yield* startStoreOptimize
               yield* startGatewayStartRecord
               yield* servePlacesChannels
               yield* serveLeadContent

@@ -1,4 +1,6 @@
 import { jobDirectory } from "#outer/execution-host/declared-job-directory"
+import { workerTool } from "#outer/execution-host/declared-tool-catalog"
+import { executeJobTool } from "#outer/execution-host/declared-tool-execution"
 import { personRef } from "@outer/gate/contracts/context-identity"
 import type { ExecutionSurfaceReservationReceipt } from "@outer/gate/contracts/execution-surface-placement"
 import type {
@@ -7,7 +9,7 @@ import type {
 } from "@outer/gate/contracts/space-resources"
 import {
   JOB_STREAM_BYTES,
-  type JobCommandResult,
+  type JobResult,
 } from "@outer/gate/contracts/space-resources/job-peer"
 import { byteCount, CHUNK_BYTES } from "@outermachines/volume"
 import { foldedFolderPath } from "@outer/services/sandbox"
@@ -134,7 +136,7 @@ export function advanceWorker(
   record: RecordedJob,
   outcome: DeclaredJobReceipt["outcome"],
   physical?: NonNullable<RecordedJob["physical"]>,
-  commandResult?: JobCommandResult,
+  commandResult?: JobResult,
 ) {
   return Effect.gen(function* () {
     const receipt = record.receipt
@@ -158,7 +160,7 @@ export type JobPrivateOutput = {
   readonly lifetime: JobLifetime
   readonly stages: Map<string, StagedFolderFile>
   binding?: JobFilesInput
-  commandResult?: JobCommandResult
+  commandResult?: JobResult
 }
 
 export function executeDeclaredJob(
@@ -172,15 +174,26 @@ export function executeDeclaredJob(
     const preparation = yield* TaskPlacePreparation
     const { request, access } = initial
     const { job, executor, principal } = request
-    if (
-      principal.kind !== "context_identity" ||
-      job.workload.kind !== "command"
-    )
+    if (principal.kind !== "context_identity")
       return yield* Effect.fail(unsupported())
     const actor = personRef(principal.contextIdentityId)
     const fromComputer = executor.computerId
-    const check = verifyJobWorkerAuthority({ actor, request, fromComputer })
-    yield* check
+    const authority = verifyJobWorkerAuthority({ actor, request, fromComputer })
+    yield* authority
+    const tool =
+      job.workload.kind === "tool"
+        ? yield* workerTool(request, access.aliases)
+        : undefined
+    const checkTool = tool
+      ? workerTool(request, access.aliases).pipe(
+          Effect.flatMap((current) =>
+            current.entry === tool.entry
+              ? Effect.void
+              : Effect.fail(unsupported()),
+          ),
+        )
+      : Effect.void
+    const check = authority.pipe(Effect.andThen(checkTool))
     const names = [...Object.keys(job.inputs), ...Object.keys(job.outputs)]
     if (
       new Set(names.map((name) => foldedFolderPath(name))).size !== names.length
@@ -188,7 +201,7 @@ export function executeDeclaredJob(
       return yield* Effect.fail(privateFilesFailure())
     const directory = yield* jobDirectory(reservation.reservationId)
     const cwd = path.join(directory, "work")
-    const argv = job.workload.argv
+    const argv = job.workload.kind === "command" ? job.workload.argv : undefined
     const capacity = byteCount(reservation.resources.storageBytes)
     const inputs = Object.entries(job.inputs)
     let bytes = inputs.reduce((n, [, pin]) => n + byteCount(pin.bytes), 0n)
@@ -200,6 +213,7 @@ export function executeDeclaredJob(
             request,
             reservation,
             directory,
+            ...(tool && { toolEntry: tool.entry }),
             lifetime: pending.lifetime,
           })
           .pipe(
@@ -213,14 +227,16 @@ export function executeDeclaredJob(
             ),
           )
         const delivery = place.delivery
-        const checkCommand = place.lookup(argv[0]).pipe(
-          Effect.mapError(unavailableCommand),
-          Effect.flatMap((status) =>
-            status === "present"
-              ? Effect.void
-              : Effect.fail(unavailableCommand()),
-          ),
-        )
+        const checkCommand = !argv
+          ? Effect.void
+          : place.lookup(argv[0]).pipe(
+              Effect.mapError(unavailableCommand),
+              Effect.flatMap((status) =>
+                status === "present"
+                  ? Effect.void
+                  : Effect.fail(unavailableCommand()),
+              ),
+            )
         yield* checkCommand
         yield* check
         const binding = {
@@ -242,6 +258,7 @@ export function executeDeclaredJob(
           yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
         }
         for (const [key, pin] of inputs) {
+          if (tool) yield* check
           const size = byteCount(pin.bytes)
           const chunks = exactLength(files.inputChunks(key), size)
           if (delivery) {
@@ -275,6 +292,33 @@ export function executeDeclaredJob(
           state: "running",
           independent: true,
         })
+        if (tool) {
+          if (!("runTool" in place) || !place.runTool)
+            return yield* Effect.fail(unsupported())
+          const process = yield* place.runTool.pipe(
+            Effect.mapError(() =>
+              jobFailure(
+                "interrupted",
+                "The worker could not confirm tool startup in the private workspace. Check its receipt before retrying.",
+              ),
+            ),
+          )
+          const toolResult = yield* executeJobTool(
+            process,
+            tool,
+            job.operationId,
+          )
+          pending.commandResult = { toolResult }
+          if (toolResult.isError)
+            return yield* Effect.fail(
+              jobFailure(
+                "invalid_request",
+                "The selected tool reported an error.",
+              ),
+            )
+          return { independent, files }
+        }
+        if (!argv) return yield* Effect.fail(unsupported())
         const process = yield* place
           .run(argv)
           .pipe(Effect.mapError(commandFailed))
@@ -357,6 +401,7 @@ export function executeDeclaredJob(
         ),
       )
     for (const key of Object.keys(job.outputs)) {
+      yield* checkTool
       const target = path.join(cwd, key)
       if ((yield* fs.realPath(target)) !== target)
         return yield* Effect.fail(privateFilesFailure())

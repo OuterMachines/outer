@@ -124,6 +124,7 @@ import { PROCESSOR_API_CONTEXT_SCHEMA_VERSION } from "@outer/api-client/configur
 import * as Crypto from "@outer/utils/crypto"
 
 const SESSION_LAUNCH_LIFETIME_MS = 30 * 60 * 1_000
+const REPOSITORY_ROUTE_GRANT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1_000
 
 type SessionRuntimePacks = Pick<RuntimePackPluginCellBrokerApi, "handle">
 
@@ -356,7 +357,9 @@ function mintPlaceRoutes(
         personId: instance.personId,
         spaceId: instance.spaceId,
         taskId: place.taskId,
-        expiresAt: new Date(now + SESSION_LAUNCH_LIFETIME_MS).toISOString(),
+        expiresAt: new Date(
+          now + REPOSITORY_ROUTE_GRANT_LIFETIME_MS,
+        ).toISOString(),
       })
       .pipe(Effect.mapError(sessionFailure("The repository routes")))
     yield* Effect.addFinalizer(() => minted.release)
@@ -1262,6 +1265,9 @@ export function attachTaskPlaceSession(
       eligibility.local || eligibility.execEgress
         ? Option.getOrUndefined(services.routeMinter)
         : undefined
+    const routeExpiresAt = new Date(
+      requestedAtMillis + REPOSITORY_ROUTE_GRANT_LIFETIME_MS,
+    ).toISOString()
     const minted =
       routeMinter === undefined
         ? undefined
@@ -1272,7 +1278,7 @@ export function attachTaskPlaceSession(
               personId: instance.personId,
               spaceId: instance.spaceId,
               taskId: instance.taskId,
-              expiresAt,
+              expiresAt: routeExpiresAt,
             })
             .pipe(Effect.mapError(sessionFailure("The repository routes")))
     if (minted !== undefined) yield* Effect.addFinalizer(() => minted.release)

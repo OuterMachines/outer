@@ -113,6 +113,125 @@ Preparation checks every protocol ref against the registry in
 | `managed_mcp_server`, `managed_app`, `managed_app_server` | Servers and apps Outer runs for the plugin. |
 | `tool_ui`, `composer_source`, `skill`, `space_import`, `space_module`, `database_table`, `metadata` | Other contributions to the app, Spaces and the store. |
 
+### Execution of managed MCP tools
+
+A tool on a `managed_mcp_server` can opt into an `execution` policy.
+Leave it out to keep the server's existing routing. Choose a mode for each
+tool according to the state it needs.
+
+| Mode | Where the tool runs |
+| --- | --- |
+| `current` | In the Task's active Place, which must host the server. |
+| `hosted` | At the Gateway that runs the service. Set `runs` to `gateway`. |
+| `pinned` | With a device, App Place, Place session or Gateway handle. |
+| `distributed` | In an independent job on an eligible worker. |
+
+The first three modes use `network: "inherit"` and the host's existing
+permissions. Only independent jobs have private job files. The current
+worker supports a sealed stdio server with `network: "locked"`. It refuses
+external processing, brokered network access and external effects. Keep
+operations that need a live session or a credential on their authorized host.
+
+For example, a tool that reads a committed image and stages a preview can
+declare the following `execution` value.
+
+```json
+{
+  "mode": "distributed",
+  "residency": "fleet",
+  "network": "locked",
+  "effects": "staged",
+  "retry": "idempotent",
+  "files": {
+    "source": { "direction": "input", "key": "source" },
+    "output": { "direction": "output", "key": "preview.png" }
+  }
+}
+```
+
+Declare both arguments in the input schema. A Code Mode caller can pass
+`folder("drafts").file("image.png", { revision })` for the source and
+`volume("renders").file("thumb.png", { expected: { kind: "absent" } })`
+for the output. The worker receives the relative paths `source` and
+`preview.png` in its own directory. Write the output at that path. Outer
+owns the file markers, verifies the transfers and checks the caller's current
+grants. Put large results in files. The serialized tool result can contain
+at most 256 KiB of text, structured content and media combined.
+
+Use `require` for mandatory worker capabilities and `resources` for minimum
+CPU in millicores and memory in bytes. A `prefer` value of
+`{ "accelerator": "gpu" }` allows CPU fallback. A GPU requirement also
+needs an authorized device in `require.devices`. A `local` residency limit
+keeps processing on the caller's computer. A `fleet` policy permits only
+computers the Space and Task can use.
+
+A wrapper can name `image_service` or `transcription_service` in
+`execution.provider` and set the corresponding `image` or `transcription`
+flag on the tool. The Space selects the provider. The service's
+`execution.serverId` identifies a managed server in its plugin with the same
+tool name and input and output schemas. Both policies apply, including the
+stricter review hints. The worker receives the operation ID, selected
+provider and selected model, when present, in MCP request metadata under
+`outer/call`, `outer/provider` and `outer/model`.
+
+An independent call returns its receipt in `details.job`. Use `work()` to
+find a Task's jobs and `wait({ receiptId })` to recover a result. Inspect
+`outputs["preview.png"].stageId` on the receipt. Waiting keeps a Volume
+stage private and records a Versioned Folder change for the Task. A
+separate authorized `publish` or `merge` makes the output shared. If a
+worker reports `needs_review`, reconcile its effects before retrying.
+
+#### Transcription and data location
+
+Choose a `transcription_service` in the Space. A service for committed
+files declares a distributed server, a locked network and `local` or
+`fleet` residency. Its server implements `transcribe_file`. A local
+restriction on either side limits the job to the caller's computer.
+Fleet processing still requires an eligible, authorized worker.
+
+```js
+const result = await tools.transcription.transcribe_file({
+  source: volume("recordings").file("interview.wav"),
+  mimeType: "audio/wav",
+})
+const transcript = result.details.structuredContent.text
+```
+
+For a recording in a Place use `transcribe_audio` with a path. Hex runs
+locally and requires a local recording and a ready model on this computer.
+A hosted service that sends audio off the computer needs explicit external
+processing permission and brokered access. If the selected service cannot
+meet those conditions, the call fails before reading the recording.
+
+#### Handles across computers
+
+Declare the argument that identifies a handle on the server. A Place
+server returns `{ id, action: "create" }` under `_meta["outer/handle"]`
+when it opens a session. Give every session a fresh ID. Return the same ID
+with `action: "close"` when closing it. Another turn of the same Task
+can then use the ID to reach the original computer, Place and VM. If the
+session is gone, return a clear error. Only an explicit open should start a
+replacement.
+
+A Place server can also return up to 64 live IDs in
+`_meta["outer/listed-handles"]` when a listing reveals sessions this Task
+created indirectly, such as pop-up tabs. List only sessions visible to the
+calling Task in that Place. Omitting an ID from a listing leaves its
+existing binding unchanged.
+
+A Gateway server can opt into `routing: "origin"` for handles whose state
+stays on one Gateway. The host must support the whole route, including
+attachments, observations and notifications. If even one tool on that
+server requires local processing, an automatic child that inherits its
+handle stays on the host. A child can inherit a handle within the same
+Space when its identity and the handle's sharing rules allow it.
+
+A route may repeat an unanswered tool call with the same `outer/task` and
+`outer/call` metadata. For a mutation, commit the result with its effect.
+On a repeat, check that the tool and arguments match before returning that
+result, including any handle metadata. Refuse a different request under the
+same ID. Reads should report the current state.
+
 ### Place providers
 
 A `place` capability declares `trust: "verified_host_extension"`. Its provider

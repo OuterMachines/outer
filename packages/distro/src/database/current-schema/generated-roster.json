@@ -1,7 +1,7 @@
 {
   "schemaId": "outer.product-store",
-  "generation": 24,
-  "objectCount": 695,
+  "generation": 26,
+  "objectCount": 700,
   "generations": [
     {
       "generation": 1,
@@ -326,6 +326,25 @@
         "CREATE TRIGGER outer_task_spend_on_usd_update AFTER UPDATE OF task_id, meter, amount ON outer_user_budget_ledger BEGIN INSERT INTO outer_task_own_spend (task_id, meter, used) SELECT OLD.task_id, 'usd', -(OLD.amount) WHERE OLD.meter = 'billing.usd_micros' ON CONFLICT (task_id, meter) DO UPDATE SET used = used + excluded.used; INSERT INTO outer_task_tree_spend (task_id, meter, used) SELECT above.ancestor_id, 'usd', -(OLD.amount) FROM outer_task_ancestry AS above WHERE above.task_id = OLD.task_id AND OLD.meter = 'billing.usd_micros' ON CONFLICT (task_id, meter) DO UPDATE SET used = used + excluded.used; INSERT INTO outer_task_own_spend (task_id, meter, used) SELECT NEW.task_id, 'usd', NEW.amount WHERE NEW.meter = 'billing.usd_micros' ON CONFLICT (task_id, meter) DO UPDATE SET used = used + excluded.used; INSERT INTO outer_task_tree_spend (task_id, meter, used) SELECT above.ancestor_id, 'usd', NEW.amount FROM outer_task_ancestry AS above WHERE above.task_id = NEW.task_id AND NEW.meter = 'billing.usd_micros' ON CONFLICT (task_id, meter) DO UPDATE SET used = used + excluded.used; END;",
         "CREATE TRIGGER outer_task_tree_spend_on_ancestry AFTER INSERT ON outer_task_ancestry BEGIN INSERT INTO outer_task_tree_spend (task_id, meter, used) SELECT NEW.ancestor_id, own.meter, own.used FROM outer_task_own_spend AS own WHERE own.task_id = NEW.task_id ON CONFLICT (task_id, meter) DO UPDATE SET used = used + excluded.used; INSERT INTO outer_task_budget_watch (task_id) SELECT NEW.ancestor_id WHERE EXISTS (SELECT 1 FROM outer_task_budget_owners WHERE task_id = NEW.ancestor_id) AND NOT EXISTS (SELECT 1 FROM outer_task_budget_watch AS watched WHERE watched.task_id = NEW.ancestor_id); END;",
         "CREATE TRIGGER outer_task_tree_spend_on_ancestry_delete AFTER DELETE ON outer_task_ancestry BEGIN INSERT INTO outer_task_tree_spend (task_id, meter, used) SELECT OLD.ancestor_id, own.meter, -own.used FROM outer_task_own_spend AS own WHERE own.task_id = OLD.task_id ON CONFLICT (task_id, meter) DO UPDATE SET used = used + excluded.used; END;"
+      ]
+    },
+    {
+      "generation": 25,
+      "name": "20261216002542_lead_feed_and_pending_indexes",
+      "catalogFingerprint": "sha256:df0fc669e498201a204b7c3f85cb21299eb30d8b043d271e07352ef1689b7861",
+      "statements": [
+        "CREATE INDEX `outer_lead_feed_rev_kind_idx` ON `outer_lead_feed` (`owner`,`revision`,`kind`,`item_id`);",
+        "CREATE INDEX `outer_records_pending_owner_ref_idx` ON `outer_records` (`owner`,`record_ref`,`stream`,`record_id`) WHERE \"outer_records\".\"state\" = 'pending';"
+      ]
+    },
+    {
+      "generation": 26,
+      "name": "20261216163034_handle-notices",
+      "catalogFingerprint": "sha256:c76a358b795dc2e60e85d627fdaf256088ab11b201409f56f5ec8afa19b0f5a3",
+      "statements": [
+        "CREATE TABLE `outer_handle_notices` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`task_id` text NOT NULL,\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`attached_at_millis` integer NOT NULL,\n\t`notice_key` text NOT NULL,\n\t`text` text NOT NULL,\n\t`mode` text NOT NULL,\n\t`fallback` text NOT NULL,\n\t`created_at_millis` integer NOT NULL,\n\t`claimed_by` text,\n\t`grant_revision` text\n);",
+        "CREATE INDEX `outer_handle_notices_task_idx` ON `outer_handle_notices` (`task_id`,`claimed_by`,`mode`);",
+        "CREATE INDEX `outer_handle_notices_outbox_idx` ON `outer_handle_notices` (`claimed_by`,`mode`,`created_at_millis`);"
       ]
     }
   ],
@@ -925,6 +944,12 @@
           "name": "outer_records_owner_position_idx",
           "tableName": "outer_records",
           "sql": "CREATE INDEX \"outer_records_owner_position_idx\" ON \"outer_records\" (\"owner\", \"position\")"
+        },
+        {
+          "type": "index",
+          "name": "outer_records_pending_owner_ref_idx",
+          "tableName": "outer_records",
+          "sql": "CREATE INDEX `outer_records_pending_owner_ref_idx` ON `outer_records` (`owner`,`record_ref`,`stream`,`record_id`) WHERE \"outer_records\".\"state\" = 'pending'"
         },
         {
           "type": "index",
@@ -3505,6 +3530,12 @@
         },
         {
           "type": "index",
+          "name": "outer_lead_feed_rev_kind_idx",
+          "tableName": "outer_lead_feed",
+          "sql": "CREATE INDEX `outer_lead_feed_rev_kind_idx` ON `outer_lead_feed` (`owner`,`revision`,`kind`,`item_id`)"
+        },
+        {
+          "type": "index",
           "name": "outer_lead_feed_settled_idx",
           "tableName": "outer_lead_feed",
           "sql": "CREATE INDEX `outer_lead_feed_settled_idx` ON `outer_lead_feed` (`owner`,`task`,`revision`) WHERE \"kind\" = 'record' AND json_extract(\"entry_json\", '$.item.record.body.kind') = 'conversation/task.settled.v1'"
@@ -3632,6 +3663,18 @@
         },
         {
           "type": "index",
+          "name": "outer_handle_notices_outbox_idx",
+          "tableName": "outer_handle_notices",
+          "sql": "CREATE INDEX `outer_handle_notices_outbox_idx` ON `outer_handle_notices` (`claimed_by`,`mode`,`created_at_millis`)"
+        },
+        {
+          "type": "index",
+          "name": "outer_handle_notices_task_idx",
+          "tableName": "outer_handle_notices",
+          "sql": "CREATE INDEX `outer_handle_notices_task_idx` ON `outer_handle_notices` (`task_id`,`claimed_by`,`mode`)"
+        },
+        {
+          "type": "index",
           "name": "outer_handles_handle_id_idx",
           "tableName": "outer_handles",
           "sql": "CREATE INDEX `outer_handles_handle_id_idx` ON `outer_handles` (`handle_id`)"
@@ -3653,6 +3696,12 @@
           "name": "outer_handle_attachments",
           "tableName": "outer_handle_attachments",
           "sql": "CREATE TABLE `outer_handle_attachments` (\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`task_id` text NOT NULL,\n\t`role` text NOT NULL,\n\t`inherit` text NOT NULL,\n\t`release_on` text NOT NULL,\n\t`attached_at_millis` integer NOT NULL,\n\t`used_at_millis` integer NOT NULL,\n\t`detached_reason` text,\n\t`stop_owed_why` text,\n\t`ended_listed` integer NOT NULL,\n\tCONSTRAINT `outer_handle_attachments_pk` PRIMARY KEY(`server_id`, `handle_id`, `task_id`),\n\tCONSTRAINT \"outer_handle_attachments_role_check\" CHECK(\"role\" IN ('owner', 'member', 'use', 'claim')),\n\tCONSTRAINT \"outer_handle_attachments_inherit_check\" CHECK(\"inherit\" IN ('none', 'children')),\n\tCONSTRAINT \"outer_handle_attachments_release_on_check\" CHECK(\"release_on\" IN ('attempt_stop', 'task_end'))\n)"
+        },
+        {
+          "type": "table",
+          "name": "outer_handle_notices",
+          "tableName": "outer_handle_notices",
+          "sql": "CREATE TABLE `outer_handle_notices` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`task_id` text NOT NULL,\n\t`server_id` text NOT NULL,\n\t`handle_id` text NOT NULL,\n\t`attached_at_millis` integer NOT NULL,\n\t`notice_key` text NOT NULL,\n\t`text` text NOT NULL,\n\t`mode` text NOT NULL,\n\t`fallback` text NOT NULL,\n\t`created_at_millis` integer NOT NULL,\n\t`claimed_by` text,\n\t`grant_revision` text\n)"
         },
         {
           "type": "table",

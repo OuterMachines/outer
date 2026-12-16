@@ -4,7 +4,11 @@ import type {
   RepositoryRouteGrant,
   RepositoryRouteOperation,
 } from "#outer/egress/repository-route-grant"
-import { repositoryRoutePlaceholder } from "#outer/egress/repository-route-grant"
+import {
+  extractRepositoryRoutePlaceholderGrantId,
+  repositoryRoutePlaceholder,
+  repositoryRoutePlaceholderGrantId,
+} from "#outer/egress/repository-route-grant"
 
 /**
  * Git-over-HTTPS and API authentication binding for the cell egress broker.
@@ -67,6 +71,22 @@ function parseCellAuthorization(
 export type BoundCellAuthorization = {
   readonly scheme: RepositoryRouteAuthenticationScheme
   readonly username: string | null
+}
+
+export function presentedRepositoryRouteGrantId(header: string): string | null {
+  const parsed = parseCellAuthorization(header)
+  if ("refusal" in parsed)
+    return extractRepositoryRoutePlaceholderGrantId(header)
+  if (parsed.scheme === "basic")
+    return (
+      repositoryRoutePlaceholderGrantId(parsed.password) ??
+      extractRepositoryRoutePlaceholderGrantId(parsed.password) ??
+      extractRepositoryRoutePlaceholderGrantId(parsed.username)
+    )
+  return (
+    repositoryRoutePlaceholderGrantId(parsed.value) ??
+    extractRepositoryRoutePlaceholderGrantId(parsed.value)
+  )
 }
 
 /** Binds a presented Authorization header to a grant; releases nothing. */

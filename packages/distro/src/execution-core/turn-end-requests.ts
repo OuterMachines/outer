@@ -1,7 +1,16 @@
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
-import type { TaskRecord } from "@outer/gate/contracts/task"
+import {
+  HANDLE_NOTIFY_SOURCE,
+  MERGE_FAILED_SOURCE,
+  PLACE_JOB_SOURCE,
+  RULES_REFUSED_SOURCE,
+  type TaskOrigin,
+  type TaskRecord,
+  type TaskTurn,
+  UNMERGED_SOURCE,
+} from "@outer/gate/contracts/task"
 import { and, eq } from "drizzle-orm"
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { storeFailure } from "#outer/execution-core/rows"
 import {
   executionDependencies,
@@ -237,4 +246,57 @@ export function waitsOnItsDecider(
       : !othersWait &&
           dependents.some((row) => row.dependentTaskId === parentTaskId)
   })
+}
+
+const NON_AUTHORITATIVE_TURN_END_SOURCES = new Set([
+  HANDLE_NOTIFY_SOURCE,
+  PLACE_JOB_SOURCE,
+  RULES_REFUSED_SOURCE,
+  UNMERGED_SOURCE,
+  MERGE_FAILED_SOURCE,
+])
+
+export const TURN_END_SETTLE_CANCELLED_NOTICE =
+  'Note: Your earlier request to settle at turn end was cancelled because a new message arrived. When you finish handling it, call update_task with action "settle" again if you want to settle.'
+
+const CancelledSettleMetadataSchema = Schema.Struct({
+  steering: Schema.Struct({
+    cancelledSettle: Schema.Literal(true),
+  }),
+})
+
+function isNonAuthoritativeHandleOrigin(
+  origin: Pick<TaskOrigin, "kind" | "source"> | undefined,
+) {
+  return origin?.kind === "system" && origin.source === HANDLE_NOTIFY_SOURCE
+}
+
+export function isPreemptingTurnOrigin(
+  origin: Pick<TaskOrigin, "kind" | "source"> | undefined,
+) {
+  return !(
+    origin?.kind === "system" &&
+    origin.source !== undefined &&
+    NON_AUTHORITATIVE_TURN_END_SOURCES.has(origin.source)
+  )
+}
+
+export function hasCancelledTurnEndSettle(metadata: unknown) {
+  return Option.isSome(
+    Schema.decodeUnknownOption(CancelledSettleMetadataSchema)(metadata),
+  )
+}
+
+export function filterAuthoritativeQueuedInputs<
+  A extends { readonly kind: string; readonly ref: string },
+>(
+  queued: ReadonlyArray<A>,
+  turns: ReadonlyArray<Pick<TaskTurn, "turnId" | "origin">>,
+) {
+  const origins = new Map(turns.map((turn) => [turn.turnId, turn.origin]))
+  return queued.filter(
+    (entry) =>
+      entry.kind !== "turn" ||
+      !isNonAuthoritativeHandleOrigin(origins.get(entry.ref)),
+  )
 }

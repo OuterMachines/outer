@@ -1,5 +1,6 @@
 import { isCommandChildOf } from "#outer/task/core/command-child"
 import { storedTaskOfRow } from "#outer/execution-core/task-rows"
+import { crashHeld } from "#outer/execution-core/crash-hold"
 import { GatewayRecordSchema } from "@outer/gate/contracts/common"
 import { taskAttemptsOfHeld } from "#outer/task/persistence/task-attempts"
 import {
@@ -94,6 +95,7 @@ export type UpstreamTask = {
   readonly recurring?: true
   readonly asking?: AskingDependency
   readonly wakesOwn?: true
+  readonly commandChild?: true
 }
 
 export type GatedResult = Omit<TaskDependencyResult, "from">
@@ -102,6 +104,7 @@ export type GateState = {
   readonly dependency: TaskDependency
   readonly hostWait: boolean
   readonly wakesOwn: boolean
+  readonly commandChild: boolean
   readonly recurring: boolean
   readonly result: GatedResult | null
   readonly consumed: boolean
@@ -155,6 +158,7 @@ function closedResultRef(task: TaskRecord) {
 function crashedFor(
   task: TaskRecord,
   readerTaskId: string,
+  crashHeld: boolean,
 ): { readonly settlement: TaskSettlement; readonly ref: string } | null {
   if (parentTaskIdOf(task) !== readerTaskId) return null
   const latest = latestAttemptOf(task)
@@ -163,7 +167,8 @@ function crashedFor(
     latest?.condition !== "crashed" ||
     startsAgain(latest) ||
     ended === null ||
-    ended === undefined
+    ended === undefined ||
+    (task.standing === true && !crashHeld)
   )
     return null
   return {
@@ -190,6 +195,7 @@ function crashedFor(
 export function upstreamOf(
   task: TaskRecord,
   readerTaskId: string,
+  crashHeld = false,
 ): UpstreamTask {
   const released = (): Pick<
     UpstreamTask,
@@ -199,6 +205,13 @@ export function upstreamOf(
       return { settlement: null, resultRef: null }
     if (task.settlement?.lifecycle === "terminal")
       return { settlement: task.settlement, resultRef: closedResultRef(task) }
+    const crashed = crashedFor(task, readerTaskId, crashHeld)
+    if (crashed !== null)
+      return {
+        settlement: crashed.settlement,
+        resultRef: crashed.ref,
+        crashed: true,
+      }
     if (
       task.currentRevision !== undefined &&
       (task.standing === true || parentTaskIdOf(task) === readerTaskId)
@@ -210,14 +223,7 @@ export function upstreamOf(
           ? { standing: true as const }
           : { done: true as const }),
       }
-    const crashed = crashedFor(task, readerTaskId)
-    return crashed === null
-      ? { settlement: null, resultRef: null }
-      : {
-          settlement: crashed.settlement,
-          resultRef: crashed.ref,
-          crashed: true,
-        }
+    return { settlement: null, resultRef: null }
   }
   const facts: Types.Mutable<UpstreamTask> = {
     taskId: task.taskId,
@@ -225,7 +231,10 @@ export function upstreamOf(
   }
   if (task.standing === true && task.triggers !== undefined)
     facts.recurring = true
-  if (isCommandChildOf(task, readerTaskId)) facts.wakesOwn = true
+  if (isCommandChildOf(task, readerTaskId)) {
+    facts.wakesOwn = true
+    facts.commandChild = true
+  }
   if (task.external?.kind === "request") {
     facts.requestId = task.external.requestId
     if (task.external.askingTaskId !== undefined)
@@ -345,6 +354,24 @@ function releasedTaskVersion(input: {
   return Effect.gen(function* () {
     if (upstreamOf(input.task, "").resultRef === input.resultRef)
       return input.task
+    const crashed = input.task.attempts.find(
+      (attempt) =>
+        attempt.attemptId === input.resultRef &&
+        attempt.condition === "crashed",
+    )
+    if (crashed !== undefined) {
+      const crashStarted = crashed.metrics.time.startedAt ?? crashed.attemptId
+      return {
+        ...input.task,
+        attempts: input.task.attempts.filter(
+          (attempt) =>
+            compareCanonicalText(
+              attempt.metrics.time.startedAt ?? attempt.attemptId,
+              crashStarted,
+            ) <= 0,
+        ),
+      }
+    }
     if (
       !input.task.attempts.some(
         (attempt) => attempt.attemptId === input.resultRef,
@@ -632,6 +659,14 @@ export function loadUpstreamTask(input: {
       const facts: Types.Mutable<UpstreamTask> = upstreamOf(
         task,
         input.readerTaskId,
+        task.standing === true &&
+          parentTaskIdOf(task) === input.readerTaskId &&
+          latestAttemptOf(task)?.condition === "crashed" &&
+          (yield* crashHeld(
+            input.database,
+            task.taskId,
+            latestAttemptOf(task)?.attemptId,
+          )),
       )
       upstream.set(task.taskId, facts)
       const settlement = facts.settlement
@@ -1181,6 +1216,7 @@ export function startGatesOf(input: {
         dependency,
         hostWait: facts?.hostWait === true,
         wakesOwn: facts?.wakesOwn === true,
+        commandChild: facts?.commandChild === true,
         recurring: facts?.recurring === true,
         result,
         consumed: result !== null && consumed.has(result.releaseRef),
@@ -1219,7 +1255,9 @@ export function pendingResults(gates: ReadonlyArray<GateState>) {
 }
 
 export function gatesWaiting(gates: ReadonlyArray<GateState>) {
-  return releasedGates(gates).some((gate) => gate.result === null)
+  return releasedGates(gates).some(
+    (gate) => gate.result === null && !gate.commandChild,
+  )
 }
 
 export function ownWakePending(gates: ReadonlyArray<GateState>) {
@@ -1232,7 +1270,9 @@ export function awaitedSources(gates: ReadonlyArray<GateState>) {
   return pendingResults(gates).length === 0
     ? []
     : releasedGates(gates).flatMap((gate) =>
-        gate.result === null ? [gate.dependency.taskId] : [],
+        gate.result === null && !gate.commandChild
+          ? [gate.dependency.taskId]
+          : [],
       )
 }
 
@@ -1250,6 +1290,7 @@ export function coreGates(
               consumed: false,
               returnQueued: false,
               wakesOwn: false,
+              commandChild: false,
             },
           ]
         : [],
@@ -1268,6 +1309,7 @@ export function coreGates(
             } satisfies ReleasedResult),
       consumed: gate.consumed,
       wakesOwn: gate.wakesOwn,
+      commandChild: gate.commandChild,
       returnQueued:
         gate.result === null && returnsQueued.has(gate.dependency.taskId),
     })),

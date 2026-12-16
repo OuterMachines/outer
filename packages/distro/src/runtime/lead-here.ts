@@ -9,7 +9,7 @@ import {
 } from "@outer/gate/contracts/lead"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { outerJournalHolds, outerRecords } from "#outer/lead/records-schema"
-import { and, eq, inArray, isNull, lte, ne } from "drizzle-orm"
+import { and, eq, inArray, isNull } from "drizzle-orm"
 import { Effect, FileSystem, Layer, Option, Path } from "effect"
 import {
   COMPUTERS_SUBJECT,
@@ -523,10 +523,16 @@ export const leadOpenTasksHereLayer = Layer.effect(
         ),
       taskDispositions: (owner, recordIds, cut) =>
         Effect.gen(function* () {
+          const ownerId = leadOwnerId(owner)
           const dispositions = new Map<string, "confirmed" | "set_aside">()
           for (let at = 0; at < recordIds.length; at += 128) {
             const rows = yield* database.db
-              .select({ id: outerRecords.recordId, state: outerRecords.state })
+              .select({
+                id: outerRecords.recordId,
+                owner: outerRecords.owner,
+                state: outerRecords.state,
+                revision: outerRecords.revision,
+              })
               .from(outerRecords)
               .leftJoin(
                 outerJournalHolds,
@@ -535,15 +541,18 @@ export const leadOpenTasksHereLayer = Layer.effect(
               .where(
                 and(
                   inArray(outerRecords.recordId, recordIds.slice(at, at + 128)),
-                  eq(outerRecords.owner, leadOwnerId(owner)),
-                  lte(outerRecords.revision, cut),
-                  ne(outerRecords.state, "pending"),
                   isNull(outerJournalHolds.heldRecordId),
                 ),
               )
               .all()
             for (const row of rows)
-              if (row.state !== "pending") dispositions.set(row.id, row.state)
+              if (
+                row.owner === ownerId &&
+                row.revision !== null &&
+                row.revision <= cut &&
+                row.state !== "pending"
+              )
+                dispositions.set(row.id, row.state)
           }
           return dispositions
         }).pipe(

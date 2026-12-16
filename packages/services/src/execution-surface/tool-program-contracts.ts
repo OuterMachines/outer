@@ -843,8 +843,11 @@ const TOOL_PROGRAM_FAILURE_DIAGNOSTICS = {
     kind: "timeout_exceeded",
     code: "TOOL_PROGRAM_TIMEOUT",
     message:
-      "Tool Program execution timed out after exceeding its active-time limit.",
+      "Tool Program execution timed out after exceeding its active-time limit. Launch long-running commands with run(cmd, { detached: true }) and poll with wait(handle, { timeoutMs }) (which does not consume active time) instead of keeping a long foreground run() or nohup background job alive.",
     retryable: true,
+    suggestions: [
+      "Launch long-running commands with run(cmd, { detached: true }) and poll with wait(handle, { timeoutMs }) instead of keeping a long foreground run() or nohup background job alive.",
+    ],
   },
   cancelled: {
     kind: "cancelled",

@@ -30,6 +30,12 @@ export const ForwardedFromSchema = Schema.Struct({
   sentAt: Schema.NonEmptyString,
 })
 
+export const ForwardedMessageSchema = Schema.Struct({
+  from: ForwardedFromSchema,
+  text: Schema.NonEmptyString,
+})
+export type ForwardedMessage = Schema.Schema.Type<typeof ForwardedMessageSchema>
+
 export const ForwardedTurnSchema = Schema.Struct({
   from: ForwardedFromSchema,
   text: Schema.NonEmptyString,

@@ -82,19 +82,9 @@ export const startConnectionStatements = Effect.gen(function* () {
   const changes = yield* connections.presence
   const computerHere = (yield* LeadClients).computer
   const availability = yield* Effect.serviceOption(ComputerAvailability)
-  const unreachedHere = (computer: string) =>
+  const goneHere = (computer: string) =>
     Option.isSome(availability)
-      ? Effect.gen(function* () {
-          if (
-            !(yield* availability.value.unreachedAmong([computer])).has(
-              computer,
-            )
-          )
-            return Option.none<number>()
-          return Option.some(
-            (yield* availability.value.unreachedSince(computer)) ?? 0,
-          )
-        })
+      ? availability.value.goneUnanswered(computer)
       : Effect.succeed(Option.none<number>())
   const leading = yield* connections.startedLeading
   const membersChanged = yield* PubSub.subscribe(
@@ -226,16 +216,16 @@ export const startConnectionStatements = Effect.gen(function* () {
         const changed = lastChange.get(computer)
         const heldThisTerm =
           changed !== undefined && Date.parse(changed.at) >= leadingSince
-        const unreached =
+        const gone =
           want === "ended" && !heldThisTerm
-            ? yield* unreachedHere(computer)
+            ? yield* goneHere(computer)
             : Option.none<number>()
-        if (want === "ended" && !heldThisTerm && Option.isNone(unreached)) {
+        if (want === "ended" && !heldThisTerm && Option.isNone(gone)) {
           disagreeSince.delete(computer)
           if (!kept.has(computer)) {
             kept.add(computer)
             yield* Effect.logInfo(
-              "The lead leaves a computer stated connected that it has not held a connection to since it began leading and has not failed to reach itself.",
+              "The lead leaves a computer stated connected that it has not held a connection to since it began leading, while that computer has been heard in the last minute or this computer's own tries to reach it since have not all failed.",
               { code: "connection_kept_unheld", computer },
             )
           }
@@ -253,12 +243,12 @@ export const startConnectionStatements = Effect.gen(function* () {
         const at =
           held.get(computer) ??
           new Date(
-            Math.max(
-              leadingSince,
-              changed?.state === "ended"
-                ? Date.parse(changed.at)
-                : Option.getOrElse(unreached, () => since),
-            ),
+            Option.isSome(gone) && gone.value > 0
+              ? gone.value
+              : Math.max(
+                  leadingSince,
+                  changed?.state === "ended" ? Date.parse(changed.at) : since,
+                ),
           ).toISOString()
         yield* Effect.logInfo(
           "The lead's statement of a computer's connection disagreed with what it holds, so it writes the statement again.",

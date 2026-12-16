@@ -68,6 +68,7 @@ import {
   putTaskRow,
   storedTaskOfRow,
   storedTasksOfRows,
+  type TaskRow,
   TaskRowUndecodable,
   taskRowJsonColumns,
 } from "#outer/execution-core/task-rows"
@@ -229,6 +230,11 @@ export type OuterTaskRepositoryApi = {
   readonly listTaskForIds: (
     taskIds: ReadonlyArray<string>,
   ) => TaskRepositoryEffect<ReadonlyArray<TaskRecord>>
+  readonly listTaskSummaryRecordsForIds: (
+    taskIds: ReadonlyArray<string>,
+  ) => TaskRepositoryEffect<
+    ReadonlyArray<{ readonly task: TaskRecord; readonly attemptCount: number }>
+  >
   readonly listTaskSummaryRecordsForRootRefs: (
     rootRefs: ReadonlyArray<TaskRef>,
   ) => TaskRepositoryEffect<
@@ -917,6 +923,64 @@ export const outerTaskRepositoryLayer = Layer.effect(
         }),
       )
 
+    const summaryRecordsOfRows = (rows: ReadonlyArray<TaskRow>) =>
+      Effect.gen(function* () {
+        if (rows.length === 0) return []
+        const stored = yield* storedTasksOfRows(sqlite, rows)
+        const taskIds = stored.map((task) => task.taskId)
+        const sources = new Set<string>()
+        for (let at = 0; at < taskIds.length; at += 256) {
+          const batch = yield* dependenciesOf(taskIds.slice(at, at + 256)).pipe(
+            Effect.provideService(SqliteGatewayDatabase, sqlite),
+          )
+          for (const dependency of batch) sources.add(dependency.sourceTaskId)
+        }
+        const whole = yield* readTaskAttempts({
+          database: sqlite,
+          taskIds: taskIds.filter((taskId) => sources.has(taskId)),
+        })
+        const narrowed = yield* readSummaryAttempts({
+          database: sqlite,
+          taskIds: taskIds.filter((taskId) => !sources.has(taskId)),
+        })
+        return stored.map((task) => {
+          const summary = narrowed.get(task.taskId)
+          const attempts: TaskAttempts = whole.get(task.taskId) ??
+            summary ?? { attempts: [] }
+          const record: TaskRecord = {
+            ...task,
+            attempts: attempts.attempts,
+            ...(attempts.withheldAttempts === undefined
+              ? {}
+              : { withheldAttempts: attempts.withheldAttempts }),
+          }
+          return {
+            task: record,
+            attemptCount: summary?.attemptCount ?? record.attempts.length,
+          }
+        })
+      })
+
+    const listTaskSummaryRecordsForIds: OuterTaskRepositoryApi["listTaskSummaryRecordsForIds"] =
+      (taskIds) =>
+        withRepositoryBoundary(
+          "listTaskSummaryRecordsForIds",
+          Effect.gen(function* () {
+            const unique = [...new Set(taskIds)]
+            if (unique.length === 0) return []
+            const rows: Array<TaskRow> = []
+            for (let at = 0; at < unique.length; at += 256) {
+              const batch = yield* db
+                .select()
+                .from(taskRows)
+                .where(inArray(taskRows.taskId, unique.slice(at, at + 256)))
+                .all()
+              rows.push(...batch)
+            }
+            return yield* summaryRecordsOfRows(rows)
+          }),
+        )
+
     const listTaskSummaryRecordsForRootRefs: OuterTaskRepositoryApi["listTaskSummaryRecordsForRootRefs"] =
       (rootRefs) =>
         withRepositoryBoundary(
@@ -933,21 +997,7 @@ export const outerTaskRepositoryLayer = Layer.effect(
               .where(inArray(taskRows.rootId, rootIds))
               .orderBy(desc(taskRows.rootId), desc(taskRows.updatedAt))
               .all()
-            const stored = yield* storedTasksOfRows(sqlite, rows)
-            const taskIds = stored.map((task) => task.taskId)
-            const sources = new Set(
-              (yield* dependenciesOf(taskIds).pipe(
-                Effect.provideService(SqliteGatewayDatabase, sqlite),
-              )).map((dependency) => dependency.sourceTaskId),
-            )
-            const whole = yield* readTaskAttempts({
-              database: sqlite,
-              taskIds: taskIds.filter((taskId) => sources.has(taskId)),
-            })
-            const narrowed = yield* readSummaryAttempts({
-              database: sqlite,
-              taskIds: taskIds.filter((taskId) => !sources.has(taskId)),
-            })
+            const records = yield* summaryRecordsOfRows(rows)
             const inRoot = new Map<
               string,
               Array<{
@@ -955,23 +1005,10 @@ export const outerTaskRepositoryLayer = Layer.effect(
                 readonly attemptCount: number
               }>
             >()
-            for (const task of stored) {
-              const summary = narrowed.get(task.taskId)
-              const attempts: TaskAttempts = whole.get(task.taskId) ??
-                summary ?? { attempts: [] }
-              const record: TaskRecord = {
-                ...task,
-                attempts: attempts.attempts,
-                ...(attempts.withheldAttempts === undefined
-                  ? {}
-                  : { withheldAttempts: attempts.withheldAttempts }),
-              }
-              const entry = {
-                task: record,
-                attemptCount: summary?.attemptCount ?? record.attempts.length,
-              }
-              const held = inRoot.get(task.rootRef.taskId)
-              if (held === undefined) inRoot.set(task.rootRef.taskId, [entry])
+            for (const entry of records) {
+              const held = inRoot.get(entry.task.rootRef.taskId)
+              if (held === undefined)
+                inRoot.set(entry.task.rootRef.taskId, [entry])
               else held.push(entry)
             }
             return rootIds.flatMap((rootId) => inRoot.get(rootId) ?? [])
@@ -1292,6 +1329,7 @@ export const outerTaskRepositoryLayer = Layer.effect(
       listTaskForRootRef,
       listTaskForRootRefs,
       listTaskForIds,
+      listTaskSummaryRecordsForIds,
       listTaskSummaryRecordsForRootRefs,
       upsertTask,
       upsertTaskAttempts,

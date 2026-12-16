@@ -780,6 +780,7 @@ export function queueInput(input: {
 }
 
 const unreadInputs = tableReadFamily<boolean>(256)
+const queuedInputEntries = tableReadFamily<ReadonlyArray<ConsumedInput>>(256)
 
 export function nextAttemptQueued(taskId: string) {
   return Effect.gen(function* () {
@@ -798,6 +799,27 @@ export function nextAttemptQueued(taskId: string) {
       .get()
       .pipe(Effect.mapError(storeFailure("The queued inputs read failed.")))
     return row !== undefined
+  })
+}
+
+export function queuedInputsOf(taskId: string) {
+  return Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    return yield* queuedInputEntries(database).read(
+      taskId,
+      "",
+      database.db
+        .select({ kind: executionInputs.kind, ref: executionInputs.ref })
+        .from(executionInputs)
+        .where(
+          and(
+            eq(executionInputs.taskId, taskId),
+            eq(executionInputs.state, "queued"),
+          ),
+        )
+        .all()
+        .pipe(Effect.mapError(storeFailure("The queued inputs read failed."))),
+    )
   })
 }
 

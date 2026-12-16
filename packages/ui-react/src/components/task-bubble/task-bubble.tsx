@@ -14,7 +14,6 @@ import { useHoverCard } from "@astryxdesign/core/HoverCard"
 import { usePopover } from "@astryxdesign/core/Popover"
 import { followIndicatorMotion } from "#internal/indicator-motion"
 import {
-  Fragment,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useId,
@@ -615,39 +614,162 @@ export type TaskRowLink = {
   readonly preview?: ReactNode
 }
 
+export type TaskRowGroup = {
+  readonly id: string
+  readonly label: string
+  readonly rows: ReadonlyArray<TaskRowLink>
+}
+
+export type TaskRowEntry = TaskRowLink | TaskRowGroup
+
+const taskRowGroup = (entry: TaskRowEntry): entry is TaskRowGroup =>
+  "rows" in entry
+
+type TaskRowVariant = "row" | "continued-row" | "loose-row"
+
+function TaskRowChip({
+  task,
+  variant,
+}: {
+  readonly task: TaskRowLink
+  readonly variant: TaskRowVariant
+}) {
+  return (
+    <TaskChip
+      variant={variant}
+      rowId={task.id}
+      title={task.label}
+      status={task.status}
+      statusLabel={task.statusLabel ?? task.label}
+      command={task.command}
+      onOpen={task.onOpen}
+      preview={task.preview}
+    />
+  )
+}
+
+function TaskRowWithTrailing({
+  children,
+  trailing,
+}: {
+  readonly children: ReactNode
+  readonly trailing?: ReactNode
+}) {
+  return trailing === undefined ? (
+    children
+  ) : (
+    <span {...stylex.props(s0.lastRowLine)}>
+      {children}
+      {trailing}
+    </span>
+  )
+}
+
+function TaskGroupRow({
+  group,
+  variant,
+  trailing,
+}: {
+  readonly group: TaskRowGroup
+  readonly variant: TaskRowVariant
+  readonly trailing?: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const rowsId = useId()
+  const statuses = group.rows.map((row) => row.status ?? "running")
+  const detail = taskGroupDetail(statuses)
+  const failed = statuses.includes("failed")
+  return (
+    <>
+      <TaskRowWithTrailing trailing={trailing}>
+        <button
+          type="button"
+          {...stylex.props(s0.row, variant === "loose-row" && s0.rowLoose)}
+          aria-expanded={open}
+          aria-controls={rowsId}
+          aria-label={`${group.label}, ${detail ?? "all finished"}`}
+          data-outer-task-row-group={group.id}
+          data-outer-task-chip-status={taskGroupStatus(statuses)}
+          onClick={() => setOpen(!open)}
+        >
+          {variant === "loose-row" ? null : (
+            <span
+              aria-hidden="true"
+              {...stylex.props(
+                s0.rowConnector,
+                variant === "continued-row" && s0.rowConnectorContinued,
+              )}
+            />
+          )}
+          <span {...stylex.props(s0.rowTitle)}>{group.label}</span>
+          <span {...stylex.props(s0.rowStatus)}>
+            <TaskGroupStatusMark statuses={statuses} />
+          </span>
+          {detail === undefined ? null : (
+            <span
+              {...stylex.props(s0.groupDetail, failed && s0.groupDetailFailed)}
+            >
+              {detail}
+            </span>
+          )}
+          <span
+            aria-hidden="true"
+            {...stylex.props(s0.groupChevron, open && p0.chevronOpen)}
+          >
+            <Icon name="chevron" size={12} tone="inherit" />
+          </span>
+        </button>
+      </TaskRowWithTrailing>
+      {open ? (
+        <span
+          id={rowsId}
+          {...stylex.props(
+            s0.groupRows,
+            variant === "loose-row" && s0.groupRowsLoose,
+          )}
+        >
+          {group.rows.map((row, index) => (
+            <TaskRowChip
+              key={row.id}
+              task={row}
+              variant={index === 0 ? "row" : "continued-row"}
+            />
+          ))}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
 export function TaskRows({
   tasks,
   attached = true,
   trailing,
 }: {
-  readonly tasks: ReadonlyArray<TaskRowLink>
+  readonly tasks: ReadonlyArray<TaskRowEntry>
   readonly attached?: boolean
   readonly trailing?: ReactNode
 }) {
   return (
     <span {...stylex.props(s0.rows)} data-outer-message-task-rows="">
-      {tasks.map((task, index) => {
-        const chip = (
-          <TaskChip
-            variant={
-              !attached ? "loose-row" : index === 0 ? "row" : "continued-row"
-            }
-            rowId={task.id}
-            title={task.label}
-            status={task.status}
-            statusLabel={task.statusLabel ?? task.label}
-            command={task.command}
-            onOpen={task.onOpen}
-            preview={task.preview}
+      {tasks.map((entry, index) => {
+        const variant: TaskRowVariant = !attached
+          ? "loose-row"
+          : index === 0
+            ? "row"
+            : "continued-row"
+        const rowTrailing = index === tasks.length - 1 ? trailing : undefined
+        return taskRowGroup(entry) ? (
+          <TaskGroupRow
+            key={entry.id}
+            group={entry}
+            variant={variant}
+            trailing={rowTrailing}
           />
-        )
-        return trailing === undefined || index !== tasks.length - 1 ? (
-          <Fragment key={task.id}>{chip}</Fragment>
         ) : (
-          <span key={task.id} {...stylex.props(s0.lastRowLine)}>
-            {chip}
-            {trailing}
-          </span>
+          <TaskRowWithTrailing key={entry.id} trailing={rowTrailing}>
+            <TaskRowChip task={entry} variant={variant} />
+          </TaskRowWithTrailing>
         )
       })}
     </span>

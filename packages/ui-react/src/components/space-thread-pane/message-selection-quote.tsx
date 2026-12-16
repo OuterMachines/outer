@@ -23,16 +23,19 @@ const EDGE = 8
 const elementOf = (node: Node | null) =>
   node === null ? null : node instanceof Element ? node : node.parentElement
 
-const messageOf = (node: Node | null) => {
+const messageIdOf = (node: Node | null) => {
   const element = elementOf(node)
   if (element === null || element.closest(MESSAGE_BUBBLE) === null)
     return undefined
-  return element.closest<HTMLElement>(MESSAGE) ?? undefined
+  const messageId =
+    element.closest<HTMLElement>(MESSAGE)?.dataset.outerMessageId ?? ""
+  return messageId.length === 0 ? undefined : messageId
 }
 
 const heldSelectionIn = (
   layer: HTMLElement,
   scroller: HTMLElement,
+  sourceOf: (node: Node | null) => string | undefined,
 ): HeldSelection | undefined => {
   const selection = layer.ownerDocument.getSelection()
   if (selection === null || selection.isCollapsed || selection.rangeCount === 0)
@@ -40,15 +43,13 @@ const heldSelectionIn = (
   const text = selection.toString().trim()
   if (text.length === 0) return undefined
   const range = selection.getRangeAt(0)
-  const message = messageOf(range.startContainer)
+  const messageId = sourceOf(range.startContainer)
   if (
-    message === undefined ||
-    message !== messageOf(range.endContainer) ||
-    !scroller.contains(message)
+    messageId === undefined ||
+    messageId !== sourceOf(range.endContainer) ||
+    !scroller.contains(range.commonAncestorContainer)
   )
     return undefined
-  const messageId = message.dataset.outerMessageId
-  if (messageId === undefined || messageId.length === 0) return undefined
   const rects = range.getClientRects()
   const first = rects[0] ?? range.getBoundingClientRect()
   const whole = range.getBoundingClientRect()
@@ -74,17 +75,19 @@ export function MessageSelectionQuoteMenu({
   scroller,
   label,
   onQuote,
+  sourceOf = messageIdOf,
 }: {
   readonly scroller: HTMLElement | null
   readonly label: string
   readonly onQuote: (quote: MessageSelectionQuote) => void
+  readonly sourceOf?: (node: Node | null) => string | undefined
 }) {
   const [held, setHeld] = useState<HeldSelection>()
   const watch = useCallback(
     (layer: HTMLElement | null) => {
       if (layer === null || scroller === null) return undefined
       const owner = layer.ownerDocument
-      const hold = () => setHeld(heldSelectionIn(layer, scroller))
+      const hold = () => setHeld(heldSelectionIn(layer, scroller, sourceOf))
       const holdAfterPointer = () => requestAnimationFrame(hold)
       const holdAfterKey = (event: KeyboardEvent) => {
         if (event.key === "Escape") {
@@ -109,7 +112,7 @@ export function MessageSelectionQuoteMenu({
         scroller.removeEventListener("scroll", drop)
       }
     },
-    [scroller],
+    [scroller, sourceOf],
   )
   return (
     <div ref={watch} {...stylex.props(s0.selectionQuoteLayer)}>

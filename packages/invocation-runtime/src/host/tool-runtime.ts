@@ -489,6 +489,7 @@ export function buildHostToolInventory(input: {
   >["callableRoster"]
   allowedToolIds?: string[]
   publishedCallables?: readonly PublishedCallable[]
+  mcpToolDefinitions?: SandboxRunInput["mcpToolDefinitions"]
   toolTools?: Array<{
     toolPackageId: string
     toolPackageDisplayName: string
@@ -509,6 +510,11 @@ export function buildHostToolInventory(input: {
     : undefined
   const toolTools = input.toolTools ?? []
   const mcpTools = input.mcpTools ?? []
+  const jobTools = new Set(
+    input.mcpToolDefinitions?.flatMap((tool) =>
+      tool.returnsJob ? [`${tool.serverId}\0${tool.name}`] : [],
+    ),
+  )
   const published = new Map<string, Map<string, PublishedCallable>>()
   for (const callable of input.publishedCallables ?? []) {
     const source = callableDynamicSourceId(callable)
@@ -596,9 +602,13 @@ export function buildHostToolInventory(input: {
     })),
     ...mcpTools.map(({ serverId, tool, method }) => {
       const callable = method ? published.get(serverId)?.get(method) : undefined
+      const program = mcpProgram(method ?? tool.name, callable)
       return {
         tool,
-        program: mcpProgram(method ?? tool.name, callable),
+        program:
+          method && jobTools.has(`${serverId}\0${method}`)
+            ? { ...program, returnsJob: true as const }
+            : program,
         descriptor: createToolDescriptor({
           tool,
           source: "mcp" as const,

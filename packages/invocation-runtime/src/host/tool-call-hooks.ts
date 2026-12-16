@@ -4,18 +4,52 @@ import {
   type RunnerToolCallHookPayload,
 } from "@outer/services/sandbox"
 import type { RunnerHostBridgeApi } from "@outer/invocation-runtime/tools/host-bridge"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Result, Schedule, Schema } from "effect"
 
 export type ToolCallHook = RunnerHostBridgeApi["toolCallHook"]
 
 type BoundaryValue = Schema.Schema.Type<typeof Schema.Unknown>
 type GatewayJsonObject = RunnerToolCallHookPayload["call"]["input"]
 
-const unavailable = (toolName: string) =>
-  `Outer could not run this Space's tool-call hooks, so the ${toolName} call was refused.`
+const AFTER_HOOK_RETRY_DELAY = "200 millis"
 
-const resultUnavailable = (toolName: string) =>
-  `Outer could not run this Space's tool-call hooks on the ${toolName} call's result, so it was replaced with this error.`
+function errorMessageOf(cause: BoundaryValue): string {
+  if (cause instanceof Error && cause.message.trim().length > 0)
+    return cause.message
+  const text = String(cause).trim()
+  return text.length > 0 ? text : "unknown error"
+}
+
+function toError(cause: BoundaryValue): Error {
+  return cause instanceof Error ? cause : new Error(errorMessageOf(cause))
+}
+
+function logHookWarning(message: string) {
+  return Effect.sync(() => {
+    console.error(`[invocation-runtime] ${message}`)
+  })
+}
+
+function isNonTransientHookError(message: string): boolean {
+  return (
+    message === "The turn ended." ||
+    message === "Runner channel is closed." ||
+    message === "Runner host input ended." ||
+    message === "The executor worker closed." ||
+    message === "The executor worker has no open session." ||
+    message.startsWith("Runner host RPC was cancelled for ")
+  )
+}
+
+const unavailable = (toolName: string, cause?: string) =>
+  cause !== undefined && cause.length > 0
+    ? `Outer could not run this Space's tool-call hooks, so the ${toolName} call was refused: ${cause}`
+    : `Outer could not run this Space's tool-call hooks, so the ${toolName} call was refused.`
+
+const resultUnavailable = (toolName: string, cause?: string) =>
+  cause !== undefined && cause.length > 0
+    ? `Outer could not run this Space's tool-call hooks on the ${toolName} call's result, so it was replaced with this error: ${cause}`
+    : `Outer could not run this Space's tool-call hooks on the ${toolName} call's result, so it was replaced with this error.`
 
 export function beforeHooks(input: {
   readonly hook: ToolCallHook
@@ -23,16 +57,22 @@ export function beforeHooks(input: {
   readonly toolCallId: string | null
   readonly input: GatewayJsonObject
 }) {
-  return Effect.tryPromise(() =>
-    input.hook({
-      phase: "before",
-      call: {
-        toolName: input.toolName,
-        toolCallId: input.toolCallId,
-        input: input.input,
-      },
-    }),
-  ).pipe(
+  const callRef =
+    input.toolCallId === null
+      ? input.toolName
+      : `${input.toolName} (${input.toolCallId})`
+  return Effect.tryPromise({
+    try: () =>
+      input.hook({
+        phase: "before",
+        call: {
+          toolName: input.toolName,
+          toolCallId: input.toolCallId,
+          input: input.input,
+        },
+      }),
+    catch: toError,
+  }).pipe(
     Effect.map((answer) =>
       answer.kind === "unchanged"
         ? {
@@ -40,6 +80,7 @@ export function beforeHooks(input: {
             changed: false,
             input: input.input,
             afterHooks: answer.afterHooks,
+            afterHooksRequired: answer.afterHooksRequired ?? answer.afterHooks,
           }
         : answer.kind === "changed"
           ? {
@@ -47,6 +88,8 @@ export function beforeHooks(input: {
               changed: true,
               input: answer.input,
               afterHooks: answer.afterHooks,
+              afterHooksRequired:
+                answer.afterHooksRequired ?? answer.afterHooks,
             }
           : {
               kind: "refused" as const,
@@ -56,10 +99,16 @@ export function beforeHooks(input: {
                   : unavailable(input.toolName),
             },
     ),
-    Effect.orElseSucceed(() => ({
-      kind: "refused" as const,
-      message: unavailable(input.toolName),
-    })),
+    Effect.catch((error) =>
+      logHookWarning(
+        `Tool-call before hook RPC failed for ${callRef}: ${error.message}`,
+      ).pipe(
+        Effect.as({
+          kind: "refused" as const,
+          message: unavailable(input.toolName, error.message),
+        }),
+      ),
+    ),
   )
 }
 
@@ -70,34 +119,100 @@ export function afterHooks(input: {
   readonly input: GatewayJsonObject
   readonly result: BoundaryValue
   readonly acceptTrailers?: boolean | undefined
+  readonly required?: boolean | undefined
 }) {
   return Effect.gen(function* () {
+    const required = input.required ?? true
+    const callRef =
+      input.toolCallId === null
+        ? input.toolName
+        : `${input.toolName} (${input.toolCallId})`
     const result = hookJsonOf(input.result)
-    if (Option.isNone(result))
+    if (Option.isNone(result)) {
+      if (!required) {
+        yield* logHookWarning(
+          `Advisory after-hook skipped for ${callRef} because the tool result could not be encoded as JSON; preserving completed tool result without trailers.`,
+        )
+        return {
+          kind: "result" as const,
+          result: input.result,
+          changedBy: null,
+          trailers: [],
+        }
+      }
+      yield* logHookWarning(
+        `Required after-hook failed for ${callRef} because the tool result could not be encoded as JSON.`,
+      )
       return {
         kind: "failed" as const,
         message: `The ${input.toolName} call's result could not be shown to this Space's tool-call hooks, so it was replaced with this error.`,
       }
-    const answer = yield* Effect.tryPromise(() =>
-      input.hook({
-        phase: "after",
-        call: {
-          toolName: input.toolName,
-          toolCallId: input.toolCallId,
-          input: input.input,
-        },
-        result: result.value,
-        ...(input.acceptTrailers === undefined
-          ? {}
-          : { acceptTrailers: input.acceptTrailers }),
+    }
+    const payload: RunnerToolCallHookPayload =
+      input.acceptTrailers === undefined
+        ? {
+            phase: "after",
+            call: {
+              toolName: input.toolName,
+              toolCallId: input.toolCallId,
+              input: input.input,
+            },
+            result: result.value,
+          }
+        : {
+            phase: "after",
+            call: {
+              toolName: input.toolName,
+              toolCallId: input.toolCallId,
+              input: input.input,
+            },
+            result: result.value,
+            acceptTrailers: input.acceptTrailers,
+          }
+    let attempt = 0
+    const answer = yield* Effect.tryPromise({
+      try: () => input.hook(payload),
+      catch: toError,
+    }).pipe(
+      Effect.tapError((error) =>
+        Effect.suspend(() => {
+          attempt += 1
+          const willRetry =
+            attempt === 1 && !isNonTransientHookError(error.message)
+          return logHookWarning(
+            `Tool-call after hook RPC failed for ${callRef} (attempt ${String(attempt)}, required=${String(required)}${willRetry ? ", retrying once" : ""}): ${error.message}`,
+          )
+        }),
+      ),
+      Effect.retry({
+        times: 1,
+        schedule: Schedule.spaced(AFTER_HOOK_RETRY_DELAY),
+        while: (error) => !isNonTransientHookError(error.message),
       }),
-    ).pipe(Effect.option)
-    if (Option.isNone(answer))
+      Effect.result,
+    )
+    if (Result.isFailure(answer)) {
+      const cause = answer.failure.message
+      if (!required) {
+        yield* logHookWarning(
+          `Advisory after-hook RPC unavailable for ${callRef}; preserving completed tool result without trailers: ${cause}`,
+        )
+        return {
+          kind: "result" as const,
+          result: input.result,
+          changedBy: null,
+          trailers: [],
+        }
+      }
+      yield* logHookWarning(
+        `Required after-hook RPC unavailable for ${callRef}; replacing tool result with error: ${cause}`,
+      )
       return {
         kind: "failed" as const,
-        message: resultUnavailable(input.toolName),
+        message: resultUnavailable(input.toolName, cause),
       }
-    const decided = answer.value
+    }
+    const decided = answer.success
     if (decided.kind === "result_unchanged")
       return {
         kind: "result" as const,
@@ -112,12 +227,32 @@ export function afterHooks(input: {
         changedBy: decided.pluginId,
         trailers: decided.trailers ?? [],
       }
+    const failureMessage =
+      decided.kind === "failed" || decided.kind === "refused"
+        ? decided.message
+        : resultUnavailable(
+            input.toolName,
+            `unexpected after-hook answer kind "${decided.kind}"`,
+          )
+    const pluginFailure =
+      decided.kind === "failed" && decided.pluginId !== undefined
+    if (!required && !pluginFailure) {
+      yield* logHookWarning(
+        `Advisory after-hook failed for ${callRef}; preserving completed tool result without trailers: ${failureMessage}`,
+      )
+      return {
+        kind: "result" as const,
+        result: input.result,
+        changedBy: null,
+        trailers: [],
+      }
+    }
+    yield* logHookWarning(
+      `Required after-hook failed for ${callRef}; replacing tool result with error: ${failureMessage}`,
+    )
     return {
       kind: "failed" as const,
-      message:
-        decided.kind === "failed" || decided.kind === "refused"
-          ? decided.message
-          : resultUnavailable(input.toolName),
+      message: failureMessage,
     }
   })
 }
@@ -145,30 +280,26 @@ export function appendTrailersToToolResult(
       result: result.length === 0 ? footer : `${result}\n\n${footer}`,
     }
   if (isRecord(result) && Array.isArray(result.content)) {
-    const content = [...result.content]
-    let updated = false
-    for (let index = content.length - 1; index >= 0; index -= 1) {
-      const item = content[index]
-      if (
-        isRecord(item) &&
-        item.type === "text" &&
-        typeof item.text === "string"
-      ) {
-        content[index] = {
-          ...item,
-          type: "text",
-          text: item.text.length === 0 ? footer : `${item.text}\n\n${footer}`,
-        }
-        updated = true
-        break
-      }
-    }
-    if (!updated) content.push({ type: "text", text: footer })
+    const hasText = result.content.some(
+      (item) =>
+        isRecord(item) && item.type === "text" && typeof item.text === "string",
+    )
+    const usesInputText =
+      !hasText &&
+      result.content.some(
+        (item) =>
+          isRecord(item) &&
+          item.type === "input_text" &&
+          typeof item.text === "string",
+      )
     return {
       appended: true,
       result: {
         ...result,
-        content,
+        content: [
+          ...result.content,
+          { type: usesInputText ? "input_text" : "text", text: footer },
+        ],
       },
     }
   }
@@ -230,6 +361,7 @@ export function hookedToolExecute(input: {
         toolCallId: callId,
         input: before.input,
         result,
+        required: before.afterHooksRequired,
       }),
     )
     if (after.kind === "failed") return errorResult(after.message)

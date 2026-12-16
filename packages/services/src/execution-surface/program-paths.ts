@@ -11,6 +11,7 @@ import {
 export interface ProgramToolContract {
   readonly method: string
   readonly workspace?: true
+  readonly returnsJob?: true
   readonly result?: {
     readonly field: "callable" | "details" | "structuredContent"
     readonly schema: ToolExecutionJsonSchema

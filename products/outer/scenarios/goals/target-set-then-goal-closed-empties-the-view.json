@@ -8,7 +8,7 @@
   ],
   "artifacts": {
     "suite": "goals",
-    "shows": "Goals, target-and-close: woken by its child's result, the goal's Task sets a target and closes the goal as met; the plugin's data keeps the goal, its target change and its readings, with no open goal left; the view has no nodes and the goal's page is gone; outer goal ls lists nothing open and --all lists it met; the Task stays open and idle in the sandbox"
+    "shows": "The owner sets a target, records the child's full Task ID on its reading and closes the goal as met. The history and target remain. The view and page disappear, the CLI lists the goal only with --all and the Task is idle in the sandbox."
   },
   "requires": [
     "space",
@@ -17,6 +17,7 @@
     "gt-notes",
     "gt-index",
     "gt-goal",
+    "gc-child",
     "gc-child-done"
   ],
   "steps": [
@@ -85,8 +86,13 @@
               "pointer": "/turn/toolName"
             },
             "input": {
-              "source": "export default async function main() { const text = (value) => typeof value === 'string' ? value : JSON.stringify(value); const goalOf = (value) => { const found = text(value).match(/goal-[0-9a-f]{12}/); return found === null ? 'none' : found[0] }; const out = []; let id = 'none'; try { id = goalOf(await tools.goals.goal_list({})) } catch (error) { out.push('gd-list-refused ' + String(error && error.message)) } try { await tools.goals.goal_update({ goal: id, target: 5 }); out.push('gd-updated') } catch (error) { out.push('gd-update-refused ' + String(error && error.message)) } try { await tools.goals.goal_close({ goal: id, outcome: 'met', note: 'Five a week reached.' }); out.push('gd-closed') } catch (error) { out.push('gd-close-refused ' + String(error && error.message)) } return 'gd-report ' + out.join(' | ') }",
-              "yield_time_ms": 15000
+              "source": "export default async function main(input) { const text = (value) => typeof value === 'string' ? value : JSON.stringify(value); const goalOf = (value) => { const found = text(value).match(/goal-[0-9a-f]{12}/); return found === null ? 'none' : found[0] }; const out = []; let id = 'none'; try { id = goalOf(await tools.goals.goal_list({})) } catch (error) { out.push('gd-list-refused ' + String(error && error.message)) } try { await tools.goals.goal_update({ goal: id, target: 5 }); out.push('gd-updated') } catch (error) { out.push('gd-update-refused ' + String(error && error.message)) } await tools.goals.goal_measure({ goal: id, value: 5, task: input.child, note: 'After the linked review' }); try { await tools.goals.goal_close({ goal: id, outcome: 'met', note: 'Five a week reached.' }); out.push('gd-closed') } catch (error) { out.push('gd-close-refused ' + String(error && error.message)) } return 'gd-report ' + out.join(' | ') }",
+              "yield_time_ms": 15000,
+              "input": {
+                "child": {
+                  "$binding": "gc-child"
+                }
+              }
             }
           }
         ]
@@ -183,11 +189,88 @@
         {
           "pointer": "/readings/count",
           "expect": {
-            "equals": 2
+            "equals": 3
           }
         }
       ],
       "retain": "/state"
+    },
+    {
+      "id": "gd-linked-reading",
+      "operation": "api.get",
+      "input": {
+        "path": {
+          "$concat": [
+            "/gateway/v1/internal/space-folders/",
+            {
+              "$binding": "gt-notes",
+              "encode": "uri"
+            },
+            "/files/content?path=",
+            "readings/",
+            {
+              "$binding": "gt-index"
+            },
+            "/",
+            {
+              "$binding": "gt-goal"
+            },
+            ".json"
+          ]
+        },
+        "select": "/data"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 3
+          }
+        },
+        {
+          "pointer": "/0/value",
+          "expect": {
+            "equals": 36
+          }
+        },
+        {
+          "pointer": "/1/value",
+          "expect": {
+            "equals": 31
+          }
+        },
+        {
+          "pointer": "/1/by",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/2/value",
+          "expect": {
+            "equals": 5
+          }
+        },
+        {
+          "pointer": "/2/by",
+          "expect": {
+            "equals": {
+              "$binding": "gt-owner"
+            }
+          }
+        },
+        {
+          "pointer": "/2/task",
+          "expect": {
+            "equals": {
+              "$binding": "gc-child"
+            }
+          }
+        }
+      ],
+      "retain": "/2/task"
     },
     {
       "id": "gd-index",

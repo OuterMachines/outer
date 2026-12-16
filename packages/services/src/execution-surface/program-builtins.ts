@@ -1,4 +1,6 @@
 import { SpaceToolSearchInputSchema } from "@outer/gate/contracts/space-resources"
+import { TaskHandlesOverrideSchema } from "@outer/gate/contracts/handles"
+import { StoredToolFileSchema } from "@outer/gate/contracts/task-files"
 import { LlmProgramRequestSchema } from "#services/model/llm"
 import {
   ProgramVolumeDetailsSchema,
@@ -57,6 +59,32 @@ function schema(input: Schema.Top): ToolExecutionJsonSchema {
     ...(Object.keys(doc.definitions).length && { $defs: doc.definitions }),
   }
 }
+const receipt = RunnerJobResultSchema.members[3].fields
+export const completedToolReceipt = schema(
+  Schema.Struct({
+    ok: receipt.ok,
+    receiptId: receipt.receiptId,
+    computerId: receipt.computerId,
+    placeId: receipt.placeId,
+    revision: receipt.revision,
+    state: Schema.Literal("completed"),
+    independent: receipt.independent,
+    resources: receipt.resources,
+    outputs: Schema.Record(Schema.String, receipt.outputs.value),
+  }),
+)
+export const completedToolContent = schema(
+  Schema.Array(
+    Schema.Union([
+      Schema.Struct({
+        type: Schema.Literals(["text", "input_text"]),
+        text: Schema.String,
+      }),
+      StoredToolFileSchema,
+    ]),
+  ),
+)
+
 function aliases(values: string[]) {
   return values.length ? Schema.Literals(values) : Schema.Never
 }
@@ -207,10 +235,16 @@ export function nativeProgramOperations(
   if (available.has("tools.tasks.create")) {
     add(
       "tasks.spawn",
-      "Create an independent child. Use placement auto for capacity-aware distribution, or pin a Place.",
+      "Create an independent child. Use placement auto for capacity-aware distribution, or pin a Place. Use handles.inherit to opt out or handles.detach to exclude specific inherited handles.",
       {
         ...object(
-          { goal: text, placement: { const: "auto" }, place: text, key: text },
+          {
+            goal: text,
+            placement: { const: "auto" },
+            place: text,
+            key: text,
+            handles: schema(Schema.Struct(TaskHandlesOverrideSchema.fields)),
+          },
           ["goal"],
         ),
         not: { required: ["placement", "place"] },

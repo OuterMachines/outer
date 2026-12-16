@@ -241,7 +241,9 @@ function statusFromGates(input: {
     return { status: "running", waitingOn: [] }
   const waitingOn = releasedGates(input.gates)
     .flatMap((gate) =>
-      gate.result === null && !gate.recurring ? [gate.dependency.taskId] : [],
+      gate.result === null && !gate.recurring && !gate.commandChild
+        ? [gate.dependency.taskId]
+        : [],
     )
     .toSorted(compareCanonicalText)
   const latest = latestAttempt(input.attempts)
@@ -353,7 +355,8 @@ function statusWithoutHold(
             .toSorted(compareCanonicalText),
         }
       : { status: "finishing", waitingOn: [] }
-  return derived.status === "waiting" &&
+  if (
+    derived.status === "waiting" &&
     derived.waitingOn.length === 0 &&
     input.task.standing === true &&
     input.task.currentRevision?.attemptId ===
@@ -361,10 +364,22 @@ function statusWithoutHold(
     input.task.currentRevision?.goalRef.revisionId ===
       input.task.goalRef.revisionId &&
     pendingResults(input.gates).length === 0
-    ? input.merging === true
+  )
+    return input.merging === true
       ? { status: "finishing", waitingOn: [] }
       : { status: "up_to_date", waitingOn: [] }
-    : derived
+  if (derived.status === "waiting" && derived.waitingOn.length === 0) {
+    const commandWaitingOn = releasedGates(input.gates)
+      .flatMap((gate) =>
+        gate.result === null && gate.commandChild
+          ? [gate.dependency.taskId]
+          : [],
+      )
+      .toSorted(compareCanonicalText)
+    if (commandWaitingOn.length > 0)
+      return { status: "waiting", waitingOn: commandWaitingOn }
+  }
+  return derived
 }
 
 export function openChildrenAmong(
@@ -623,6 +638,7 @@ function onlyOwnAsksOpen(input: {
   return releasedGates(input.gates).every(
     (gate) =>
       gate.result !== null ||
+      gate.commandChild ||
       input.upstream.get(gate.dependency.taskId)?.askedBy === input.task.taskId,
   )
 }

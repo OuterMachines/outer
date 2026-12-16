@@ -154,9 +154,10 @@ export function makeDeclaredJobOpener(
     readonly reservation: ExecutionSurfaceReservationReceipt
     readonly lifetime: JobLifetime
     readonly directory: string
+    readonly toolEntry?: string
   }) =>
     Effect.gen(function* () {
-      const { request, reservation, directory } = input
+      const { request, reservation, directory, toolEntry } = input
       const { attempt, principal, executor, spaceId, job } = request
       const { resources, offer } = reservation
       const { taskId, attemptId } = attempt.operationRef
@@ -195,6 +196,9 @@ export function makeDeclaredJobOpener(
       )
       if (
         !mode ||
+        (job.workload.kind === "tool"
+          ? mode !== "host" || !toolEntry
+          : toolEntry !== undefined) ||
         profile.place?.placeId !== executor.placeId ||
         profile.profileFingerprint !== offer.profileFingerprint ||
         capabilities.provider.providerFingerprint !== offer.providerFingerprint
@@ -318,6 +322,15 @@ export function makeDeclaredJobOpener(
       }
       const { slotId: _slotId, ...preparation } = slot
       const packs = yield* jobRuntimePacks(request, { ...preparation, taskId })
+      const tool = toolEntry
+        ? yield* Effect.gen(function* () {
+            const runtime = yield* fs.realPath(process.execPath)
+            const entry = path.join(directory, "worker.mjs")
+            yield* fs.copyFile(toolEntry, entry)
+            yield* fs.chmod(entry, 0o400)
+            return { runtime, entry }
+          })
+        : undefined
       const home = path.join(directory, "home")
       const temporary = path.join(directory, "tmp")
       const admission = yield* invocationRuntimeAdmission({
@@ -365,9 +378,16 @@ export function makeDeclaredJobOpener(
       })
       const execution = yield* launch(
         {
-          allowedReadPaths: [directory, ...(packs?.readPaths ?? [])],
+          allowedReadPaths: [
+            directory,
+            ...(packs?.readPaths ?? []),
+            ...(tool ? [tool.runtime] : []),
+          ],
           allowedWritePaths: [cwd, home, temporary],
-          allowedExecutablePaths: packs?.executablePaths ?? [],
+          allowedExecutablePaths: [
+            ...(packs?.executablePaths ?? []),
+            ...(tool ? [tool.runtime] : []),
+          ],
           mcpServerReadPaths: [],
           folderSandbox: {
             ...(jobRenderMinor === undefined ? {} : { jobRenderMinor }),
@@ -436,9 +456,32 @@ export function makeDeclaredJobOpener(
           yield* invalid()
       })
       yield* checkGpu
+      const owner = {
+        taskId,
+        attemptId,
+        placeId: executor.placeId,
+        toolCallId: job.operationId,
+      }
       return {
         receipt,
         delivery: undefined,
+        runTool: tool
+          ? checkGpu.pipe(
+              Effect.andThen(packs?.validate ?? Effect.void),
+              Effect.andThen(
+                startProcess({
+                  argv: [tool.runtime, tool.entry],
+                  cwd,
+                  environment: {
+                    ...environment,
+                    BUN_BE_BUN: "1",
+                    OUTER_DECLARED_TOOL: job.operationId,
+                  },
+                  owner,
+                }),
+              ),
+            )
+          : undefined,
         lookup: (name: string) =>
           packs?.commands.has(name)
             ? packs.validate.pipe(
@@ -456,12 +499,7 @@ export function makeDeclaredJobOpener(
                 ],
                 cwd,
                 environment,
-                owner: {
-                  taskId,
-                  attemptId,
-                  placeId: executor.placeId,
-                  toolCallId: job.operationId,
-                },
+                owner,
               }),
             ),
           ),

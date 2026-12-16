@@ -56,18 +56,7 @@ import {
   asReadOnlySqliteWork,
   withSqliteTransaction,
 } from "#outer/database/sqlite-transaction"
-import {
-  and,
-  asc,
-  count,
-  eq,
-  gt,
-  gte,
-  inArray,
-  lte,
-  notExists,
-  sql,
-} from "drizzle-orm"
+import { and, asc, count, eq, gt, gte, inArray, lte, sql } from "drizzle-orm"
 import { LocalComputerIdentity } from "#outer/computers/local-computer-identity"
 import { OwnOuterUpdater } from "#outer/fleet/own-outer-updater"
 import {
@@ -101,10 +90,17 @@ import {
 } from "#outer/lead/computer-status-object"
 import { restateConnectionsForTerm } from "#outer/lead/term-statements"
 import {
+  displacedLeads,
+  displacedTermsUnread,
+  displacesHeard,
+  type DisplacedTerms,
+} from "#outer/lead/displaced-leads"
+import {
   chooseLead,
   LEAD_UNHEARD_GRACE_MILLIS,
   rankIn,
   surveyLeads,
+  tellDisplaced,
 } from "#outer/lead/lead-finding"
 import type { LeadLink, LeadWatchEvent } from "#outer/lead/lead-connection-dial"
 import { runLeadRecordIntake } from "#outer/lead/lead-record-intake"
@@ -139,6 +135,7 @@ import {
   outerLeadWriteOutbox,
   outerRecords,
   RECORD_PENDING_POSITION,
+  recordReceiptAbsent,
 } from "#outer/lead/records-schema"
 import { outerLeadFeed } from "#outer/lead/lead-schema"
 import { leadOwnerOfId } from "#outer/lead/lead-owner-of-id"
@@ -184,6 +181,11 @@ const PLANNED_RESTATE_AFTER = Duration.seconds(10)
 const PROVISIONAL_LOOKS_EVERY = Duration.millis(1_500)
 const FILL_ENTRIES_BEFORE_TERM = 512
 const RECONNECT_EVERY_MILLIS = 500
+const DISPLACED_TOLD_EVERY_MILLIS = 10_000
+const DISPLACED_IGNORED_EVERY_MILLIS = 60_000
+const DISPLACED_IGNORED_MOST_MILLIS = 600_000
+const DISPLACED_HOLD_LOOKS_EVERY_MILLIS = 5_000
+const DISPLACED_TOLD_REDIRECTS = 3
 
 type Standing = {
   state: LeadConnectionState
@@ -224,6 +226,8 @@ type Standing = {
   handedAt: number
   declinedFrom: string | null
   noLead: boolean
+  displacedBy: string | null
+  displacedHeardAt: number
 }
 
 type LeadReached = "reached" | "no_lead" | "not_yet"
@@ -562,6 +566,8 @@ export const leadConnectionsLayer = Layer.effectContext(
           handedAt: 0,
           declinedFrom: null,
           noLead: false,
+          displacedBy: null,
+          displacedHeardAt: 0,
         }
         standings.set(id, made)
         if (made.state === "leading")
@@ -843,6 +849,88 @@ export const leadConnectionsLayer = Layer.effectContext(
         ),
       ),
       reached: (owner) => waitUntil(owner, isReached, PERSON_REACHES_WITHIN),
+      heardDisplaces: (owner, computer, heard, terms) =>
+        Effect.gen(function* () {
+          const ownerId = leadOwnerId(owner)
+          const paired =
+            owner.kind === "context_identity"
+              ? (yield* pairings.listActivePairedComputers({
+                  personId: owner.contextIdentityId,
+                })).some((pair) => pair.peer.computerId === computer)
+              : false
+          const found = paired
+            ? yield* displacesHeard({
+                replica,
+                owner,
+                caller: computer,
+                heard,
+                terms,
+              })
+            : ({
+                taken: false,
+                code: "displaces_from_unpaired",
+                why: `${computer} is not one of the person's computers paired with this one`,
+              } as const)
+          if (!found.taken) {
+            yield* Effect.logInfo(
+              "A computer said it took the lead from this computer without a hand-off, but this computer does not count it, so it goes on as before.",
+              { code: found.code, owner: ownerId, computer, why: found.why },
+            )
+            return
+          }
+          const standing = yield* standingOf(owner)
+          const now = yield* Clock.currentTimeMillis
+          const renewed =
+            standing.displacedBy === computer &&
+            now - standing.displacedHeardAt < LEAD_UNHEARD_GRACE_MILLIS
+          yield* stand(owner, { displacedBy: computer, displacedHeardAt: now })
+          if (standing.state !== "leading" || standing.movingTo !== null) {
+            if (!renewed)
+              yield* Effect.logInfo(
+                "A computer that took the lead from this computer without a hand-off told it so; this computer does not lead now, and leads on the grace only once that computer has been silent for the grace.",
+                {
+                  code: "lead_displaced_heard",
+                  owner: ownerId,
+                  by: computer,
+                  term: found.term,
+                  at: found.at,
+                },
+              )
+            return
+          }
+          yield* Effect.logInfo(
+            "A computer that took the lead from this computer without a hand-off told it so; this computer stops leading and asks who leads.",
+            {
+              code: "lead_displaced",
+              owner: ownerId,
+              by: computer,
+              term: found.term,
+              at: found.at,
+            },
+          )
+          yield* stand(owner, {
+            state: "undecided",
+            lead: null,
+            link: null,
+            caughtUp: false,
+            surveyedAt: 0,
+            heardAt: now,
+            message: `This computer asks who leads: ${computer} took the lead from it without a hand-off.`,
+          })
+          yield* Queue.offer(yield* ownerWake(owner), undefined)
+        }).pipe(
+          Effect.catch((failed) =>
+            Effect.logWarning(
+              "This computer could not judge a computer's word that it took the lead from it, so it goes on as before.",
+              {
+                code: "displaces_unjudged",
+                owner: leadOwnerId(owner),
+                computer,
+                cause: failed.message,
+              },
+            ),
+          ),
+        ),
       heardHello: (owner, computer, heard, declines) =>
         Effect.gen(function* () {
           const standing = yield* standingOf(owner)
@@ -1477,6 +1565,23 @@ const untakenRows = (
 ) =>
   Effect.gen(function* () {
     const database = yield* SqliteGatewayDatabase
+    const ownerId = leadOwnerId(owner)
+    const revisions = (yield* database.db
+      .select({ revision: outerLeadFeed.revision })
+      .from(outerLeadFeed)
+      .where(
+        and(
+          eq(outerLeadFeed.owner, ownerId),
+          gt(outerLeadFeed.revision, after),
+          lte(outerLeadFeed.revision, through),
+          inArray(outerLeadFeed.kind, ["record", "set_aside"]),
+          recordReceiptAbsent(outerLeadFeed.itemId, outerLeadFeed.revision),
+        ),
+      )
+      .orderBy(asc(outerLeadFeed.revision))
+      .limit(limit)
+      .all()).map((row) => row.revision)
+    if (revisions.length === 0) return []
     return yield* database.db
       .select({
         revision: outerLeadFeed.revision,
@@ -1487,25 +1592,11 @@ const untakenRows = (
       .from(outerLeadFeed)
       .where(
         and(
-          eq(outerLeadFeed.owner, leadOwnerId(owner)),
-          gt(outerLeadFeed.revision, after),
-          lte(outerLeadFeed.revision, through),
-          inArray(outerLeadFeed.kind, ["record", "set_aside"]),
-          notExists(
-            database.db
-              .select({ recordId: outerRecords.recordId })
-              .from(outerRecords)
-              .where(
-                and(
-                  eq(outerRecords.recordId, outerLeadFeed.itemId),
-                  eq(outerRecords.revision, outerLeadFeed.revision),
-                ),
-              ),
-          ),
+          eq(outerLeadFeed.owner, ownerId),
+          inArray(outerLeadFeed.revision, revisions),
         ),
       )
       .orderBy(asc(outerLeadFeed.revision))
-      .limit(limit)
       .all()
   })
 
@@ -2745,12 +2836,153 @@ const paired = (owner: LeadOwner) =>
     Effect.orElseSucceed(() => false),
   )
 
+type DisplacedTold = {
+  readonly at: number
+  readonly every: number
+  readonly answer: string
+}
+
+type DisplacedAnswer = Effect.Success<ReturnType<typeof tellDisplaced>>
+
+const tellDisplacedLeads = (input: {
+  readonly owner: LeadOwner
+  readonly self: string
+  readonly computers: ReadonlyArray<string>
+  readonly served: ReadonlySet<string>
+  readonly toldAt: Map<string, DisplacedTold>
+  readonly now: number
+}) =>
+  Effect.gen(function* () {
+    for (const computer of input.toldAt.keys())
+      if (!input.computers.includes(computer)) input.toldAt.delete(computer)
+    const due = input.computers.filter((computer) => {
+      const told = input.toldAt.get(computer)
+      return told === undefined || input.now - told.at >= told.every
+    })
+    if (due.length === 0) return
+    const replica = yield* LeadReplica
+    const heard = yield* replica.held(input.owner)
+    const terms = (yield* replica.terms(input.owner)).filter(
+      (term) =>
+        heard.term === null ||
+        term.term < heard.term.term ||
+        (term.term === heard.term.term && term.lead !== heard.term.lead),
+    )
+    yield* Effect.forEach(
+      due,
+      (computer) =>
+        Effect.gen(function* () {
+          const told = new Set([input.self])
+          const answers: Array<DisplacedAnswer> = []
+          let next: string | null = computer
+          while (
+            next !== null &&
+            !told.has(next) &&
+            answers.length <= DISPLACED_TOLD_REDIRECTS
+          ) {
+            told.add(next)
+            const answer: DisplacedAnswer = yield* tellDisplaced({
+              owner: input.owner,
+              self: input.self,
+              computer: next,
+              heard,
+              terms,
+            })
+            answers.push(answer)
+            next =
+              answer.kind === "follows" &&
+              answer.follows !== null &&
+              !input.served.has(answer.follows)
+                ? answer.follows
+                : null
+          }
+          const answer = answers[0]
+          if (answer === undefined) return
+          const before = input.toldAt.get(computer)
+          const every =
+            answer.kind !== "leads"
+              ? DISPLACED_TOLD_EVERY_MILLIS
+              : before?.answer === "leads"
+                ? Math.min(before.every * 2, DISPLACED_IGNORED_MOST_MILLIS)
+                : DISPLACED_IGNORED_EVERY_MILLIS
+          input.toldAt.set(computer, {
+            at: input.now,
+            every,
+            answer: answer.kind,
+          })
+          if (before?.answer !== answer.kind)
+            yield* Effect.logInfo(
+              answer.kind === "leads"
+                ? "This computer leads in a standing term that took the lead from a computer without a hand-off and told it so, but that computer goes on leading, so this computer tells it less often."
+                : "This computer leads in a standing term that took the lead from a computer without a hand-off and told it so, and the lead that computer follows too.",
+              {
+                code: "lead_told_displaced",
+                owner: leadOwnerId(input.owner),
+                computer,
+                answer: answer.kind,
+                told: [...told].filter((one) => one !== input.self),
+                nextInMs: every,
+              },
+            )
+        }),
+      { concurrency: "unbounded", discard: true },
+    )
+  }).pipe(
+    Effect.catch((failed) =>
+      Effect.logWarning(
+        "This computer could not tell the computers it took the lead from without a hand-off; it tells them in a later round.",
+        {
+          code: "lead_displaced_untold",
+          owner: leadOwnerId(input.owner),
+          cause: failed.message,
+        },
+      ),
+    ),
+  )
+
+const displacedHoldOf = (input: {
+  readonly owner: LeadOwner
+  readonly standing: Standing
+  readonly paired: ReadonlyArray<string>
+  readonly now: number
+}) =>
+  Effect.gen(function* () {
+    const by = input.standing.displacedBy
+    if (by === null) return null
+    const heardAt = input.standing.displacedHeardAt
+    const kept = input.paired.includes(by)
+    if (kept && input.now - heardAt < LEAD_UNHEARD_GRACE_MILLIS)
+      return { by, heardAt }
+    const connections = yield* LeadConnections
+    const live = yield* connections.standingOf(input.owner)
+    if (live.displacedBy !== by || live.displacedHeardAt !== heardAt)
+      return null
+    yield* connections.stand(input.owner, {
+      displacedBy: null,
+      displacedHeardAt: 0,
+    })
+    yield* Effect.logInfo(
+      kept
+        ? "The computer that took the lead from this computer without a hand-off has been silent for the grace, so this computer may lead again on the usual rules."
+        : "The computer that took the lead from this computer without a hand-off is no longer one of the person's computers, so this computer may lead again on the usual rules.",
+      {
+        code: kept ? "displaced_hold_lapsed" : "displaced_hold_dropped",
+        owner: leadOwnerId(input.owner),
+        by,
+        heardAt: new Date(heardAt).toISOString(),
+      },
+    )
+    return null
+  })
+
 const roundOf = (input: {
   readonly owner: LeadOwner
   readonly self: string
   readonly paired: ReadonlyArray<string>
   readonly lookAtStore: Effect.Effect<StoreLook>
   readonly lookedUpAt: Map<string, number>
+  readonly displacedTerms: DisplacedTerms
+  readonly toldAt: Map<string, DisplacedTold>
 }) =>
   Effect.gen(function* () {
     const { owner, self } = input
@@ -2795,9 +3027,16 @@ const roundOf = (input: {
     const expecting =
       standing.expect !== null &&
       roundStartedAt - standing.expectSince < EXPECT_WITHIN
+    const displacedHold = yield* displacedHoldOf({
+      owner,
+      standing,
+      paired: input.paired,
+      now: roundStartedAt,
+    })
     if (
       !leading &&
       (standing.personWaits || manualTakeOver) &&
+      (manualTakeOver || displacedHold === null) &&
       (!waitForLead || manualTakeOver) &&
       !expecting &&
       !standing.surveyFoundLead &&
@@ -2852,6 +3091,24 @@ const roundOf = (input: {
     const served = onlyAbove
       ? new Set((yield* connections.present(owner)).map((one) => one.computer))
       : new Set<string>()
+    if (onlyAbove)
+      yield* tellDisplacedLeads({
+        owner,
+        self,
+        computers: yield* displacedLeads({
+          database: yield* SqliteGatewayDatabase,
+          owner,
+          self,
+          computers: everyone.filter(
+            (computer) =>
+              !served.has(computer) && rankIn(order, computer) > selfRank,
+          ),
+          read: input.displacedTerms,
+        }),
+        served,
+        toldAt: input.toldAt,
+        now: roundStartedAt,
+      })
     const above = onlyAbove
       ? everyone.filter(
           (computer) =>
@@ -3041,6 +3298,11 @@ const roundOf = (input: {
       return yield* storeHoldsFollowing(owner, stuckLook.value)
     }
     if (choice.kind === "follow") {
+      if (standing.displacedBy === choice.reached.computer)
+        yield* connections.stand(owner, {
+          displacedBy: null,
+          displacedHeardAt: 0,
+        })
       const link = choice.reached.link
       const shared = yield* sharedWithLead(owner, link)
       const tail =
@@ -3121,6 +3383,29 @@ const roundOf = (input: {
     const reasons = reached.flatMap((one) =>
       one.kind === "leads" ? [] : [one.why],
     )
+    if (
+      choice.kind === "lead" &&
+      displacedHold !== null &&
+      !manualTakeOverNow &&
+      handedTo !== self
+    ) {
+      yield* connections.stand(owner, {
+        state: "away",
+        link: null,
+        caughtUp: false,
+        noLead: true,
+        incompatible: false,
+        autoTakeOverAt: null,
+        message: `No lead is in reach: ${displacedHold.by} took the lead from this computer without a hand-off and told it so ${Math.round((now - displacedHold.heardAt) / 1000)} s ago, and this computer does not reach it, so it leads no term of its own until ${displacedHold.by} has been silent for ${LEAD_UNHEARD_GRACE_MILLIS / 1000} s.`,
+      })
+      return {
+        kind: "waiting",
+        until: Math.min(
+          now + DISPLACED_HOLD_LOOKS_EVERY_MILLIS,
+          displacedHold.heardAt + LEAD_UNHEARD_GRACE_MILLIS,
+        ),
+      } satisfies Round
+    }
     if (choice.kind === "wait") {
       yield* connections.stand(owner, {
         state: "away",
@@ -3221,6 +3506,8 @@ const runOwner = (owner: LeadOwner, self: string) =>
         ),
     )
     const lookedUpAt = new Map<string, number>()
+    const displacedTerms = displacedTermsUnread()
+    const toldAt = new Map<string, DisplacedTold>()
     yield* Effect.forkChild(
       keepRunning("store watch", owner, watchStore(owner, lookAtStore)),
     )
@@ -3312,6 +3599,8 @@ const runOwner = (owner: LeadOwner, self: string) =>
           paired: paired.value,
           lookAtStore,
           lookedUpAt,
+          displacedTerms,
+          toldAt,
         }),
       ).pipe(
         Effect.catchCause((cause) =>

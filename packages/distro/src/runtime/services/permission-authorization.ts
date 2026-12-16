@@ -11,6 +11,7 @@ import {
 } from "#outer/execution-host/task-place"
 import { reviewedPlaceOf } from "#outer/execution-host/reviewed-place"
 import { latestOwnAttempt } from "#outer/task/core/progress"
+import { parentTaskIdOf } from "#outer/task/core/task-parent"
 import {
   type TemporaryScratchScope,
   askedCommandsText,
@@ -27,9 +28,12 @@ import {
 import { personRef } from "@outer/gate/contracts/context-identity"
 import { placeCannot } from "@outer/gate/contracts/space-places"
 import {
+  approvedBashByReviewerInTaskTree,
   reviewablePayload,
   reviewedRequestOf,
 } from "#outer/task/core/request-review"
+import { sha256Hex } from "#outer/crypto/hash"
+import { makeKeyedPermits } from "#outer/fleet/keyed-permits"
 import { RequestTaskService } from "#outer/task/core/request-task"
 import {
   spacePlacePermission,
@@ -118,6 +122,7 @@ import * as Crypto from "@outer/utils/crypto"
 const UnknownRecordSchema = GatewayRecordSchema
 const isGatewayRecord = Schema.is(GatewayRecordSchema)
 const isString = Schema.is(Schema.String)
+const bashReviewPermits = makeKeyedPermits()
 
 export const OuterPermissionAuthorizeInputSchema = Schema.Struct({
   personId: Schema.String,
@@ -981,6 +986,14 @@ export function authorizeOuterPermission(input: {
   readonly review?: OuterPermissionReview
   readonly scratch?: TemporaryScratchScope
   readonly asksAlways?: boolean
+  readonly onApproved?: (grant: {
+    readonly requestTaskId: string
+    readonly optionId:
+      | "approve"
+      | "approve_task"
+      | "approve_remember"
+      | "approve_script"
+  }) => void
 }) {
   return Effect.gen(function* () {
     const request = yield* Schema.decodeUnknownEffect(
@@ -1149,8 +1162,17 @@ export function authorizeOuterPermission(input: {
         taskId,
         attemptId: attempt.attemptId,
         placeId: place.placeId,
+        computerId: computer,
+        spaceId: task.identity.spaceId,
+        rootId: task.rootRef.taskId,
+        personId: task.identity.personId,
+        parentTaskId: task.place?.parentWorkspace ?? parentTaskIdOf(task),
+        declarationKey:
+          stringField(task.origin.metadata, "taskLabel") ??
+          task.declaration?.key,
         permission,
         patterns,
+        onTaken: (held) => input.onApproved?.(held),
       }))
     )
       return allowCommand()
@@ -1161,6 +1183,10 @@ export function authorizeOuterPermission(input: {
         database: yield* SqliteGatewayDatabase,
         taskId,
         placeId: place.placeId,
+        computerId: computer,
+        spaceId: task.identity.spaceId,
+        rootId: task.rootRef.taskId,
+        personId: task.identity.personId,
         permission,
         patterns,
       }))
@@ -1277,7 +1303,11 @@ export function authorizeOuterPermission(input: {
         return foreignWidenings({ widened, actor: author }).length === 0
       })
     const shellPrefixes = shell
-      ? yield* rememberCommandPrefixes({ commands: patterns, settings })
+      ? yield* rememberCommandPrefixes(
+          input.scratch === undefined
+            ? { commands: patterns, settings }
+            : { commands: patterns, settings, scratch: input.scratch },
+        )
       : []
     const proposedRules =
       spaceRules === null ? null : remembered(spaceRules, shellPrefixes)
@@ -1311,6 +1341,7 @@ export function authorizeOuterPermission(input: {
     }
     const optionResolution: GatewayRecord = { approve: { outcome: "grant" } }
     delete payloadMetadata.scriptGrant
+    delete payloadMetadata.bashApprovalScope
     if (scriptGrant) {
       payloadMetadata.scriptGrant = scriptGrant
       optionResolution.approve_script = { outcome: "grant" }
@@ -1459,112 +1490,175 @@ export function authorizeOuterPermission(input: {
         return allowCommand()
       }
     }
-    const asked = yield* (yield* TaskInteractionService).request({
-      review: reviewed,
-      requester: source,
-      interaction: {
-        id: requestId,
-        personId: request.personId,
-        kind: "permission",
-        status: "pending",
-        response: null,
-        createdAt,
-        updatedAt: createdAt,
-        payload,
-      },
-      authorityContext: {
-        permission,
-        patterns,
-        ...(request.scope === undefined ? {} : { scope: request.scope }),
-      },
-      syncEvent: createRuntimeEvent({
-        personId: request.personId,
-        type: "runtime.interaction.asked",
-        source,
-        requestId,
-        spaceId: task.identity.spaceId,
-        properties: {
-          requestId,
+    const reusableBashKeys =
+      reviewed &&
+      shell &&
+      !outside &&
+      !fullReview &&
+      !input.asksAlways &&
+      commandDecision !== null &&
+      commandDecision.reusableKeys !== null &&
+      commandDecision.reusableKeys.length > 0
+        ? commandDecision.reusableKeys
+        : null
+    const bashReuse =
+      reusableBashKeys === null
+        ? undefined
+        : {
+            spaceId,
+            rootId: task.rootRef.taskId,
+            personId: request.personId,
+            placeId: place.placeId,
+            computerId: computer,
+            rulesDigest: yield* sha256Hex([
+              canonicalJson(settings.commandRules),
+            ]),
+            keys: reusableBashKeys,
+            reviewerPluginId:
+              spaceRules?.policies.executionDefaults?.permissionReviewer,
+          }
+    if (
+      bashReuse !== undefined &&
+      (yield* approvedBashByReviewerInTaskTree(bashReuse))
+    )
+      return allowCommand()
+    const askAndAwait = Effect.gen(function* () {
+      const asked = yield* (yield* TaskInteractionService).request({
+        review: reviewed,
+        requester: source,
+        interaction: {
+          id: requestId,
+          personId: request.personId,
           kind: "permission",
-          taskId,
-          attemptId,
+          status: "pending",
+          response: null,
+          createdAt,
+          updatedAt: createdAt,
+          payload,
+        },
+        authorityContext: {
           permission,
           patterns,
+          ...(request.scope === undefined ? {} : { scope: request.scope }),
         },
-      }),
-    })
-    const answered = yield* (yield* RequestTaskService)
-      .awaitAnswer({
-        requestTaskId: asked.requestTaskId,
-        ...(timeoutMs === undefined ? {} : { timeoutMs }),
-      })
-      .pipe(
-        Effect.map(Option.some),
-        Effect.catchIf(
-          (cause) => cause.expired,
-          () => Effect.succeedNone,
-        ),
-      )
-    if (Option.isNone(answered))
-      return permissionDenied(
-        `Nobody answered the request to approve this call within ${requestWaitSpan(Date.parse(requestExpiresAt({ payload, createdAt })) - now)}, so it did not run.`,
-      )
-    const answer = answered.value
-    if (Option.isSome(reused))
-      yield* recordAnsweredCall({
-        ...reused.value,
-        reviewTaskId: answer.reviewTaskId,
-      })
-    const selection = yield* Schema.decodeUnknownEffect(
-      PermissionSelectionSchema,
-    )(answer.response, { onExcessProperty: "error" })
-    if (selection.optionId === "deny" || selection.optionId === "reject")
-      return permissionDenied(
-        selection.message ?? "The person denied this request.",
-      )
-    if (selection.optionId === "approve_script") {
-      if (
-        !commandScope ||
-        !scriptGrant ||
-        answer.answeredBy !== "person" ||
-        (yield* programCommandGrant(commandScope))?.scope !==
-          scriptGrant.scope ||
-        !(yield* approvedForProgram(commandScope, scriptGrant))
-      )
-        return permissionDenied(
-          "The program, permission or its limits changed. Ask again before running this command.",
-        )
-    }
-    if (
-      selection.optionId === "approve_remember" &&
-      answer.answeredBy === "person" &&
-      commandPrefixes.length > 0
-    ) {
-      const latest = yield* currentRules
-      const rules = latest === null ? null : remembered(latest, commandPrefixes)
-      if (rules !== null) {
-        const committed = yield* (yield* SpaceRulesService).commit({
+        syncEvent: createRuntimeEvent({
           personId: request.personId,
-          spaceId,
-          rules,
-          author: { kind: "person" },
-          operationId: `remember:${requestId}`,
+          type: "runtime.interaction.asked",
+          source,
+          requestId,
+          spaceId: task.identity.spaceId,
+          properties: {
+            requestId,
+            kind: "permission",
+            taskId,
+            attemptId,
+            permission,
+            patterns,
+          },
+        }),
+      })
+      const answered = yield* (yield* RequestTaskService)
+        .awaitAnswer({
+          requestTaskId: asked.requestTaskId,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
         })
+        .pipe(
+          Effect.map(Option.some),
+          Effect.catchIf(
+            (cause) => cause.expired,
+            () => Effect.succeedNone,
+          ),
+        )
+      if (Option.isNone(answered))
+        return permissionDenied(
+          `Nobody answered the request to approve this call within ${requestWaitSpan(Date.parse(requestExpiresAt({ payload, createdAt })) - now)}, so it did not run.`,
+        )
+      const answer = answered.value
+      if (Option.isSome(reused))
+        yield* recordAnsweredCall({
+          ...reused.value,
+          reviewTaskId: answer.reviewTaskId,
+        })
+      const selection = yield* Schema.decodeUnknownEffect(
+        PermissionSelectionSchema,
+      )(answer.response, { onExcessProperty: "error" })
+      if (selection.optionId === "deny" || selection.optionId === "reject")
+        return permissionDenied(
+          selection.message ?? "The person denied this request.",
+        )
+      if (selection.optionId === "approve_script") {
         if (
-          !committed.applied &&
-          committed.diagnostics.some(
-            (diagnostic) => diagnostic.severity === "error",
-          )
+          !commandScope ||
+          !scriptGrant ||
+          answer.answeredBy !== "person" ||
+          (yield* programCommandGrant(commandScope))?.scope !==
+            scriptGrant.scope ||
+          !(yield* approvedForProgram(commandScope, scriptGrant))
         )
           return permissionDenied(
-            `The remembered command rule could not be added to the Space's permissions: ${committed.diagnostics
-              .filter((diagnostic) => diagnostic.severity === "error")
-              .map((diagnostic) => diagnostic.message)
-              .join(" ")}`,
+            "The program, permission or its limits changed. Ask again before running this command.",
           )
       }
+      if (
+        selection.optionId === "approve_remember" &&
+        answer.answeredBy === "person" &&
+        commandPrefixes.length > 0
+      ) {
+        const latest = yield* currentRules
+        const rules =
+          latest === null ? null : remembered(latest, commandPrefixes)
+        if (rules !== null) {
+          const committed = yield* (yield* SpaceRulesService).commit({
+            personId: request.personId,
+            spaceId,
+            rules,
+            author: { kind: "person" },
+            operationId: `remember:${requestId}`,
+          })
+          if (
+            !committed.applied &&
+            committed.diagnostics.some(
+              (diagnostic) => diagnostic.severity === "error",
+            )
+          )
+            return permissionDenied(
+              `The remembered command rule could not be added to the Space's permissions: ${committed.diagnostics
+                .filter((diagnostic) => diagnostic.severity === "error")
+                .map((diagnostic) => diagnostic.message)
+                .join(" ")}`,
+            )
+        }
+      }
+      input.onApproved?.({
+        requestTaskId: asked.requestTaskId,
+        optionId: selection.optionId,
+      })
+      return allowCommand()
+    })
+    if (bashReuse !== undefined) {
+      const lockKey = canonicalJson([
+        bashReuse.spaceId,
+        bashReuse.rootId,
+        bashReuse.personId,
+        bashReuse.placeId,
+        bashReuse.computerId,
+        bashReuse.rulesDigest,
+        bashReuse.keys,
+      ])
+      return yield* bashReviewPermits.withPermit(
+        lockKey,
+        Effect.gen(function* () {
+          if (yield* approvedBashByReviewerInTaskTree(bashReuse))
+            return allowCommand()
+          payloadMetadata.bashApprovalScope = {
+            keys: bashReuse.keys,
+            rulesDigest: bashReuse.rulesDigest,
+          }
+          return yield* askAndAwait
+        }),
+      )
     }
-    return allowCommand()
+    return yield* askAndAwait
   }).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("Place authorization failed.", {

@@ -641,6 +641,7 @@ export const PlacesChannelCallNameSchema = Schema.Literals([
   "declared-job-result.request",
   "task-job-cancel.request",
   "declared-job-capacity.request",
+  "gateway-handle.request",
   "agent-child.request",
   "declared-job.request",
   "folder-mirror.request",
@@ -652,6 +653,8 @@ export const PlacesChannelCallNameSchema = Schema.Literals([
   "resource-file-piece.request",
   "resource-file.request",
   "resource-bindings.request",
+  "tool-job.request",
+  "tool-folder-stage.request",
 ])
 export type PlacesChannelCallName = Schema.Schema.Type<
   typeof PlacesChannelCallNameSchema

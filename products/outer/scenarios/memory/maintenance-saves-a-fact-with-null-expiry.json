@@ -1,0 +1,322 @@
+{
+  "id": "maintenance-saves-a-fact-with-null-expiry",
+  "lane": "L1",
+  "budgetMs": 30000,
+  "freshEnvironment": true,
+  "prerequisites": [
+    "The harness's configure unit has completed in this environment"
+  ],
+  "artifacts": {
+    "suite": "memory",
+    "shows": "The declared Memory Task applies a maintenance plan whose second note carries expiresAt null, as the model copies it from the supplied notes' facts, beside a dated note, and a later Task finds both through search_memory"
+  },
+  "requires": ["space", "harness"],
+  "steps": [
+    {
+      "id": "mn-seed",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mn-seed",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mn-seed",
+                "goal": {
+                  "statement": "Seed a source for Memory maintenance with a null expiry [mn-seed]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { return 'seeded'; }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-seed-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mn-seed"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-memory-task",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.list",
+          "input": {
+            "query": {
+              "spaceSlug": "scenarios"
+            }
+          },
+          "select": "/data/task",
+          "filter": {
+            "pointer": "/declaration/plugin",
+            "equals": "memory"
+          }
+        },
+        "pointer": "/0/taskId",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 15000
+      },
+      "retain": "/0/taskId",
+      "assert": [
+        {
+          "pointer": "/0/taskId",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-trigger",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.turn",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mn-memory-task"
+            }
+          },
+          "body": {
+            "text": "Run memory maintenance now.",
+            "key": "mn-run-1"
+          }
+        },
+        "select": "/ok"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-llm",
+      "operation": "wait",
+      "input": {
+        "kind": "model",
+        "taskId": {
+          "$binding": "mn-memory-task"
+        },
+        "match": {
+          "messageIncludes": ["Maintain this Space memory", "[mn-seed]"]
+        },
+        "timeoutMs": 30000
+      },
+      "retain": "/0/requestId",
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "length": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-answer",
+      "operation": "model.respond",
+      "input": {
+        "requestId": {
+          "$binding": "mn-llm"
+        },
+        "actions": [
+          {
+            "say": {
+              "$concat": [
+                "{\"notes\":[{\"note\":{\"id\":\"maintained-dated-fact\",\"kind\":\"preference\",\"aliases\":[],\"links\":[],\"text\":\"Maintained dated fact until 2099\",\"expiresAt\":\"2099-01-01T00:00:00.000Z\"},\"sources\":[\"",
+                {
+                  "$binding": "mn-seed"
+                },
+                "@0\"]},{\"note\":{\"id\":\"maintained-undated-fact\",\"kind\":\"preference\",\"aliases\":[],\"links\":[],\"text\":\"Maintained undated fact with null expiry\",\"expiresAt\":null},\"sources\":[\"",
+                {
+                  "$binding": "mn-seed"
+                },
+                "@0\"]}],\"workflows\":[],\"consumed\":[\"",
+                {
+                  "$binding": "mn-seed"
+                },
+                "@0\"]}"
+              ]
+            }
+          }
+        ]
+      },
+      "assert": [
+        {
+          "pointer": "/responded",
+          "expect": {
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-attempt-done",
+      "operation": "wait",
+      "input": {
+        "kind": "api",
+        "query": {
+          "operationId": "task.get",
+          "input": {
+            "path": {
+              "taskId": {
+                "$binding": "mn-memory-task"
+              }
+            }
+          },
+          "select": "/data/task/attempts/0/settlement/terminalOutcome"
+        },
+        "pointer": "/kind",
+        "expect": {
+          "present": true
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/kind",
+          "expect": {
+            "equals": "succeeded"
+          }
+        },
+        {
+          "pointer": "/summary",
+          "expect": {
+            "equals": "Memory updated."
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-verify",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.create",
+        "input": {
+          "body": {
+            "key": "mn-verify",
+            "space": {
+              "$binding": "space"
+            },
+            "roots": true,
+            "trees": [
+              {
+                "key": "mn-verify",
+                "goal": {
+                  "statement": "Read both maintained facts from Memory [mn-verify]",
+                  "details": null
+                },
+                "executor": {
+                  "kind": "program",
+                  "language": "code_mode",
+                  "source": "export default async function main() { const dated = await tools.memory.search_memory({ query: 'Maintained dated fact' }); const undated = await tools.memory.search_memory({ query: 'Maintained undated fact' }); return JSON.stringify({ dated, undated }); }"
+                },
+                "place": "local-computer-sandboxed"
+              }
+            ]
+          }
+        },
+        "select": "/data/created/0/taskId"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "present": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-verify-done",
+      "operation": "wait",
+      "input": {
+        "kind": "task",
+        "taskId": {
+          "$binding": "mn-verify"
+        },
+        "timeoutMs": 30000
+      },
+      "assert": [
+        {
+          "pointer": "/task/outcome",
+          "expect": {
+            "equals": "succeeded"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mn-verify-result",
+      "operation": "api.invoke",
+      "input": {
+        "operationId": "task.get",
+        "input": {
+          "path": {
+            "taskId": {
+              "$binding": "mn-verify"
+            }
+          }
+        },
+        "select": "/data/task/settlement/terminalOutcome/summary"
+      },
+      "assert": [
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "maintained-dated-fact"
+          }
+        },
+        {
+          "pointer": "",
+          "expect": {
+            "contains": "maintained-undated-fact"
+          }
+        }
+      ]
+    }
+  ]
+}

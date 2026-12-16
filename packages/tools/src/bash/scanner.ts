@@ -516,6 +516,7 @@ function literalCommandsOf(tree: Tree): ReadonlyArray<ShellCommandWords> {
 }
 
 export interface ShellCommandPart {
+  readonly startIndex: number
   readonly text: string
   readonly words: ReadonlyArray<string | null>
   readonly input: ShellCommandInput
@@ -681,7 +682,12 @@ function commandPart(node: Node): ShellCommandPart | null {
   }
   return words.length === 0
     ? null
-    : { text: node.text.trim(), words, input: commandInput(node) }
+    : {
+        startIndex: node.startIndex,
+        text: node.text.trim(),
+        words,
+        input: commandInput(node),
+      }
 }
 
 function redirectInput(redirect: Node): ShellCommandInput | undefined {
@@ -879,6 +885,25 @@ async function loadBashParser(): Promise<Parser> {
   return parser
 }
 
+export const SHELL_PID_PLACEHOLDER = "\u0001"
+export const SHELL_SCRATCH_PLACEHOLDER = "\u0002"
+
+export type ShellWordOrigin = "literal" | "scratch" | "home"
+
+export interface ShellExpandedWord {
+  readonly value: string
+  readonly origin: ShellWordOrigin
+}
+
+export interface ShellCommandInvocation {
+  readonly startIndex: number
+  readonly text: string
+  readonly cwd: string | null
+  readonly words: ReadonlyArray<ShellExpandedWord | null>
+  readonly rmWords: ReadonlyArray<string | null>
+  readonly reuseWords: ReadonlyArray<string | null>
+}
+
 export interface ShellRmInvocation {
   readonly startIndex: number
   readonly text: string
@@ -888,12 +913,16 @@ export interface ShellRmInvocation {
 
 export interface ShellRmInspection {
   readonly disallowedEnvMutation: boolean
+  readonly hasSymlinkCommand: boolean
+  readonly written: ReadonlyArray<string>
   readonly invocations: ReadonlyArray<ShellRmInvocation>
+  readonly commands: ReadonlyArray<ShellCommandInvocation>
 }
 
 const PROTECTED_SCRATCH_VARIABLES = new Set([
   "TMPDIR",
   "OUTER_TASK_TEMPORARY",
+  "OUTER_TASK_TEMPORARY_TARGET",
   "TMP",
   "TEMP",
   "HOME",
@@ -995,100 +1024,257 @@ function isProtectedVarAssignment(node: Node): boolean {
   return false
 }
 
-function expandScratchWord(
-  node: Node,
-  envValues: ReadonlyMap<string, string>,
-  unquotedSplitUnsafe = false,
-): string | null {
-  if (node.type === "word" || node.type === "number") {
-    if (
-      node.namedChildCount > 0 ||
-      node.text.startsWith("=") ||
-      /[{}*?[\]\\~^$`]/u.test(node.text)
-    )
-      return null
-    return node.text
-  }
-  if (node.type === "raw_string")
-    return node.text.startsWith("'") && node.text.endsWith("'")
-      ? node.text.slice(1, -1)
-      : null
+type TrackedUserVar = {
+  readonly expanded: ShellExpandedWord | null
+  readonly rmValue: string | null
+  readonly reuseValue: string | null
+}
+
+type WordExpansionMode =
+  | {
+      readonly kind: "command"
+      readonly scratchEnv: ReadonlyMap<string, string>
+      readonly userVars: ReadonlyMap<string, TrackedUserVar>
+      readonly home: string | undefined
+      readonly unquotedSplitUnsafe: boolean
+    }
+  | {
+      readonly kind: "rm"
+      readonly scratchEnv: ReadonlyMap<string, string>
+      readonly userVars: ReadonlyMap<string, TrackedUserVar>
+      readonly unquotedSplitUnsafe: boolean
+    }
+  | {
+      readonly kind: "reuse"
+      readonly scratchEnv: ReadonlyMap<string, string>
+      readonly userVars: ReadonlyMap<string, TrackedUserVar>
+      readonly unquotedSplitUnsafe: boolean
+    }
+
+function combineWordOrigins(
+  left: ShellWordOrigin,
+  right: ShellWordOrigin,
+): ShellWordOrigin {
+  if (left === "home" || right === "home") return "home"
+  if (left === "scratch" || right === "scratch") return "scratch"
+  return "literal"
+}
+
+function hasForbiddenSentinel(value: string) {
+  return (
+    value.includes("\0") ||
+    value.includes(SHELL_PID_PLACEHOLDER) ||
+    value.includes(SHELL_SCRATCH_PLACEHOLDER)
+  )
+}
+
+function isPidExpansionNode(node: Node) {
   if (node.type === "simple_expansion") {
-    if (unquotedSplitUnsafe) return null
+    const child = node.firstNamedChild
+    return (
+      node.text === "$$" &&
+      child?.type === "special_variable_name" &&
+      child.text === "$"
+    )
+  }
+  if (node.type === "expansion" && node.namedChildCount === 1) {
+    const child = node.firstNamedChild
+    return (
+      node.text === "${$}" &&
+      child?.type === "special_variable_name" &&
+      child.text === "$"
+    )
+  }
+  return false
+}
+
+function plainVariableNameOf(node: Node): string | null {
+  if (node.type === "simple_expansion") {
     const variable = node.firstNamedChild
-    if (variable?.type !== "variable_name") return null
-    const value = envValues.get(variable.text)
-    return value !== undefined && !/[\s\0*?[\]\\]/u.test(value) ? value : null
+    return variable?.type === "variable_name" &&
+      node.text === `$${variable.text}`
+      ? variable.text
+      : null
   }
-  if (node.type === "expansion") {
-    if (unquotedSplitUnsafe) return null
-    if (node.namedChildCount !== 1) return null
+  if (node.type === "expansion" && node.namedChildCount === 1) {
     const variable = node.firstNamedChild
-    if (variable?.type !== "variable_name") return null
-    const value = envValues.get(variable.text)
-    return value !== undefined && !/[\s\0*?[\]\\]/u.test(value) ? value : null
-  }
-  if (node.type === "string") {
-    if (!node.text.startsWith('"') || !node.text.endsWith('"')) return null
-    let result = ""
-    for (const part of node.namedChildren) {
-      if (part === null) return null
-      if (part.type === "string_content") {
-        if (/\\[$`"\\\n]|[$`]/u.test(part.text)) return null
-        result += part.text
-        continue
-      }
-      if (part.type === "simple_expansion" || part.type === "expansion") {
-        const variable = part.firstNamedChild
-        if (
-          variable?.type !== "variable_name" ||
-          (part.type === "expansion" && part.namedChildCount !== 1)
-        )
-          return null
-        const value = envValues.get(variable.text)
-        if (value === undefined || value.includes("\0")) return null
-        result += value
-        continue
-      }
-      return null
-    }
-    return result
-  }
-  if (node.type === "concatenation") {
-    let result = ""
-    for (const part of node.namedChildren) {
-      const expanded =
-        part === null
-          ? null
-          : expandScratchWord(part, envValues, unquotedSplitUnsafe)
-      if (expanded === null) return null
-      result += expanded
-    }
-    if (result.length === 0 || result.startsWith("~")) return null
-    return result
+    return variable?.type === "variable_name" &&
+      node.text === `\${${variable.text}}`
+      ? variable.text
+      : null
   }
   return null
 }
 
-function commandExpandedWords(
+function lookupVariable(
+  name: string,
+  mode: WordExpansionMode,
+  quoted: boolean,
+): ShellExpandedWord | null {
+  if (mode.kind === "command") {
+    if (name === "HOME") {
+      if (mode.home === undefined || hasForbiddenSentinel(mode.home))
+        return null
+      if (!quoted && /[\s*?[\]\\]/u.test(mode.home)) return null
+      return { value: mode.home, origin: "home" }
+    }
+    const user = mode.userVars.get(name)?.expanded
+    if (user !== undefined && user !== null) {
+      if (hasForbiddenSentinel(user.value)) return null
+      if (!quoted && /[\s*?[\]\\]/u.test(user.value)) return null
+      return user
+    }
+    const scratch = mode.scratchEnv.get(name)
+    if (scratch === undefined || hasForbiddenSentinel(scratch)) return null
+    if (!quoted && /[\s*?[\]\\]/u.test(scratch)) return null
+    return { value: scratch, origin: "scratch" }
+  }
+  if (mode.kind === "rm") {
+    const user = mode.userVars.get(name)?.rmValue
+    if (user !== undefined && user !== null) {
+      if (user.includes("\0") || user.includes(SHELL_SCRATCH_PLACEHOLDER))
+        return null
+      if (!quoted && /[\s*?[\]\\]/u.test(user)) return null
+      return { value: user, origin: "scratch" }
+    }
+    const scratch = mode.scratchEnv.get(name)
+    if (scratch === undefined || hasForbiddenSentinel(scratch)) return null
+    if (!quoted && /[\s*?[\]\\]/u.test(scratch)) return null
+    return { value: scratch, origin: "scratch" }
+  }
+  if (name === "HOME") return { value: "~", origin: "home" }
+  const user = mode.userVars.get(name)?.reuseValue
+  if (user !== undefined && user !== null) {
+    if (user.includes("\0")) return null
+    if (!quoted && /[\s*?[\]\\]/u.test(user)) return null
+    return { value: user, origin: "scratch" }
+  }
+  const scratch = mode.scratchEnv.get(name)
+  if (scratch === undefined || hasForbiddenSentinel(scratch)) return null
+  if (!quoted && /[\s*?[\]\\]/u.test(scratch)) return null
+  return { value: SHELL_SCRATCH_PLACEHOLDER, origin: "scratch" }
+}
+
+function expandLeadingTildeWord(
+  text: string,
+  mode: WordExpansionMode,
+  allowBareTilde: boolean,
+): ShellExpandedWord | null {
+  if (mode.kind === "rm") return null
+  if (text === "~") {
+    if (!allowBareTilde) return null
+    if (mode.kind === "reuse") return { value: "~", origin: "home" }
+    if (mode.home === undefined || hasForbiddenSentinel(mode.home)) return null
+    return { value: mode.home, origin: "home" }
+  }
+  if (!text.startsWith("~/")) return null
+  const rest = text.slice(1)
+  if (hasForbiddenSentinel(rest) || /[{}*?[\]\\~^$`]/u.test(rest)) return null
+  if (mode.kind === "reuse") return { value: `~${rest}`, origin: "home" }
+  if (mode.home === undefined || hasForbiddenSentinel(mode.home)) return null
+  const prefix = mode.home === "/" ? "" : mode.home.replace(/\/+$/u, "")
+  return { value: `${prefix}${rest}`, origin: "home" }
+}
+
+function expandWordWithMode(
   node: Node,
-  envValues: ReadonlyMap<string, string>,
-  unquotedSplitUnsafe: boolean,
-): Array<string | null> {
-  const words: Array<string | null> = []
+  mode: WordExpansionMode,
+  allowLeadingTilde = true,
+  allowBareTilde = true,
+): ShellExpandedWord | null {
+  if (node.type === "word" || node.type === "number") {
+    if (node.namedChildCount > 0 || hasForbiddenSentinel(node.text)) return null
+    if (allowLeadingTilde && node.text.startsWith("~"))
+      return expandLeadingTildeWord(node.text, mode, allowBareTilde)
+    if (node.text.startsWith("=") || /[{}*?[\]\\~^$`]/u.test(node.text))
+      return null
+    return { value: node.text, origin: "literal" }
+  }
+  if (node.type === "raw_string") {
+    if (!node.text.startsWith("'") || !node.text.endsWith("'")) return null
+    const inner = node.text.slice(1, -1)
+    return hasForbiddenSentinel(inner)
+      ? null
+      : { value: inner, origin: "literal" }
+  }
+  if (node.type === "simple_expansion" || node.type === "expansion") {
+    if (mode.unquotedSplitUnsafe) return null
+    if (mode.kind !== "command" && isPidExpansionNode(node))
+      return { value: SHELL_PID_PLACEHOLDER, origin: "scratch" }
+    const name = plainVariableNameOf(node)
+    return name === null ? null : lookupVariable(name, mode, false)
+  }
+  if (node.type === "string") {
+    if (!node.text.startsWith('"') || !node.text.endsWith('"')) return null
+    let result = ""
+    let origin: ShellWordOrigin = "literal"
+    for (const part of node.namedChildren) {
+      if (part === null) return null
+      if (part.type === "string_content") {
+        if (
+          hasForbiddenSentinel(part.text) ||
+          /\\[$`"\\\n]|[$`]/u.test(part.text)
+        )
+          return null
+        result += part.text
+        continue
+      }
+      if (part.type === "simple_expansion" || part.type === "expansion") {
+        if (mode.kind !== "command" && isPidExpansionNode(part)) {
+          result += SHELL_PID_PLACEHOLDER
+          origin = combineWordOrigins(origin, "scratch")
+          continue
+        }
+        const name = plainVariableNameOf(part)
+        if (name === null) return null
+        const looked = lookupVariable(name, mode, true)
+        if (looked === null) return null
+        result += looked.value
+        origin = combineWordOrigins(origin, looked.origin)
+        continue
+      }
+      return null
+    }
+    return { value: result, origin }
+  }
+  if (node.type === "concatenation") {
+    let result = ""
+    let origin: ShellWordOrigin = "literal"
+    let index = 0
+    for (const part of node.namedChildren) {
+      if (part === null) return null
+      const expanded = expandWordWithMode(
+        part,
+        mode,
+        allowLeadingTilde && index === 0,
+        false,
+      )
+      if (expanded === null) return null
+      result += expanded.value
+      origin = combineWordOrigins(origin, expanded.origin)
+      index += 1
+    }
+    if (result.length === 0) return null
+    if (mode.kind === "rm" && result.startsWith("~")) return null
+    return { value: result, origin }
+  }
+  return null
+}
+
+function commandExpandedEntries(
+  node: Node,
+  mode: WordExpansionMode,
+): Array<ShellExpandedWord | null> {
+  const words: Array<ShellExpandedWord | null> = []
   for (const child of node.namedChildren) {
     if (child === null || skippedPartChildren.has(child.type)) continue
     if (isAdjacentRedirectFd(node, child)) continue
     if (child.type === "command_name") {
       const name = child.namedChild(0)
-      words.push(
-        name === null
-          ? null
-          : expandScratchWord(name, envValues, unquotedSplitUnsafe),
-      )
+      words.push(name === null ? null : expandWordWithMode(name, mode))
       continue
     }
-    words.push(expandScratchWord(child, envValues, unquotedSplitUnsafe))
+    words.push(expandWordWithMode(child, mode))
   }
   return words
 }
@@ -1109,23 +1295,26 @@ function assignmentOperator(
   return undefined
 }
 
-function mergedScratchEnv(
-  baseEnv: ReadonlyMap<string, string>,
-  userVars: ReadonlyMap<string, string>,
-): ReadonlyMap<string, string> {
-  if (userVars.size === 0) return baseEnv
-  const merged = new Map(baseEnv)
-  for (const [key, value] of userVars) merged.set(key, value)
-  return merged
+function sameTrackedUserVar(
+  left: TrackedUserVar,
+  right: TrackedUserVar | undefined,
+) {
+  return (
+    right !== undefined &&
+    left.rmValue === right.rmValue &&
+    left.reuseValue === right.reuseValue &&
+    left.expanded?.value === right.expanded?.value &&
+    left.expanded?.origin === right.expanded?.origin
+  )
 }
 
 function intersectUserEnv(
-  left: ReadonlyMap<string, string>,
-  right: ReadonlyMap<string, string>,
-): ReadonlyMap<string, string> {
-  const out = new Map<string, string>()
+  left: ReadonlyMap<string, TrackedUserVar>,
+  right: ReadonlyMap<string, TrackedUserVar>,
+): ReadonlyMap<string, TrackedUserVar> {
+  const out = new Map<string, TrackedUserVar>()
   for (const [key, value] of left) {
-    if (right.get(key) === value) out.set(key, value)
+    if (sameTrackedUserVar(value, right.get(key))) out.set(key, value)
   }
   return out
 }
@@ -1178,11 +1367,28 @@ function resolveCdTarget(
   return cwd === null ? null : path.resolve(cwd, target)
 }
 
+function isSafeTrackedScalar(value: string, allowLeadingTilde: boolean) {
+  return (
+    value.length > 0 &&
+    !/[\s\0*?[\]\\]/u.test(value) &&
+    (allowLeadingTilde || !value.startsWith("~")) &&
+    !value.split("/").includes("..")
+  )
+}
+
 function collectRmCommandsOf(
   tree: Tree,
   initialCwd: string | null,
   envValues: Readonly<Record<string, string>>,
+  home: string | undefined,
 ): ShellRmInspection {
+  const disallowed = (): ShellRmInspection => ({
+    disallowedEnvMutation: true,
+    hasSymlinkCommand: false,
+    written: [],
+    invocations: [],
+    commands: [],
+  })
   let unquotedSplitUnsafe = false
   for (const assignment of tree.rootNode.descendantsOfType([
     "variable_assignment",
@@ -1195,18 +1401,27 @@ function collectRmCommandsOf(
       (assignment.type === "function_definition" ||
         isProtectedVarAssignment(assignment))
     )
-      return { disallowedEnvMutation: true, invocations: [] }
+      return disallowed()
     if (assignment !== null) {
       const assigned = assignedVariableNamesOf(assignment)
       if (assigned === null || assigned.includes("IFS"))
         unquotedSplitUnsafe = true
     }
   }
+  for (const loop of tree.rootNode.descendantsOfType([
+    "for_statement",
+    "select_statement",
+  ])) {
+    if (loop === null) continue
+    const variable = loop.childForFieldName("variable")?.text
+    if (variable !== undefined && PROTECTED_SCRATCH_VARIABLES.has(variable))
+      return disallowed()
+    if (variable === "IFS") unquotedSplitUnsafe = true
+  }
   for (const cmd of tree.rootNode.descendantsOfType("command")) {
     if (cmd === null) continue
     const nameNode = cmd.childForFieldName("name")?.firstNamedChild
-    if (nameNode?.text === "alias")
-      return { disallowedEnvMutation: true, invocations: [] }
+    if (nameNode?.text === "alias") return disallowed()
     if (
       nameNode !== null &&
       nameNode !== undefined &&
@@ -1214,6 +1429,15 @@ function collectRmCommandsOf(
     ) {
       for (const child of cmd.namedChildren) {
         if (child === null || child.type === "command_name") continue
+        if (
+          child.text === "-i" ||
+          child.text === "--ignore-environment" ||
+          child.text === "-u" ||
+          child.text === "--unset" ||
+          child.text.startsWith("-u") ||
+          child.text.startsWith("--unset=")
+        )
+          return disallowed()
         const eq = child.text.indexOf("=")
         if (
           eq > 0 &&
@@ -1221,12 +1445,12 @@ function collectRmCommandsOf(
             child.text.slice(0, eq).replace(/^['"]/u, ""),
           )
         )
-          return { disallowedEnvMutation: true, invocations: [] }
+          return disallowed()
       }
     }
   }
 
-  type UserEnv = ReadonlyMap<string, string>
+  type UserEnv = ReadonlyMap<string, TrackedUserVar>
   type WalkOutcome = {
     readonly cwdAfter: string | null
     readonly touchedCwd: boolean
@@ -1236,11 +1460,49 @@ function collectRmCommandsOf(
 
   const baseEnv = new Map<string, string>(Object.entries(envValues))
   const invocations: Array<ShellRmInvocation> = []
+  const commands: Array<ShellCommandInvocation> = []
+  const written: Array<string> = []
+  let hasSymlinkCommand = false
+
+  const commandMode = (userVars: UserEnv): WordExpansionMode => ({
+    kind: "command",
+    scratchEnv: baseEnv,
+    userVars,
+    home,
+    unquotedSplitUnsafe,
+  })
+  const rmMode = (userVars: UserEnv): WordExpansionMode => ({
+    kind: "rm",
+    scratchEnv: baseEnv,
+    userVars,
+    unquotedSplitUnsafe,
+  })
+  const reuseMode = (userVars: UserEnv): WordExpansionMode => ({
+    kind: "reuse",
+    scratchEnv: baseEnv,
+    userVars,
+    unquotedSplitUnsafe,
+  })
+
+  const recordRedirectWrites = (redirectNode: Node, userVars: UserEnv) => {
+    if (
+      redirectNode.type !== "file_redirect" ||
+      !outputOperators.has(redirectOperator(redirectNode))
+    )
+      return
+    const target = redirectNode.namedChildren.find(
+      (child): child is Node =>
+        child !== null && child.type !== "file_descriptor",
+    )
+    if (target === undefined) return
+    const expanded = expandWordWithMode(target, commandMode(userVars))
+    if (expanded !== null) written.push(expanded.value)
+  }
 
   const applyAssignment = (
     node: Node,
     userVars: UserEnv,
-  ): Map<string, string> => {
+  ): Map<string, TrackedUserVar> => {
     const next = new Map(userVars)
     const nameNode = node.childForFieldName("name")
     if (nameNode?.type === "subscript") {
@@ -1267,22 +1529,26 @@ function collectRmCommandsOf(
       next.delete(name)
       return next
     }
-    const expanded = expandScratchWord(
-      valueNode,
-      mergedScratchEnv(baseEnv, next),
-      unquotedSplitUnsafe,
-    )
-    if (
-      expanded === null ||
-      expanded.length === 0 ||
-      /[\s\0*?[\]\\]/u.test(expanded) ||
-      expanded.startsWith("~") ||
-      expanded.split("/").includes("..")
-    ) {
+    const expandedRaw = expandWordWithMode(valueNode, commandMode(next))
+    const expanded =
+      expandedRaw !== null && isSafeTrackedScalar(expandedRaw.value, false)
+        ? expandedRaw
+        : null
+    const rmExpanded = expandWordWithMode(valueNode, rmMode(next))
+    const rmValue =
+      rmExpanded !== null && isSafeTrackedScalar(rmExpanded.value, false)
+        ? rmExpanded.value
+        : null
+    const reuseExpanded = expandWordWithMode(valueNode, reuseMode(next))
+    const reuseValue =
+      reuseExpanded !== null && isSafeTrackedScalar(reuseExpanded.value, true)
+        ? reuseExpanded.value
+        : null
+    if (expanded === null && rmValue === null && reuseValue === null) {
       next.delete(name)
       return next
     }
-    next.set(name, expanded)
+    next.set(name, { expanded, rmValue, reuseValue })
     return next
   }
 
@@ -1319,19 +1585,24 @@ function collectRmCommandsOf(
   const clearedVarsIn = (node: Node, env: UserEnv): UserEnv => {
     if (env.size === 0) return env
     const next = new Map(env)
-    const emptyEnv = new Map<string, string>()
+    const emptyEnv = new Map<string, TrackedUserVar>()
     for (const desc of node.descendantsOfType([
       "variable_assignment",
       "declaration_command",
       "unset_command",
+      "for_statement",
+      "select_statement",
       "command",
     ])) {
       if (desc === null) continue
+      if (desc.type === "for_statement" || desc.type === "select_statement") {
+        const variable = desc.childForFieldName("variable")?.text
+        if (variable !== undefined) next.delete(variable)
+        continue
+      }
       if (desc.type === "command") {
-        const words = commandExpandedWords(
-          desc,
-          mergedScratchEnv(baseEnv, emptyEnv),
-          unquotedSplitUnsafe,
+        const words = commandExpandedEntries(desc, commandMode(emptyEnv)).map(
+          (entry) => entry?.value ?? null,
         )
         if (commandCouldMutateEnv(words)) return new Map()
         continue
@@ -1419,6 +1690,7 @@ function collectRmCommandsOf(
       const body = node.childForFieldName("body")
       for (const child of node.namedChildren) {
         if (child === null || child === body) continue
+        recordRedirectWrites(child, env)
         walkNestedCommands(child)
       }
       return body === null
@@ -1541,22 +1813,42 @@ function collectRmCommandsOf(
     }
     if (node.type === "command") {
       for (const child of node.namedChildren) {
-        if (child !== null) walkNestedCommands(child)
+        if (child === null) continue
+        if (child.type === "file_redirect") recordRedirectWrites(child, env)
+        walkNestedCommands(child)
       }
-      const words = commandExpandedWords(
-        node,
-        mergedScratchEnv(baseEnv, env),
-        unquotedSplitUnsafe,
+      const expanded = commandExpandedEntries(node, commandMode(env))
+      const plainWords = expanded.map((entry) => entry?.value ?? null)
+      const rmWords = commandExpandedEntries(node, rmMode(env)).map(
+        (entry) => entry?.value ?? null,
       )
-      const first = words[0]
+      const reuseWords = commandExpandedEntries(node, reuseMode(env)).map(
+        (entry) => entry?.value ?? null,
+      )
+      const first = plainWords[0] ?? rmWords[0]
       const base =
         first === null || first === undefined
           ? undefined
           : commandBaseName(first)
-      const nextEnv = commandCouldMutateEnv(words) ? new Map() : env
+      if (
+        base === "ln" ||
+        plainWords.some(
+          (word) => word !== null && commandBaseName(word) === "ln",
+        )
+      )
+        hasSymlinkCommand = true
+      commands.push({
+        startIndex: node.startIndex,
+        text: node.text.trim(),
+        cwd,
+        words: expanded,
+        rmWords,
+        reuseWords,
+      })
+      const nextEnv = commandCouldMutateEnv(plainWords) ? new Map() : env
       if (base !== undefined && CWD_MUTATING_BUILTINS.has(base)) {
         return {
-          cwdAfter: base === "cd" ? resolveCdTarget(words, cwd) : null,
+          cwdAfter: base === "cd" ? resolveCdTarget(plainWords, cwd) : null,
           touchedCwd: true,
           envAfter: nextEnv,
           envOnSuccess: nextEnv,
@@ -1564,13 +1856,16 @@ function collectRmCommandsOf(
       }
       if (
         (base === "command" || base === "builtin") &&
-        typeof words[1] === "string" &&
-        CWD_MUTATING_BUILTINS.has(commandBaseName(words[1]))
+        plainWords[1] !== null &&
+        plainWords[1] !== undefined &&
+        CWD_MUTATING_BUILTINS.has(commandBaseName(plainWords[1]))
       ) {
-        const innerBase = commandBaseName(words[1])
+        const innerBase = commandBaseName(plainWords[1])
         return {
           cwdAfter:
-            innerBase === "cd" ? resolveCdTarget(words.slice(1), cwd) : null,
+            innerBase === "cd"
+              ? resolveCdTarget(plainWords.slice(1), cwd)
+              : null,
           touchedCwd: true,
           envAfter: nextEnv,
           envOnSuccess: nextEnv,
@@ -1581,7 +1876,7 @@ function collectRmCommandsOf(
           startIndex: node.startIndex,
           text: node.text.trim(),
           cwd,
-          words,
+          words: rmWords,
         })
       }
       return {
@@ -1607,7 +1902,13 @@ function collectRmCommandsOf(
   }
 
   walk(tree.rootNode, initialCwd, new Map())
-  return { disallowedEnvMutation: false, invocations }
+  return {
+    disallowedEnvMutation: false,
+    hasSymlinkCommand,
+    written,
+    invocations,
+    commands,
+  }
 }
 
 export function inspectShellRmCommands(
@@ -1615,12 +1916,13 @@ export function inspectShellRmCommands(
   input: {
     readonly initialCwd: string | null
     readonly envValues: Readonly<Record<string, string>>
+    readonly home?: string | undefined
   },
 ): Promise<ShellRmInspection | null> {
   return withShellTree(
     script,
     readWithoutErrors((tree) =>
-      collectRmCommandsOf(tree, input.initialCwd, input.envValues),
+      collectRmCommandsOf(tree, input.initialCwd, input.envValues, input.home),
     ),
   )
 }

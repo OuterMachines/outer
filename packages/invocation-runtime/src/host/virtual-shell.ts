@@ -368,15 +368,63 @@ export function createVirtualShellPlace(input: {
           "This place has only built-in commands and no terminal, so a command cannot run with tty.",
         )
       await folder.open()
-      const result = await runIn({
-        fs: folder.fs,
-        command: request.command,
-        cwd: "/",
-        stdin: request.stdin ?? "",
-        env: request.env,
-        signal: cancellation?.signal,
-      })
-      return { ...result, running: false }
+      const timeoutMs =
+        typeof request.timeoutMs === "number" &&
+        Number.isFinite(request.timeoutMs) &&
+        request.timeoutMs > 0
+          ? Math.trunc(request.timeoutMs)
+          : undefined
+      let timedOut = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let signal = cancellation?.signal
+      if (timeoutMs !== undefined) {
+        const timeoutController = new AbortController()
+        timer = setTimeout(() => {
+          timedOut = true
+          timeoutController.abort()
+        }, timeoutMs)
+        signal =
+          signal === undefined
+            ? timeoutController.signal
+            : AbortSignal.any([signal, timeoutController.signal])
+      }
+      try {
+        const result = await runIn({
+          fs: folder.fs,
+          command: request.command,
+          cwd: "/",
+          stdin: request.stdin ?? "",
+          env: request.env,
+          signal,
+        })
+        if (timedOut && timeoutMs !== undefined) {
+          const notice = `Command timed out after ${String(timeoutMs)}ms.`
+          return {
+            stdout: result.stdout,
+            stderr: result.stderr ? `${result.stderr}\n${notice}` : notice,
+            exitCode: null,
+            running: false,
+            timedOut: true,
+          }
+        }
+        return { ...result, running: false }
+      } catch (cause) {
+        if (
+          timedOut &&
+          timeoutMs !== undefined &&
+          !cancellation?.signal?.aborted
+        )
+          return {
+            stdout: "",
+            stderr: `Command timed out after ${String(timeoutMs)}ms.`,
+            exitCode: null,
+            running: false,
+            timedOut: true,
+          }
+        throw cause
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
     },
     readOnly: async (request) => {
       await folder.open()

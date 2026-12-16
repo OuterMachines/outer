@@ -8,9 +8,11 @@ import { SpaceIdSchema } from "@outer/gate/contracts/folder-space"
 import { PlaceIdSchema } from "@outer/gate/contracts/place"
 import { TaskFolderNameSchema } from "@outer/gate/contracts/space-folders"
 import {
+  DeclaredCommandJobRequestSchema,
   DeclaredJobReceiptSchema,
   DeclaredJobRequestSchema,
   DeclaredJobRequirementsSchema,
+  JobToolWorkloadSchema,
   JobReceiptLookupSchema,
   SpaceResourceFailureSchema,
 } from "@outer/gate/contracts/space-resources"
@@ -44,7 +46,7 @@ export const DeclaredJobWorkRequestSchema = Schema.Union([
   Schema.Struct({
     schemaVersion: capability,
     kind: Schema.Literal("admit"),
-    request: DeclaredJobRequestSchema,
+    request: DeclaredCommandJobRequestSchema,
     access: JobFileAccessSchema,
   }),
   Schema.Struct({
@@ -77,6 +79,33 @@ export const JobCommandResultSchema = Schema.Struct({
 })
 export type JobCommandResult = typeof JobCommandResultSchema.Type
 
+export const JobToolResultSchema = Schema.Struct({
+  content: Schema.Array(Schema.JsonObject),
+  isError: Schema.Boolean,
+  structuredContent: Schema.optionalKey(Schema.JsonObject),
+}).check(
+  Schema.makeFilter((result) =>
+    new TextEncoder().encode(JSON.stringify(result)).length > 256 * 1024
+      ? "Tool results may contain at most 256 KiB. Use a declared output for larger data."
+      : undefined,
+  ),
+)
+export const JobResultSchema = Schema.Union([
+  JobCommandResultSchema,
+  Schema.Struct({ toolResult: JobToolResultSchema }),
+])
+export type JobResult = typeof JobResultSchema.Type
+
+export function jobResultMatches(
+  workload: typeof DeclaredJobRequirementsSchema.Type.workload,
+  result: JobResult,
+  completed: boolean,
+) {
+  return "toolResult" in result
+    ? workload.kind === "tool" && (!completed || !result.toolResult.isError)
+    : workload.kind === "command" && (!completed || result.exitCode === 0)
+}
+
 export const DeclaredJobResultRequestSchema = Schema.Struct({
   schemaVersion: capability,
   kind: Schema.Literal("result"),
@@ -103,11 +132,29 @@ export const DeclaredJobCapacityRequestSchema = Schema.Struct({
   resources: JobResourceMinimumsSchema,
 })
 
+const ToolProbe = Schema.Struct({
+  schemaVersion: capability,
+  kind: Schema.Literal("tool_probe"),
+  spaceId: SpaceIdSchema,
+  placeId: PlaceIdSchema,
+  attempt: ExecutionSurfaceAttemptBindingSchema,
+  tool: JobToolWorkloadSchema.fields.tool,
+  catalogFingerprint: JobToolWorkloadSchema.fields.catalogFingerprint,
+  require: DeclaredJobRequirementsSchema.fields.require,
+  resources: Schema.optionalKey(JobResourceMinimumsSchema),
+})
+
 export const DeclaredJobPeerRequestSchema = Schema.Union([
   DeclaredJobCapacityRequestSchema,
   DeclaredJobResultRequestSchema,
-  DeclaredJobWorkRequestSchema,
+  DeclaredJobWorkRequestSchema.members[0],
+  Schema.Struct({
+    ...DeclaredJobWorkRequestSchema.members[1].fields,
+    request: DeclaredJobRequestSchema,
+  }),
+  DeclaredJobWorkRequestSchema.members[2],
   DeclaredJobHandoffRequestSchema,
+  ToolProbe,
 ])
 export type DeclaredJobPeerRequest = Schema.Schema.Type<
   typeof DeclaredJobPeerRequestSchema
@@ -157,7 +204,7 @@ export const DeclaredJobHandoffReplySchema = Schema.Union([
   Schema.Struct({
     schemaVersion: capability,
     kind: Schema.Literal("assignment"),
-    request: DeclaredJobRequestSchema,
+    request: DeclaredCommandJobRequestSchema,
     access: JobFileAccessSchema,
   }),
   refused,
@@ -176,9 +223,15 @@ export const DeclaredJobResultReplySchema = Schema.Union([
   refused,
 ])
 export const DeclaredJobPeerReplySchema = Schema.Union([
-  DeclaredJobResultReplySchema,
+  Schema.Struct({
+    ...DeclaredJobResultReplySchema.members[0].fields,
+    result: Schema.optionalKey(JobResultSchema),
+  }),
   DeclaredJobWorkReplySchema,
-  DeclaredJobHandoffReplySchema,
+  Schema.Struct({
+    ...DeclaredJobHandoffReplySchema.members[0].fields,
+    request: DeclaredJobRequestSchema,
+  }),
 ])
 export type DeclaredJobPeerReply = Schema.Schema.Type<
   typeof DeclaredJobPeerReplySchema

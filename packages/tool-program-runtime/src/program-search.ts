@@ -58,6 +58,7 @@ export function programDirectory(
           path,
           entry?.descriptor.callableAddress,
           entry?.path,
+          ...(entry?.program?.returnsJob ? ["job"] : []),
           text(op),
           entry?.tool.effects ?? native?.effects,
           entry
@@ -85,12 +86,11 @@ export function programDirectory(
       const { path } = detailInput(raw)
       const op = requireItem(path)
       const descriptor = operationDescriptor(op)
-      const returns =
-        descriptor.source !== "mcp"
-          ? undefined
-          : descriptor.outputSchemaQuality === "declared"
-            ? "Resolves directly to the structured output object above, or { content, details } when non-text media or files are returned."
-            : "Resolves directly to the structured result object when the MCP tool returns structured data without files/images; otherwise { content, details }."
+      const returns = op.entry?.program?.returnsJob
+        ? "The completed job receipt is in details.job. Any structured output is in details.structuredContent. Read files and text from content."
+        : descriptor.source === "mcp"
+          ? "Returns structured data directly when the reply has no files or media. Other replies use { content, details }."
+          : undefined
       const response = JSON.stringify({
         path: op.path,
         signature: programSignature(descriptor),

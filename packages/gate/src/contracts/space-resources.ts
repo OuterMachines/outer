@@ -33,6 +33,8 @@ export {
 export * from "#space-resources/files.js"
 export * from "#space-resources/program-files.js"
 export * from "#space-resources/jobs.js"
+export * from "#space-resources/tool-workload.js"
+export * from "#space-resources/tool-execution.js"
 export * from "#space-resources/programs.js"
 export * from "#space-resources/templates.js"
 

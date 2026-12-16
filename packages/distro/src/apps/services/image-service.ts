@@ -16,16 +16,17 @@ import {
   listImageServices,
   resolveSelectedImageService,
   spaceAgentImages,
+  spaceImageCatalog,
   imageStateOf,
 } from "#outer/apps/services/image-selection"
 import {
   readAttemptFolderFile,
   readTaskPlaceFile,
 } from "#outer/apps/services/transcription-service"
-import { listActiveGatewayPluginRuntimeSourcesForUser } from "#outer/plugins/plugin-sources"
+import { ServiceExecutionPolicySchema } from "@outer/gate/contracts/space-resources"
 import {
   metadataString,
-  providerCapabilities,
+  sourceProviderCapabilities,
 } from "#outer/plugins/runtime-source-schema"
 import { artifactImageRuntime } from "#outer/runtime/services/plugin-runtime/artifact-service-proxies"
 import { messageFromUnknown } from "#outer/shared/message-from-unknown"
@@ -54,27 +55,85 @@ const EXTENSION_OF_MADE = new Map([
   ["image/webp", "webp"],
 ])
 
-function runtimeFor(input: {
+function selectedImageRuntime(input: {
   readonly personId: string
   readonly spaceId: string
-  readonly imageServiceId: string
 }) {
   return Effect.gen(function* () {
-    const source = (yield* listActiveGatewayPluginRuntimeSourcesForUser(
-      input.personId,
-    )).find((candidate) =>
-      providerCapabilities(candidate.providers, "image_service").some(
-        (provide) =>
-          metadataString(provide.imageServiceId) === input.imageServiceId,
-      ),
+    const { personId, spaceId } = input
+    const { images } = yield* spaceAgentImages({ personId, spaceId })
+    const catalog = yield* spaceImageCatalog({ personId, spaceId })
+    const state = imageStateOf(images)
+    const service = resolveSelectedImageService({
+      state,
+      services: yield* listImageServices({ personId, catalog }),
+    })
+    const unavailable = () =>
+      new Error(
+        "The Space's image service is unavailable. Check the agent's image service in Settings.",
+      )
+    if (!service) return yield* Effect.fail(unavailable())
+    const { imageServiceId } = service
+    const bindings = catalog.sources.flatMap((source) =>
+      sourceProviderCapabilities(source, "image_service")
+        .filter(
+          (record) => metadataString(record.imageServiceId) === imageServiceId,
+        )
+        .map((record) => ({ source, record })),
     )
-    if (source === undefined)
+    const binding = bindings[0]
+    if (
+      !binding ||
+      bindings.length !== 1 ||
+      binding.source.pluginId !== service.pluginId
+    )
+      return yield* Effect.fail(unavailable())
+    const { source, record } = binding
+    if (record.execution !== undefined) {
+      const policy = yield* Schema.decodeUnknownEffect(
+        ServiceExecutionPolicySchema,
+        {
+          onExcessProperty: "error",
+        },
+      )(record.execution).pipe(Effect.mapError(unavailable))
+      if (policy.mode === "distributed")
+        return yield* Effect.fail(
+          new Error(
+            "This image service requires an independent job. Choose a hosted service to generate images.",
+          ),
+        )
+      if (
+        policy.mode !== "hosted" ||
+        policy.residency !== "external" ||
+        policy.network !== "brokered"
+      )
+        return yield* Effect.fail(unavailable())
+    }
+    if (!record.modelEgress) return yield* Effect.fail(unavailable())
+    if (state.selectionMode !== "selected")
       return yield* Effect.fail(
         new Error(
-          `Image service "${input.imageServiceId}" is not installed here.`,
+          "Choose an external image service explicitly in this Space's agent settings before sending prompts or reference images.",
         ),
       )
-    return yield* artifactImageRuntime({ ...input, source })
+    const model = images?.model
+    if (
+      model !== undefined &&
+      service.models &&
+      !service.models.some((item) => item.modelId === model)
+    )
+      return yield* Effect.fail(
+        new Error(
+          "The selected image model is unavailable from this service. Choose another model in Settings.",
+        ),
+      )
+    const runtime = yield* artifactImageRuntime({
+      personId,
+      spaceId,
+      source,
+      imageServiceId,
+    })
+    return { runtime, model, imageServiceId }
   })
 }
 
@@ -118,20 +177,8 @@ export function answerImageRequest(input: {
       return yield* Effect.fail(
         new Error("An image request answers only its own call."),
       )
-    const agent = yield* spaceAgentImages({
-      personId: input.personId,
-      spaceId: input.spaceId,
-    })
-    const service = resolveSelectedImageService({
-      state: imageStateOf(agent.images),
-      services: yield* listImageServices({ personId: input.personId }),
-    })
-    if (service === null)
-      return yield* Effect.fail(
-        new Error(
-          "This Space's agent has no image service that can make images now.",
-        ),
-      )
+    const { runtime, model, imageServiceId } =
+      yield* selectedImageRuntime(input)
     const fileSystem = yield* FileSystem
     const path = yield* Path
     const work = yield* fileSystem.makeTempDirectoryScoped({
@@ -176,11 +223,6 @@ export function answerImageRequest(input: {
       yield* fileSystem.writeFile(copy, bytes, { mode: 0o600 })
       references.push({ path: copy, mimeType })
     }
-    const runtime = yield* runtimeFor({
-      personId: input.personId,
-      spaceId: input.spaceId,
-      imageServiceId: service.imageServiceId,
-    })
     const making: Types.Mutable<RuntimeImageInput> = {
       prompt: request.prompt,
       outputDirectory: output,
@@ -188,7 +230,7 @@ export function answerImageRequest(input: {
     if (request.transparentBackground !== undefined)
       making.transparentBackground = request.transparentBackground
     if (references.length > 0) making.references = references
-    if (agent.images?.model !== undefined) making.model = agent.images.model
+    if (model !== undefined) making.model = model
     const made = yield* Effect.tryPromise({
       try: () => runtime.makeImage(making),
       catch: (cause) => new Error(messageFromUnknown(cause)),
@@ -229,7 +271,7 @@ export function answerImageRequest(input: {
       mimeType: made.mimeType,
       sizeBytes: bytes.byteLength,
       model: made.model,
-      imageServiceId: service.imageServiceId,
+      imageServiceId,
     }
     const answered: RunnerHostMcpRequestResult = {
       ok: true,

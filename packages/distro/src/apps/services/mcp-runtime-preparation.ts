@@ -27,7 +27,11 @@ import {
   managedMcpServerDemandsForUser,
   managedMcpServerRecordsForUser,
 } from "#outer/spaces/services/managed-mcp-servers"
-import { currentActiveGatewayPluginRuntimeSourcesRevision } from "#outer/plugins/source-revision"
+import {
+  ActiveGatewayPluginRuntimeSourcesRevisionService,
+  currentActiveGatewayPluginRuntimeSourcesRevision,
+  pluginRuntimeSourceRevisionFromRuntimeInventoryRevision,
+} from "#outer/plugins/source-revision"
 import { managedPolicyRevision } from "#outer/managed-policy/policy-revision"
 import { spaceProjectionRevision } from "#outer/spaces/services/space-projection-cache"
 import { buildProjectionData } from "#outer/spaces/services/space-projection-data"
@@ -50,7 +54,9 @@ import { canonicalJson } from "@outer/utils/canonical-json"
 import {
   Cause,
   Context,
+  Deferred,
   Effect,
+  Exit,
   Option,
   Redacted,
   Schema,
@@ -64,6 +70,7 @@ import {
 } from "#outer/spaces/space-rules-read"
 import { createRuntimeEvent } from "#outer/runtime/events"
 import { mcpListingReached } from "#outer/apps/services/mcp-listing-progress"
+import { mcpToolsRevision } from "#outer/runtime/services/mcp-run-preflight"
 
 const RuntimeMcpServerStatusSchema = Schema.Struct({
   callableAdmission: Schema.optional(SpaceCallableReconciliationResultSchema),
@@ -426,12 +433,21 @@ function mcpRulesVersionOf(view: SpaceRulesView) {
   return canonicalJson({ mcpServers: view.rules.mcpServers })
 }
 
-export function spaceMcpFreshness(spaceId: string) {
+function spaceMcpFreshness(spaceId: string) {
   return Effect.gen(function* () {
     const current = yield* currentSpaceRulesView(spaceId)
     const database = yield* SqliteGatewayDatabase
     const { plugins } = yield* (yield* LoadedPlugins).current
+    const sourceRevisionService = yield* Effect.serviceOption(
+      ActiveGatewayPluginRuntimeSourcesRevisionService,
+    )
+    const pluginSources = Option.isSome(sourceRevisionService)
+      ? pluginRuntimeSourceRevisionFromRuntimeInventoryRevision(
+          yield* sourceRevisionService.value.current,
+        )
+      : null
     return canonicalJson({
+      rules: current === null ? null : spaceRulesIdentityOf(current.pin),
       mcpServers: current === null ? null : mcpRulesVersionOf(current),
       plugins: plugins
         .flatMap((plugin) =>
@@ -442,6 +458,7 @@ export function spaceMcpFreshness(spaceId: string) {
             : [],
         )
         .toSorted(),
+      pluginSources,
       accounts:
         current === null
           ? []
@@ -454,6 +471,17 @@ export function spaceMcpFreshness(spaceId: string) {
       managedPolicy: managedPolicyRevision(database),
     })
   })
+}
+
+export function spaceMcpPreparationFreshness(
+  personId: string,
+  spaceId: string,
+) {
+  return spaceMcpFreshness(spaceId).pipe(
+    Effect.map((freshness) =>
+      canonicalJson([freshness, mcpToolsRevision(personId)]),
+    ),
+  )
 }
 
 function currentSpaceRulesView(spaceId: string) {
@@ -592,13 +620,129 @@ export function prepareSpaceMcpServersTurnedOn(spaceSlug: string) {
   )
 }
 
+type CachedPreparedSpaceMcp = {
+  readonly freshnessKey: string
+  readonly spaceSlug: string
+  readonly servers: ReadonlyArray<GatewayMcpServerRecord>
+  readonly epoch: number
+}
+
+type PreparedMcpServersSuccess = Effect.Success<PreparedMcpServersNow>
+type PreparedMcpServersError = Effect.Error<PreparedMcpServersNow>
+
+type RuntimeMcpPreparationState = {
+  readonly prepared: Map<string, CachedPreparedSpaceMcp>
+  readonly inFlight: Map<
+    string,
+    Deferred.Deferred<PreparedMcpServersSuccess, PreparedMcpServersError>
+  >
+  epoch: number
+}
+
+const runtimeMcpPreparationStates = new WeakMap<
+  Effect.Success<typeof OuterMcpRuntime>,
+  RuntimeMcpPreparationState
+>()
+
+function runtimeMcpPreparationState(
+  runtime: Effect.Success<typeof OuterMcpRuntime>,
+) {
+  let state = runtimeMcpPreparationStates.get(runtime)
+  if (state === undefined) {
+    state = {
+      prepared: new Map(),
+      inFlight: new Map(),
+      epoch: 0,
+    }
+    runtimeMcpPreparationStates.set(runtime, state)
+  }
+  return state
+}
+
+function prepareMcpServersWithCache(
+  spaceName: string,
+  options: McpPreparationOptions,
+) {
+  return Effect.gen(function* () {
+    if (
+      options.mcpOAuthRedirectBaseUrl !== undefined ||
+      options.spaceId === undefined
+    )
+      return yield* preparedMcpServersNow(spaceName, options)
+    const spaceId = options.spaceId
+    const runtime = yield* OuterMcpRuntime
+    const personId = yield* (yield* UsersAuthService).currentPersonId()
+    const freshnessKey = yield* spaceMcpPreparationFreshness(personId, spaceId)
+    const state = runtimeMcpPreparationState(runtime)
+    const cacheKey = `${personId}\u0000${spaceId}`
+    const cached = state.prepared.get(cacheKey)
+    if (
+      cached !== undefined &&
+      cached.freshnessKey === freshnessKey &&
+      (yield* runtime.configuredVersion({ personId, spaceId })) !== undefined
+    ) {
+      yield* mcpListingReached("prepare_servers.cached")
+      const statuses = yield* runtime.listStatuses({ personId, spaceId })
+      return {
+        personId,
+        spaceId,
+        spaceSlug: cached.spaceSlug,
+        rulesVersion: undefined,
+        servers: cached.servers,
+        statusesByServerId: new Map(
+          statuses.map((status) => [status.serverId, status]),
+        ),
+      }
+    }
+    const flightKey = `${cacheKey}\u0000${freshnessKey}`
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const existing = state.inFlight.get(flightKey)
+        if (existing !== undefined) {
+          yield* mcpListingReached("prepare_servers.coalesced")
+          return yield* restore(Deferred.await(existing))
+        }
+        const deferred = Deferred.makeUnsafe<
+          PreparedMcpServersSuccess,
+          PreparedMcpServersError
+        >()
+        state.inFlight.set(flightKey, deferred)
+        const epoch = ++state.epoch
+        const runner = preparedMcpServersNow(spaceName, options).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (state.inFlight.get(flightKey) === deferred)
+                state.inFlight.delete(flightKey)
+              if (Exit.isSuccess(exit)) {
+                const previous = state.prepared.get(cacheKey)
+                if (previous === undefined || previous.epoch <= epoch) {
+                  state.prepared.set(cacheKey, {
+                    freshnessKey,
+                    spaceSlug: exit.value.spaceSlug,
+                    servers: exit.value.servers,
+                    epoch,
+                  })
+                }
+              }
+            }).pipe(Effect.andThen(Deferred.done(deferred, exit))),
+          ),
+          Effect.ignore,
+        )
+        yield* Effect.forkDetach(runner)
+        return yield* restore(Deferred.await(deferred))
+      }),
+    )
+  })
+}
+
 export function prepareMcpServers(
   spaceName: string,
   options: McpPreparationOptions = {},
 ) {
   return Effect.gen(function* () {
     const held = yield* HeldMcpPreparations
-    if (held === null) return yield* preparedMcpServersNow(spaceName, options)
+    if (held === null)
+      return yield* prepareMcpServersWithCache(spaceName, options)
     const key = canonicalJson([
       yield* (yield* UsersAuthService).currentPersonId(),
       spaceName,
@@ -609,7 +753,7 @@ export function prepareMcpServers(
     const known = held.get(key)
     if (known !== undefined) return yield* known
     const created = yield* Effect.cached(
-      preparedMcpServersNow(spaceName, options),
+      prepareMcpServersWithCache(spaceName, options),
     )
     const existing = held.get(key)
     if (existing !== undefined) return yield* existing
@@ -716,7 +860,7 @@ function preparedMcpServersNow(
       spaceId: space.id,
       spaceSlug,
       data,
-      configuredFor: currentVersion,
+      configuredFor: currentVersion ?? "",
       options,
     })
     yield* mcpListingReached("prepare_servers.pinned_rules")

@@ -16,6 +16,7 @@ import type {
   TaskVolumePieceReply,
 } from "@outer/gate/contracts/volume"
 import type { PhysicalExecutionReceipt } from "@outer/gate/contracts/execution-host"
+import type { ManagedMcpServerTool } from "@outer/gate/contracts/mcp"
 import type {
   RunnerPlaceListResult,
   RunnerJobPayload,
@@ -31,6 +32,7 @@ import {
 } from "#outer/execution-host/declared-job-store"
 
 export type JobCall = {
+  readonly toolService?: boolean
   readonly personId: string
   readonly fromComputer: string
   readonly message: DeclaredJobPeerRequest
@@ -48,6 +50,7 @@ type ChildOperation = Extract<
 >
 type ChildWork = Extract<ProgramWorkItem, { taskId: string }>
 export type ProgramDispatch = {
+  readonly admitsTool: (address: string) => Effect.Effect<boolean>
   readonly bindings?: ProgramFolderScope | undefined
   readonly children: (operation: ChildOperation) => Effect.Effect<
     {
@@ -74,7 +77,12 @@ export type ProgramJobCall = {
   readonly payload: RunnerJobPayload
   readonly dispatch: ProgramDispatch
   readonly authorize: (input: {
-    readonly permission: "bash" | "edit"
+    readonly permission: "bash" | "edit" | "mcp"
+    readonly tool?: {
+      readonly serverId: string
+      readonly toolName: string
+      readonly listed: Pick<ManagedMcpServerTool, "annotations">
+    }
     readonly reviewReceipt?: string | undefined
     readonly inputDigest?: string
     readonly pattern: string

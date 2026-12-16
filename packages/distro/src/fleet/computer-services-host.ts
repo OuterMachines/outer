@@ -1,4 +1,5 @@
 import { cancelAtTaskHolder } from "#outer/execution-host/task-job-control"
+import { answerGatewayHandle } from "#outer/handles/peer"
 import { answerAgentChild } from "#outer/task/core/agent-child-host"
 import {
   answerVolumeOwner,
@@ -85,12 +86,15 @@ export const COMPUTER_SERVICE_CALL_NAMES: ReadonlySet<PlacesChannelCallName> =
     "volume-control.request",
     "volume-move.request",
     "folder-stage.request",
+    "tool-folder-stage.request",
+    "tool-job.request",
     "folder-bundle.request",
     "folder-commits.request",
     "declared-job-handoff.request",
     "declared-job-result.request",
     "task-job-cancel.request",
     "declared-job-capacity.request",
+    "gateway-handle.request",
     "agent-child.request",
     "declared-job.request",
     "folder-mirror.request",
@@ -350,10 +354,24 @@ export const answerComputerServiceCall = (input: {
           agreed,
         )
       }
+      case "tool-folder-stage.request":
       case "folder-stage.request": {
         const request = yield* decodePeerMessage(input.name)(body, agreed)
-        return yield* encodePeerMessage("folder-stage.reply")(
-          yield* answerJobFolder(personId, input.peer, request),
+        return yield* encodePeerMessage(
+          input.name === "tool-folder-stage.request"
+            ? "tool-folder-stage.reply"
+            : "folder-stage.reply",
+        )(yield* answerJobFolder(personId, input.peer, request), agreed)
+      }
+      case "tool-job.request": {
+        const message = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("tool-job.reply")(
+          yield* answerDeclaredJob({
+            toolService: true,
+            personId,
+            fromComputer: input.peer,
+            message,
+          }),
           agreed,
         )
       }
@@ -406,6 +424,13 @@ export const answerComputerServiceCall = (input: {
         )(response)
         return yield* encodePeerMessage("declared-job-handoff.reply")(
           checked,
+          agreed,
+        )
+      }
+      case "gateway-handle.request": {
+        const request = yield* decodePeerMessage(input.name)(body, agreed)
+        return yield* encodePeerMessage("gateway-handle.reply")(
+          yield* answerGatewayHandle(personId, input.peer, request),
           agreed,
         )
       }

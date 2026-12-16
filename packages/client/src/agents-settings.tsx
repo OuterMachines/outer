@@ -95,7 +95,14 @@ const NO_LOGIN = "__no_login__"
 const OFF = "__off__"
 const MODEL_DEFAULT = "__model_default__"
 const STANDARD = "__standard__"
-const NO_DICTATION = "__none__"
+const NO_SERVICE = "__none__"
+const AUTO_SERVICE = "__automatic__"
+
+const selectedService = (service: string | null | undefined) =>
+  service === undefined ? AUTO_SERVICE : (service ?? NO_SERVICE)
+
+const serviceSetting = (value: string) =>
+  value === AUTO_SERVICE ? undefined : value === NO_SERVICE ? null : value
 const SERVICE_DEFAULT = "__service_default__"
 
 const capitalized = (value: string) =>
@@ -271,7 +278,8 @@ const dictationChoices = (
   current: string | null | undefined,
   settingUpPlugins: ReadonlySet<string>,
 ): ReadonlyArray<SettingsPickerOption> => [
-  { value: NO_DICTATION, label: "None" },
+  { value: AUTO_SERVICE, label: "Automatic" },
+  { value: NO_SERVICE, label: "None" },
   ...(selection?.services ?? []).map(
     (service): SettingsPickerOption =>
       service.status === "available" && service.available !== false
@@ -296,7 +304,8 @@ const imageServiceChoices = (
   selection: ImageSelection | undefined,
   current: string | null | undefined,
 ): ReadonlyArray<SettingsPickerOption> => [
-  { value: NO_DICTATION, label: "None" },
+  { value: AUTO_SERVICE, label: "Automatic" },
+  { value: NO_SERVICE, label: "None" },
   ...(selection?.services ?? []).map(
     (service): SettingsPickerOption =>
       service.available
@@ -1717,23 +1726,17 @@ function AgentDetail({
       <SettingsGroup label="Dictation" variant="page">
         <SettingsPicker
           label="Dictation service"
-          description="Turns speech into text in Spaces that use this agent. Each Space keeps its own names and jargon."
+          description="Turns speech into text. Choose a service by name to let Tasks send recordings to an external provider. Each Space keeps its own names and jargon."
           options={dictationChoices(
             dictation,
             agent.dictation?.service,
             settingUpPlugins,
           )}
-          value={
-            agent.dictation?.service === undefined
-              ? (dictationService?.dictationServiceId ?? NO_DICTATION)
-              : agent.dictation.service === null
-                ? NO_DICTATION
-                : agent.dictation.service
-          }
+          value={selectedService(agent.dictation?.service)}
           disabled={pending}
           onChange={(value) =>
             setDictation({
-              service: value === NO_DICTATION ? null : value,
+              service: serviceSetting(value),
               model: undefined,
             })
           }
@@ -1766,19 +1769,13 @@ function AgentDetail({
       <SettingsGroup label="Images" variant="page">
         <SettingsPicker
           label="Image service"
-          description="Makes and edits images for Tasks in Spaces that use this agent, when their harness has no image tool of its own."
+          description="Makes and edits images when a Task's harness has no image tool. Choose a service by name to allow external processing of prompts and reference images."
           options={imageServiceChoices(imageServices, agent.images?.service)}
-          value={
-            agent.images?.service === undefined
-              ? (imageService?.imageServiceId ?? NO_DICTATION)
-              : agent.images.service === null
-                ? NO_DICTATION
-                : agent.images.service
-          }
+          value={selectedService(agent.images?.service)}
           disabled={pending}
           onChange={(value) =>
             setImages({
-              service: value === NO_DICTATION ? null : value,
+              service: serviceSetting(value),
               model: undefined,
             })
           }

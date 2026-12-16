@@ -11,7 +11,7 @@ import {
   shownConversationItem,
 } from "#outer/conversation/conversation-reader"
 import { transcriptItemOf } from "#outer/conversation/task-transcript"
-import { turnText } from "#outer/conversation/turn-text"
+import { turnDisplayText } from "#outer/conversation/turn-text"
 import { canonicalJson } from "#outer/space-lanes/canonical-json"
 import { toolResultText as calledToolResultText } from "@outer/utils/tool-result-text"
 
@@ -99,7 +99,7 @@ function sectionLines(
     case "turn":
       return [
         `[${item.authoredAt}] turn`,
-        item.turn === null ? item.summary : turnText(item.turn.submission),
+        item.turn === null ? item.summary : turnDisplayText(item.turn),
       ]
     case "message":
       return [

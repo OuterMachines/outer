@@ -1,6 +1,7 @@
 import {
   TaskFileHandoffSchema,
   ForwardedFromSchema,
+  ForwardedMessageSchema,
   ForwardedTurnSchema,
   StoredMessageFileSchema,
 } from "@outer/gate/contracts/task-files"
@@ -133,6 +134,8 @@ export const SpaceSubtreeSteerTaskInputSchema = Schema.Struct({
   whenBusy: Schema.optional(TaskWhenBusySchema),
   passesOnFiles: Schema.optional(Schema.Literal(false)),
   forwardedFrom: Schema.optional(ForwardedFromSchema),
+  forwarded: Schema.optional(Schema.Array(ForwardedMessageSchema)),
+  forwardedNote: Schema.optional(NonEmptyStringSchema),
 })
 export type SpaceSubtreeSteerTaskInput = Schema.Schema.Type<
   typeof SpaceSubtreeSteerTaskInputSchema

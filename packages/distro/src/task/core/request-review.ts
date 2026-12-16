@@ -11,7 +11,10 @@ import {
 } from "@outer/gate/contracts/task-external"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm"
 import { Data, Effect, Option, Predicate, Schema } from "effect"
+import { taskRows } from "#outer/execution-core/task-row-schema"
+import { readJournalContent } from "#outer/journal/content"
 import {
   ConversationReader,
   orderConversation,
@@ -407,13 +410,31 @@ const decodeJsonText = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Json),
 )
 
+function withoutInternalMetadata(
+  payload: Schema.JsonObject,
+): Schema.JsonObject {
+  const metadata = jsonObjectOf(payload.metadata)
+  if (metadata === undefined || !("bashApprovalScope" in metadata))
+    return payload
+  const stripped: Schema.JsonObject = Object.fromEntries(
+    Object.entries(metadata).filter(([key]) => key !== "bashApprovalScope"),
+  )
+  return Object.fromEntries(
+    Object.entries(payload).map(([key, value]) => [
+      key,
+      key === "metadata" ? stripped : value,
+    ]),
+  )
+}
+
 function withoutRepeatedPatterns(
   payload: Schema.JsonObject,
 ): Schema.JsonObject {
-  const patterns = Schema.is(StringsSchema)(payload.patterns)
-    ? payload.patterns
+  const cleaned = withoutInternalMetadata(payload)
+  const patterns = Schema.is(StringsSchema)(cleaned.patterns)
+    ? cleaned.patterns
     : []
-  if (patterns.length === 0) return payload
+  if (patterns.length === 0) return cleaned
   const repeated = (value: Schema.Json | undefined) =>
     Predicate.isString(value) &&
     patterns.some((pattern) => value.includes(pattern))
@@ -429,7 +450,7 @@ function withoutRepeatedPatterns(
       ),
     )
   return Object.fromEntries(
-    Object.entries(payload)
+    Object.entries(cleaned)
       .filter(
         ([key, value]) => !(key === "authorityContext" && samePatterns(value)),
       )
@@ -442,6 +463,192 @@ function withoutRepeatedPatterns(
         ]
       }),
   )
+}
+
+const ReviewedBashRequestDefinitionSchema = Schema.fromJsonString(
+  Schema.Struct({
+    external: Schema.Struct({
+      kind: Schema.Literal("request"),
+      bodyRef: Schema.String,
+      reviewer: Schema.Struct({
+        pluginId: Schema.String,
+        id: Schema.String,
+      }),
+    }),
+  }),
+)
+
+const ReviewedBashRequestSettlementSchema = Schema.fromJsonString(
+  Schema.Struct({
+    externalResult: Schema.Struct({
+      kind: Schema.Literal("request"),
+      outcome: Schema.Literal("answered"),
+      bodyRef: Schema.NullOr(Schema.String),
+      answeredBy: Schema.optional(
+        Schema.Union([
+          Schema.Struct({
+            kind: Schema.Literal("reviewer"),
+            taskId: Schema.String,
+          }),
+          Schema.Struct({
+            kind: Schema.Literal("person"),
+          }),
+          Schema.Struct({
+            kind: Schema.Literal("task"),
+          }),
+        ]),
+      ),
+    }),
+  }),
+)
+
+const ReviewedBashBodySchema = Schema.Struct({
+  kind: Schema.Literal("permission"),
+  payload: Schema.Struct({
+    permission: Schema.Literals(["bash", "shell"]),
+    metadata: Schema.Struct({
+      placeId: Schema.String,
+      placeComputer: Schema.String,
+      bashApprovalScope: Schema.Struct({
+        keys: Schema.Array(Schema.NonEmptyString),
+        rulesDigest: Schema.NonEmptyString,
+      }),
+    }),
+  }),
+})
+
+const ReviewedBashAnswerSchema = Schema.Struct({
+  optionId: Schema.String,
+})
+
+export function approvedBashByReviewerInTaskTree(input: {
+  readonly spaceId: string
+  readonly rootId: string
+  readonly personId: string
+  readonly placeId: string
+  readonly computerId: string
+  readonly rulesDigest: string
+  readonly keys: ReadonlyArray<string>
+  readonly reviewerPluginId?: string | undefined
+}) {
+  if (input.keys.length === 0) return Effect.succeed(false)
+  return Effect.gen(function* () {
+    const database = yield* SqliteGatewayDatabase
+    const queries = yield* TaskQueryService
+    const rows = yield* database.db
+      .select({
+        taskId: taskRows.taskId,
+        definitionJson: taskRows.definitionJson,
+        settlementJson: taskRows.settlementJson,
+        createdAt: taskRows.createdAt,
+        resultRecordedAt: taskRows.resultRecordedAt,
+      })
+      .from(taskRows)
+      .where(
+        and(
+          eq(taskRows.rootId, input.rootId),
+          eq(taskRows.spaceId, input.spaceId),
+          eq(taskRows.personId, input.personId),
+          isNotNull(taskRows.resultRecordedAt),
+          isNotNull(taskRows.settlementJson),
+          sql`json_extract(${taskRows.definitionJson}, '$.external.kind') = 'request'`,
+          sql`json_extract(${taskRows.definitionJson}, '$.external.reviewer.id') IS NOT NULL`,
+          sql`json_extract(${taskRows.settlementJson}, '$.externalResult.outcome') = 'answered'`,
+        ),
+      )
+      .orderBy(
+        asc(taskRows.resultRecordedAt),
+        asc(taskRows.createdAt),
+        asc(taskRows.taskId),
+      )
+      .all()
+    const decodedRows: Array<{
+      readonly pluginId: string
+      readonly bodyRef: string
+      readonly resultRef: string
+      readonly answeredByReviewerTaskId: string | null
+    }> = []
+    for (const row of rows) {
+      if (row.settlementJson === null) continue
+      const def = Schema.decodeUnknownOption(
+        ReviewedBashRequestDefinitionSchema,
+      )(row.definitionJson)
+      const settled = Schema.decodeUnknownOption(
+        ReviewedBashRequestSettlementSchema,
+      )(row.settlementJson)
+      if (Option.isNone(def) || Option.isNone(settled)) continue
+      const resultRef = settled.value.externalResult.bodyRef
+      if (resultRef === null) continue
+      const answeredBy = settled.value.externalResult.answeredBy
+      decodedRows.push({
+        pluginId: def.value.external.reviewer.pluginId,
+        bodyRef: def.value.external.bodyRef,
+        resultRef,
+        answeredByReviewerTaskId:
+          answeredBy?.kind === "reviewer" ? answeredBy.taskId : null,
+      })
+    }
+    if (decodedRows.length === 0) return false
+    const digests = [
+      ...new Set(
+        decodedRows.flatMap((entry) => [entry.bodyRef, entry.resultRef]),
+      ),
+    ]
+    const content = yield* readJournalContent({ database, digests })
+    const needed = new Set(input.keys)
+    const approved = new Set<string>()
+    const reusableReview = new Map<string, boolean>()
+    for (const entry of decodedRows) {
+      const body = Schema.decodeUnknownOption(ReviewedBashBodySchema)(
+        content.get(entry.bodyRef),
+      )
+      const answer = Schema.decodeUnknownOption(ReviewedBashAnswerSchema)(
+        content.get(entry.resultRef),
+      )
+      if (Option.isNone(body) || Option.isNone(answer)) continue
+      const metadata = body.value.payload.metadata
+      if (
+        metadata.placeId !== input.placeId ||
+        metadata.placeComputer !== input.computerId ||
+        metadata.bashApprovalScope.rulesDigest !== input.rulesDigest
+      )
+        continue
+      const scopeKeys = metadata.bashApprovalScope.keys
+      if (!scopeKeys.some((key) => needed.has(key))) continue
+      const optionId = answer.value.optionId
+      if (optionId === "deny" || optionId === "reject") {
+        for (const key of scopeKeys) approved.delete(key)
+        continue
+      }
+      if (optionId !== "approve" || entry.answeredByReviewerTaskId === null)
+        continue
+      if (
+        input.reviewerPluginId !== undefined &&
+        entry.pluginId !== input.reviewerPluginId
+      )
+        continue
+      const reviewTaskId = entry.answeredByReviewerTaskId
+      let allowed = reusableReview.get(reviewTaskId)
+      if (allowed === undefined) {
+        const reviewTask = yield* queries.getTask(reviewTaskId)
+        const judged = Option.isSome(reviewTask)
+          ? settledReviewJudgement(
+              reviewTask.value,
+              "the reviewer could not finish its review",
+            )
+          : Option.none()
+        allowed =
+          Option.isSome(judged) &&
+          judged.value.kind === "allow" &&
+          (judged.value.risk === "low" || judged.value.risk === "medium")
+        reusableReview.set(reviewTaskId, allowed)
+      }
+      if (allowed) {
+        for (const key of scopeKeys) approved.add(key)
+      }
+    }
+    return input.keys.every((key) => approved.has(key))
+  }).pipe(Effect.orElseSucceed(() => false))
 }
 
 function wholeAction(action: Schema.Json) {

@@ -1,5 +1,7 @@
 import { Schema, Option } from "effect"
 import {
+  completedToolContent,
+  completedToolReceipt,
   nativeProgramOperations,
   type NativeProgramOperation,
   type ProgramAccess,
@@ -94,8 +96,7 @@ function declared(schema: ToolExecutionJsonSchema | undefined) {
   return schema ? ("declared" as const) : ("opaque" as const)
 }
 const fields = Schema.decodeUnknownOption(ToolExecutionJsonSchema)
-function typeOf(document: ToolExecutionJsonSchema | undefined) {
-  if (!document) return "unknown"
+function expanded(document: ToolExecutionJsonSchema) {
   const active = new Set<string>()
   let remaining = 2048
   function expand(
@@ -141,7 +142,36 @@ function typeOf(document: ToolExecutionJsonSchema | undefined) {
     }
     return result
   }
-  return toolExecutionJsonSchemaToTypeScript(expand(document, 0))
+  return expand(document, 0)
+}
+
+function typeOf(document: ToolExecutionJsonSchema | undefined) {
+  return document
+    ? toolExecutionJsonSchemaToTypeScript(expanded(document))
+    : "unknown"
+}
+
+function programOutput(
+  entry: ToolExecutionCatalogEntry,
+): ToolExecutionJsonSchema | undefined {
+  const result = entry.program?.result
+  if (!entry.program?.returnsJob)
+    return result?.schema ?? getExecutionSurfaceToolOutputJsonSchema(entry.tool)
+  return {
+    type: "object",
+    required: ["content", "details"],
+    properties: {
+      content: expanded(completedToolContent),
+      details: {
+        type: "object",
+        required: result ? ["job", "structuredContent"] : ["job"],
+        properties: {
+          job: expanded(completedToolReceipt),
+          structuredContent: result ? expanded(result.schema) : {},
+        },
+      },
+    },
+  }
 }
 
 export function operationDescriptor(
@@ -151,10 +181,7 @@ export function operationDescriptor(
   const input = entry
     ? getExecutionSurfaceToolInputJsonSchema(entry.tool)
     : native.inputSchema
-  const output = entry
-    ? (entry.program?.result?.schema ??
-      getExecutionSurfaceToolOutputJsonSchema(entry.tool))
-    : native.outputSchema
+  const output = entry ? programOutput(entry) : native.outputSchema
   const inputTypeScript = typeOf(input)
   const outputTypeScript = typeOf(output)
   const namespace = path.substring(0, path.lastIndexOf("."))

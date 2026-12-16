@@ -8,6 +8,8 @@ import { leadComputerStatusKey } from "@outer/gate/contracts/lead-computer-statu
 import {
   leadComputerServicesKey,
   LeadComputerServicesValueSchema,
+  TOOL_JOB_SERVICE,
+  GATEWAY_HANDLE_SERVICE,
   type ComputerServiceName,
 } from "@outer/gate/contracts/lead-computer-services"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
@@ -35,6 +37,9 @@ const decodeOffers = Schema.decodeUnknownOption(
 const decodeStatement = Schema.decodeUnknownOption(
   Schema.fromJsonString(LeadConnectionStatementSchema),
 )
+
+const needsAdvertisement = (service: ComputerServiceName) =>
+  service === TOOL_JOB_SERVICE || service === GATEWAY_HANDLE_SERVICE
 
 const olderSentence = (input: {
   readonly computerName: string
@@ -97,6 +102,7 @@ export const computerServiceCallsLayer = Layer.effect(
             offered: services.value.services.includes(input.service),
             ended,
           }
+        if (needsAdvertisement(input.service)) return { offered: false, ended }
         const offers = Option.flatMap(valueOf(statusKey), (row) =>
           decodeOffers(row.valueJson),
         )
@@ -105,7 +111,12 @@ export const computerServiceCallsLayer = Layer.effect(
             Option.isNone(offers) || offers.value.offers.includes("services"),
           ended,
         }
-      }).pipe(Effect.orElseSucceed(() => ({ offered: true, ended: false })))
+      }).pipe(
+        Effect.orElseSucceed(() => ({
+          offered: !needsAdvertisement(input.service),
+          ended: false,
+        })),
+      )
 
     const statementCounts = (input: {
       readonly personId: string
@@ -162,6 +173,7 @@ export const computerServiceCallsLayer = Layer.effect(
       })
 
     return ComputerServiceCalls.of({
+      offers: (input) => Effect.map(leadSays(input), (said) => said.offered),
       ask: (input) =>
         Effect.gen(function* () {
           const said = yield* leadSays(input)

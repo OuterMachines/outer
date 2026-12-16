@@ -1,7 +1,7 @@
 import { FleetFactJsonValueSchema } from "@outer/gate/contracts/fleet-fact"
 import type { PhysicalExecutionReceipt } from "@outer/gate/contracts/execution-host"
 import type { DeclaredJobReceipt } from "@outer/gate/contracts/space-resources"
-import type { JobCommandResult } from "@outer/gate/contracts/space-resources/job-peer"
+import type { JobResult } from "@outer/gate/contracts/space-resources/job-peer"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import { Effect, Schema } from "effect"
 import { ConversationReader } from "#outer/conversation/conversation-reader"
@@ -115,7 +115,7 @@ export function keepJobReceipt(
   record: RecordedJob,
   receipt: DeclaredJobReceipt,
   physical?: PhysicalExecutionReceipt,
-  result?: JobCommandResult,
+  result?: JobResult,
 ) {
   return Effect.gen(function* () {
     const { receiptId, requestDigest, revision } = receipt

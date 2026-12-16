@@ -104,7 +104,9 @@ export function currentSchemaModuleFromDrizzleTables(input: {
   readonly id: string
   readonly owner: string
   readonly tables: ReadonlyArray<SQLiteTable>
+  readonly ifNotExists?: boolean
 }): CurrentSchemaModule {
+  const guard = input.ifNotExists ? "IF NOT EXISTS " : ""
   const statements: CurrentSchemaModule["statements"][number][] = []
   for (const table of input.tables) {
     const config = getTableConfig(table)
@@ -156,7 +158,7 @@ export function currentSchemaModuleFromDrizzleTables(input: {
       (check) =>
         `CONSTRAINT ${quoteIdentifier(check.name)} CHECK (${renderSqlFragment(check.value)})`,
     )
-    const tableSql = `CREATE TABLE ${quoteIdentifier(config.name)} (${[
+    const tableSql = `CREATE TABLE ${guard}${quoteIdentifier(config.name)} (${[
       ...columns,
       ...primaryKeys,
       ...uniqueConstraints,
@@ -169,7 +171,7 @@ export function currentSchemaModuleFromDrizzleTables(input: {
       statement: sql.raw(tableSql),
     })
     for (const index of config.indexes) {
-      const indexSql = `CREATE ${index.config.unique ? "UNIQUE " : ""}INDEX ${quoteIdentifier(index.config.name)} ON ${quoteIdentifier(config.name)} (${index.config.columns
+      const indexSql = `CREATE ${index.config.unique ? "UNIQUE " : ""}INDEX ${guard}${quoteIdentifier(index.config.name)} ON ${quoteIdentifier(config.name)} (${index.config.columns
         .map((column) => {
           if ("name" in column && typeof column.name === "string") {
             return quoteIdentifier(column.name)

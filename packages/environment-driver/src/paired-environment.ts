@@ -839,6 +839,7 @@ export function makePairedEnvironment(
           readonly gateway: string
           readonly from: string
           readonly state: LinkState | undefined
+          readonly oneWay: boolean
         }) =>
           Effect.gen(function* () {
             if (input.state !== "cut" && input.state !== "restored")
@@ -854,7 +855,9 @@ export function makePairedEnvironment(
                 "invalid_input",
                 "Those two Gateways are not paired with each other.",
               )
-            const chosen = [input.gateway, input.from].flatMap((name) =>
+            const chosen = (
+              input.oneWay ? [input.gateway] : [input.gateway, input.from]
+            ).flatMap((name) =>
               (gateways.get(name)?.relays ?? []).map((relay) => ({
                 gateway: name,
                 relay,
@@ -885,6 +888,7 @@ export function makePairedEnvironment(
               gateway: command.gateway ?? "first",
               from: value.from,
               state: value.state,
+              oneWay: value.oneWay === true,
             })
           const named = [...gateways].flatMap(([name, owned]) =>
             owned.relays.map((relay) => ({ gateway: name, relay })),

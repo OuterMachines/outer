@@ -1,3 +1,8 @@
+import { TOOL_DISPATCH_PREFIX, toolCallIdSegment } from "@outer/services/tool"
+import {
+  ToolProgramLifecycleRepository,
+  type ToolProgramLifecycleRepositoryApi,
+} from "#outer/task/invocation/tool-program-lifecycle-repository"
 import {
   jobProcesses,
   runningProcessRefusal,
@@ -526,6 +531,8 @@ type TaskVerbControlOperations = {
     readonly from?: MessageInput["from"]
     readonly steeredBy?: MessageInput["steeredBy"]
     readonly forwardedFrom?: MessageInput["forwardedFrom"]
+    readonly forwarded?: MessageInput["forwarded"]
+    readonly forwardedNote?: MessageInput["forwardedNote"]
     readonly passesOnFiles?: MessageInput["passesOnFiles"]
     readonly origin?: MessageInput["origin"]
     readonly asks?: TaskSteeringAsk
@@ -668,6 +675,7 @@ type TaskVerbDependencies = {
       >
     | undefined
   readonly handles?: HandleServiceApi | undefined
+  readonly toolPrograms?: ToolProgramLifecycleRepositoryApi | undefined
   readonly gatewayPorts?: Effect.Effect<ReadonlyArray<number>> | undefined
   readonly harnesses?:
     | ((
@@ -911,7 +919,7 @@ function messageCommandKey(
     const message =
       toolCallId !== undefined
         ? toolCallId
-        : `text:${yield* sha256Hex([said.text ?? (said.forward ?? []).join("\n")])}`
+        : `text:${yield* sha256Hex([said.text ?? "", ...(said.forward ?? [])])}`
     return `${controlCommandKey(invocation)(targetTaskId)}:${message}`
   })
 }
@@ -1220,27 +1228,33 @@ function turnTask(
           }),
           output: subtreeCommandOutput,
         })
-      const sent = yield* Effect.forEach(forwarded, (turn) =>
-        steer({
+      const [firstForwarded] = forwarded
+      if (firstForwarded !== undefined) {
+        const request: Types.Mutable<SpaceSubtreeSteerTaskInput> = {
           taskId: target,
-          guidance: turn.text,
-          files: turn.files,
-          forwardedFrom: turn.from,
-          ...(note === undefined ? {} : { passesOnFiles: false }),
-        }),
-      )
-      if (note === undefined) {
-        const last = sent.at(-1)
-        if (last !== undefined) return last
+          guidance: forwarded.map((turn) => turn.text).join("\n\n"),
+          files: messageFilesNamedApart([
+            ...forwarded.flatMap((turn) => turn.files),
+            ...files,
+          ]),
+          forwardedFrom: firstForwarded.from,
+        }
+        if (forwarded.length > 1)
+          request.forwarded = forwarded.map((turn) => ({
+            from: turn.from,
+            text: turn.text,
+          }))
+        if (note !== undefined) request.forwardedNote = note
+        return yield* steer(request)
+      }
+      if (note === undefined)
         return yield* refusal(
           "tools.tasks.update action message had nothing to forward.",
         )
-      }
       return yield* steer({
         taskId: target,
         guidance: note,
         files,
-        ...(forwarded.length === 0 ? {} : { passesOnFiles: false }),
       })
     }
     const conversationSender = toConversation
@@ -1309,7 +1323,10 @@ function turnTask(
     told.push(...notices)
     const handedWithMessage =
       forwarded.length > 0
-        ? named
+        ? messageFilesNamedApart([
+            ...forwarded.flatMap((turn) => turn.files),
+            ...named,
+          ])
         : messageFilesNamedApart([
             ...(yield* filesOfDelivery(deps, invocation)),
             ...named,
@@ -1327,34 +1344,41 @@ function turnTask(
           requestedAt: invocation.caller.startedAt,
         })
         .pipe(Effect.mapError(errorFromUnknown))
-    const delivered = yield* deliverForwarded({
-      deps,
-      invocation,
-      taskId: target.taskId,
-      forwarded,
-      commandKey,
-      whenBusy,
-      noteFollows: note !== undefined,
-    })
-    if (note === undefined)
-      return yield* messageSent({
-        deps,
-        target,
-        accepted: delivered.at(-1)?.kind ?? "replayed",
-      })
+    const [firstForwarded] = forwarded
+    const guidance =
+      firstForwarded !== undefined
+        ? forwarded.map((turn) => turn.text).join("\n\n")
+        : note
+    if (guidance === undefined)
+      return yield* refusal(
+        "tools.tasks.update action message had nothing to forward.",
+      )
     const steer: Types.Mutable<
       Parameters<TaskVerbControlOperations["accept"]>[0]
     > = {
       actorTaskId: invocation.task.taskId,
       authorityRefs: invocation.authorityRefs,
       evidenceRefs: [],
-      guidance: note,
+      guidance,
       taskId: target.taskId,
       commandKey,
       requestedAt: invocation.caller.startedAt,
     }
     if (handedWithMessage.length > 0) steer.files = handedWithMessage
-    if (forSomeoneElse)
+    if (firstForwarded !== undefined) {
+      steer.steeredBy = {
+        kind: "person",
+        personId:
+          forwarded.at(-1)?.personId ?? invocation.task.identity.personId,
+      }
+      steer.forwardedFrom = firstForwarded.from
+      if (forwarded.length > 1)
+        steer.forwarded = forwarded.map((turn) => ({
+          from: turn.from,
+          text: turn.text,
+        }))
+      if (note !== undefined) steer.forwardedNote = note
+    } else if (forSomeoneElse)
       steer.steeredBy = { kind: "runtime", personId: target.identity.personId }
     if (sender !== undefined) {
       steer.steeredBy = { kind: "person", personId: sender.account.personId }
@@ -1370,7 +1394,6 @@ function turnTask(
         metadata: { [TYPED_BY_PERSON_KEY]: true },
       }
     }
-    if (forwarded.length > 0) steer.passesOnFiles = false
     if (whenBusy !== undefined) steer.whenBusy = whenBusy
     const sent = (accepted: string) => messageSent({ deps, target, accepted })
     const database = deps.database
@@ -1549,23 +1572,14 @@ function turnOnTheComputerThatHolds(
           )
         return relayed
       })
+    const forwardedHere = forwarded.find((turn) => turn.from.taskId === taskId)
+    if (forwardedHere !== undefined)
+      return yield* refusal(
+        `forward_same_conversation: message ${forwardedHere.from.turnId} was sent in ${taskId}, so forwarding it there would post it a second time. Nothing was sent. Name the Task it is for in taskId; tools.tasks.search marks the conversation itself with conversation: true.`,
+      )
     yield* keepFiles
     const note = args.text
-    const passedOn = yield* Effect.forEach(forwarded, (turn) =>
-      relay({
-        commandId: `${commandKey}:forwarded:${turn.from.turnId}`,
-        sentBy: "person",
-        personId: turn.personId ?? invocation.task.identity.personId,
-        text: turn.text,
-        fromTask: {
-          taskId: invocation.task.taskId,
-          forwardedFrom: turn.from,
-          files: turn.files,
-          ...(note === undefined ? {} : { passesOnFiles: false }),
-        },
-      }),
-    )
-    const answer = (relayed: (typeof passedOn)[number] | undefined) =>
+    const answer = (relayed: RelayedTaskCommand | undefined) =>
       toldWith(
         {
           summary:
@@ -1582,14 +1596,47 @@ function turnOnTheComputerThatHolds(
         } satisfies TaskCallableInvocationOutput,
         notices,
       )
-    if (note === undefined) return answer(passedOn.at(-1))
+    const [firstForwarded] = forwarded
+    if (firstForwarded !== undefined) {
+      const fromTask: Types.Mutable<
+        NonNullable<
+          Extract<TaskVerbCommand, { readonly kind: "task.turn" }>["fromTask"]
+        >
+      > = {
+        taskId: invocation.task.taskId,
+        forwardedFrom: firstForwarded.from,
+        files: messageFilesNamedApart([
+          ...forwarded.flatMap((turn) => turn.files),
+          ...files,
+        ]),
+      }
+      if (forwarded.length > 1)
+        fromTask.forwarded = forwarded.map((turn) => ({
+          from: turn.from,
+          text: turn.text,
+        }))
+      if (note !== undefined) fromTask.forwardedNote = note
+      return answer(
+        yield* relay({
+          commandId: commandKey,
+          sentBy: "person",
+          personId:
+            forwarded.at(-1)?.personId ?? invocation.task.identity.personId,
+          text: forwarded.map((turn) => turn.text).join("\n\n"),
+          fromTask,
+        }),
+      )
+    }
+    if (note === undefined)
+      return yield* refusal(
+        "tools.tasks.update action message had nothing to forward.",
+      )
     const fromTask: Types.Mutable<
       NonNullable<
         Extract<TaskVerbCommand, { readonly kind: "task.turn" }>["fromTask"]
       >
     > = { taskId: invocation.task.taskId }
     if (files.length > 0) fromTask.files = files
-    if (forwarded.length > 0) fromTask.passesOnFiles = false
     return answer(
       yield* relay({
         commandId: commandKey,
@@ -1600,48 +1647,6 @@ function turnOnTheComputerThatHolds(
       }),
     )
   })
-}
-
-function deliverForwarded(input: {
-  readonly deps: TaskVerbDependencies
-  readonly invocation: TaskPublishedToolInvocationInput
-  readonly taskId: string
-  readonly forwarded: ReadonlyArray<ForwardedTurn>
-  readonly commandKey: string
-  readonly whenBusy: TaskWhenBusy | undefined
-  readonly noteFollows: boolean
-}) {
-  const { deps, invocation, taskId, whenBusy } = input
-  return Effect.forEach(input.forwarded, (turn) =>
-    Effect.gen(function* () {
-      if (deps.control === undefined)
-        return yield* refusal(
-          `${verbOf(invocation)} requires the scheduler's steering authority.`,
-        )
-      const message: Types.Mutable<
-        Parameters<TaskVerbControlOperations["accept"]>[0]
-      > = {
-        actorTaskId: invocation.task.taskId,
-        steeredBy: {
-          kind: "person",
-          personId: turn.personId ?? invocation.task.identity.personId,
-        },
-        forwardedFrom: turn.from,
-        authorityRefs: invocation.authorityRefs,
-        evidenceRefs: [],
-        guidance: turn.text,
-        taskId,
-        commandKey: `${input.commandKey}:forwarded:${turn.from.turnId}`,
-        requestedAt: invocation.caller.startedAt,
-        files: turn.files,
-      }
-      if (input.noteFollows) message.passesOnFiles = false
-      if (whenBusy !== undefined) message.whenBusy = whenBusy
-      return yield* deps.control
-        .accept(message)
-        .pipe(Effect.mapError(errorFromUnknown))
-    }),
-  )
 }
 
 function senderConversation(
@@ -2233,6 +2238,32 @@ function discardUnmergedForSettle(
   })
 }
 
+function isCallingProgramExecution(
+  toolCallId: string | undefined,
+  record: Pick<
+    Effect.Success<
+      ReturnType<ToolProgramLifecycleRepositoryApi["listForAttempt"]>
+    >[number],
+    "executionId" | "owner"
+  >,
+) {
+  if (toolCallId === undefined) return false
+  if (
+    toolCallId === record.owner.controllerToolCallId ||
+    toolCallId.startsWith(`${record.owner.controllerToolCallId}:`)
+  )
+    return true
+  if (!toolCallId.startsWith(`${TOOL_DISPATCH_PREFIX}:`)) return false
+  const segments = toolCallId.split(":")
+  if (segments.length < 4) return false
+  const executionSegment = segments[3]
+  if (executionSegment === toolCallIdSegment(record.executionId)) return true
+  return (
+    executionSegment === "program" &&
+    segments[2] === toolCallIdSegment(record.owner.controllerToolCallId)
+  )
+}
+
 function settleOwnAtTurnEnd(
   deps: TaskVerbDependencies,
   invocation: TaskPublishedToolInvocationInput,
@@ -2252,6 +2283,27 @@ function settleOwnAtTurnEnd(
         .join("; ")
       return yield* refusal(
         `open_questions: you have unanswered questions or drafted forms still waiting for a reply, so you did not settle: ${listed}. End your turn without calling settle so they stay open and the answer wakes you.`,
+      )
+    }
+    const activePrograms =
+      deps.toolPrograms === undefined
+        ? []
+        : (yield* deps.toolPrograms
+            .listForAttempt({
+              taskId: invocation.task.taskId,
+              attemptId: invocation.caller.attemptId,
+            })
+            .pipe(Effect.mapError(errorFromUnknown))).filter(
+            (record) =>
+              (record.status === "pending" ||
+                record.status === "running" ||
+                record.status === "paused") &&
+              !isCallingProgramExecution(invocation.caller.toolCallId, record),
+          )
+    if (activePrograms.length > 0) {
+      const executionIds = activePrograms.map((record) => record.executionId)
+      return yield* refusal(
+        `program_running: You have active program_run execution(s) (${executionIds.join(", ")}), so you did not settle. Wait for each with program_resume or stop it with program_resume({ execution_id, terminate: true }), then call update_task({ action: "settle" }) again.`,
       )
     }
     const keepsOpen =
@@ -2314,6 +2366,8 @@ function settleOwnAtTurnEnd(
       Effect.provideService(SqliteGatewayDatabase, database),
       Effect.mapError(errorFromUnknown),
     )
+    if (!keepsOpen && deps.handles !== undefined)
+      yield* deps.handles.onTaskSettling(invocation.task.taskId)
     return {
       summary: [
         keepsOpen
@@ -4791,7 +4845,11 @@ function childHandleGateway(
       return yield* refusal(
         "Only the computer holding the parent Task can confirm child handles.",
       )
-    return seat.computer.computerId
+    return (
+      (yield* (
+        deps.handles?.gatewayHome(parent.taskId) ?? Effect.succeed(undefined)
+      )) ?? seat.computer.computerId
+    )
   })
 }
 
@@ -7664,6 +7722,9 @@ export const taskVerbRegistrationLayer = Layer.effectDiscard(
     const places = yield* Effect.serviceOption(TaskPlaces)
     const placeAuthority = yield* Effect.serviceOption(TaskPlaceAuthority)
     const handles = yield* Effect.serviceOption(HandleService)
+    const toolPrograms = yield* Effect.serviceOption(
+      ToolProgramLifecycleRepository,
+    )
     const placesLink = yield* Effect.serviceOption(PlacesPeerLink)
     const taskSelection = yield* Effect.serviceOption(TaskSelection)
     const taskFilesLocation = (file: {
@@ -8163,6 +8224,7 @@ export const taskVerbRegistrationLayer = Layer.effectDiscard(
       jobs: Option.getOrUndefined(jobs),
       places: Option.getOrUndefined(places),
       handles: Option.getOrUndefined(handles),
+      toolPrograms: Option.getOrUndefined(toolPrograms),
       placeReaches: Option.isNone(placesLink)
         ? undefined
         : placesLink.value.reaches,

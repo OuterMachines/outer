@@ -20,8 +20,9 @@ import {
 } from "@outer/gate/contracts/space-resources"
 import {
   JobFileAccessSchema,
-  JobCommandResultSchema,
-  type JobCommandResult,
+  JobResultSchema,
+  jobResultMatches,
+  type JobResult,
 } from "@outer/gate/contracts/space-resources/job-peer"
 import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
@@ -52,7 +53,7 @@ export type RecordedJob = {
   readonly receipt: DeclaredJobReceipt | null
   readonly physical: PhysicalExecutionReceipt | null
   readonly canceled: boolean
-  readonly commandResult: JobCommandResult | null
+  readonly commandResult: JobResult | null
   readonly startEntry?: string | undefined
   readonly actorId?: string | undefined
   readonly startedAt?: number | undefined
@@ -158,7 +159,7 @@ const decodeReceipt = Schema.decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 const decodeCommandResult = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(JobCommandResultSchema),
+  Schema.fromJsonString(JobResultSchema),
   { onExcessProperty: "error" },
 )
 const decodePhysical = Schema.decodeUnknownEffect(
@@ -225,9 +226,13 @@ function readJob(
     if (
       commandResult &&
       (!receipt ||
-        (receipt.outcome.state === "completed"
-          ? commandResult.exitCode !== 0
-          : receipt.outcome.state !== "failed"))
+        (receipt.outcome.state !== "completed" &&
+          receipt.outcome.state !== "failed") ||
+        !jobResultMatches(
+          request.job.workload,
+          commandResult,
+          receipt.outcome.state === "completed",
+        ))
     )
       return yield* Effect.fail(unreadable())
     const physical =
@@ -466,7 +471,7 @@ export function recordJobReceipt(
   record: RecordedJob,
   next: DeclaredJobReceipt,
   physical?: PhysicalExecutionReceipt,
-  commandResult?: JobCommandResult,
+  commandResult?: JobResult,
 ) {
   return Effect.gen(function* () {
     const receipt = yield* Schema.decodeUnknownEffect(
@@ -481,7 +486,11 @@ export function recordJobReceipt(
       (!(physical ?? record.physical) ||
         (receipt.outcome.state !== "completed" &&
           receipt.outcome.state !== "failed") ||
-        (receipt.outcome.state === "completed" && commandResult.exitCode !== 0))
+        !jobResultMatches(
+          record.request.job.workload,
+          commandResult,
+          receipt.outcome.state === "completed",
+        ))
     )
       return yield* Effect.fail(changed())
     const commandResultJson = commandResult
@@ -675,6 +684,30 @@ export function uncertainCommand(input: JobReader, argv: readonly string[]) {
       .limit(1)
       .pipe(Effect.mapError(unreadable))
     return match?.id
+  })
+}
+export function uncertainTool(input: JobReader, address: string) {
+  return Effect.gen(function* () {
+    const { db } = yield* SqliteGatewayDatabase
+    const records = yield* db
+      .select({ id: jobs.id, request: jobs.requestJson })
+      .from(jobs)
+      .where(
+        and(
+          visibleJob(input),
+          inArray(jobs.state, ["starting", "needs_review"]),
+        ),
+      )
+      .orderBy(desc(jobs.updatedAt), desc(jobs.id))
+      .pipe(Effect.mapError(unreadable))
+    for (const record of records) {
+      const { job } = yield* decodeRequest(record.request).pipe(
+        Effect.mapError(unreadable),
+      )
+      if (job.workload.kind === "tool" && job.workload.tool === address)
+        return record.id
+    }
+    return undefined
   })
 }
 export function jobForStage(input: JobReader, stageId: string) {

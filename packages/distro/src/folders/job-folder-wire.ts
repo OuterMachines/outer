@@ -1,4 +1,7 @@
-import { PAGED_VOLUME_SERVICE } from "@outer/gate/contracts/lead-computer-services"
+import {
+  PAGED_VOLUME_SERVICE,
+  TOOL_JOB_SERVICE,
+} from "@outer/gate/contracts/lead-computer-services"
 import {
   JobFolderPeerReplySchema,
   type JobFolderPeerRequest,
@@ -31,12 +34,13 @@ export function askJobFolder(
       key,
       action,
     }
+    const tool = input.request.job.workload.kind === "tool"
     const result = yield* askComputerService({
       personId: input.actor.contextIdentityId,
       computerId,
       computerName: computerId,
-      service: PAGED_VOLUME_SERVICE,
-      name: "folder-stage.request",
+      service: tool ? TOOL_JOB_SERVICE : PAGED_VOLUME_SERVICE,
+      name: tool ? "tool-folder-stage.request" : "folder-stage.request",
       lane: read && action.kind !== "status" ? "bulk" : "calls",
       value,
       within: Duration.seconds(read ? 30 : 120),

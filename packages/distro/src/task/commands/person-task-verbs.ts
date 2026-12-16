@@ -386,6 +386,10 @@ function turnMessage(
   if (command.whenBusy !== undefined) message.whenBusy = command.whenBusy
   if (command.fromTask?.forwardedFrom !== undefined)
     message.forwardedFrom = command.fromTask.forwardedFrom
+  if (command.fromTask?.forwarded !== undefined)
+    message.forwarded = command.fromTask.forwarded
+  if (command.fromTask?.forwardedNote !== undefined)
+    message.forwardedNote = command.fromTask.forwardedNote
   if (command.fromTask?.files !== undefined)
     message.files = command.fromTask.files
   if (command.fromTask?.passesOnFiles !== undefined)

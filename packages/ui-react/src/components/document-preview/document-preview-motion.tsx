@@ -101,11 +101,16 @@ const startDocumentPreviewMotion = (
   let pendingRelease: number | undefined
   dialog.style.animation = "none"
   if (origin !== undefined) hold(origin)
-  const backdrop = (from: number, to: number, duration: number) =>
+  const backdrop = (
+    from: number,
+    to: number,
+    duration: number,
+    fill: FillMode = "none",
+  ) =>
     dialog.animate([{ opacity: from }, { opacity: to }], {
       duration,
       easing: "ease-out",
-      fill: "both",
+      fill,
       pseudoElement: "::backdrop",
     })
   const begin = () => {
@@ -164,7 +169,7 @@ const startDocumentPreviewMotion = (
             duration: FADE_MS,
             fill: "both",
           }),
-          backdrop(1, 0, FADE_MS),
+          backdrop(1, 0, FADE_MS, "both"),
         ]
         Effect.runFork(
           settled(fades, FADE_MS).pipe(Effect.andThen(Effect.sync(finish))),
@@ -188,7 +193,7 @@ const startDocumentPreviewMotion = (
               ],
           { duration: CLOSE_MS, easing: CLOSE_EASING, fill: "both" },
         ),
-        backdrop(1, 0, CLOSE_MS),
+        backdrop(1, 0, CLOSE_MS, "both"),
       ]
       const inner = content()
       if (inner !== null)

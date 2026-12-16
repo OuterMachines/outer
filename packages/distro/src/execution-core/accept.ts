@@ -31,6 +31,7 @@ import {
   liveAttemptsOf,
   nowIso,
   queueInput,
+  queuedEventRefs,
   readAttempt,
   unconsumedInputs,
   type AcceptRead,
@@ -447,7 +448,8 @@ export function acceptEvent<E, R>(input: {
           const waits =
             live !== undefined ||
             admission.archived ||
-            latest?.outcome === "crashed" ||
+            (latest?.outcome === "crashed" &&
+              !(yield* tasks.crashHoldGivesWay(input.taskId))) ||
             (yield* admission.gates.pipe(
               Effect.map(
                 (gates) =>
@@ -491,6 +493,43 @@ export function acceptEvent<E, R>(input: {
       attributes: { taskId: input.taskId, event: input.event },
     }),
   )
+}
+
+export function startHeldByCrash(taskId: string) {
+  return Effect.gen(function* () {
+    const store = yield* ExecutionCoreCommit
+    const tasks = yield* ExecutionCoreTasks
+    const at = yield* nowIso
+    const committed = yield* store.commit(
+      [taskId],
+      Effect.gen(function* () {
+        const admission = yield* tasks.admits(taskId)
+        if (admission === null || admission.closed || admission.archived)
+          return null
+        if ((yield* liveAttemptOf(taskId)) !== undefined) return null
+        if ((yield* latestAttemptOf(taskId))?.outcome !== "crashed") return null
+        if ((yield* tasks.heldBy(taskId)) !== null) return null
+        if (!(yield* tasks.crashHoldGivesWay(taskId))) return null
+        if ((yield* queuedEventRefs(taskId)).length === 0) return null
+        if (
+          yield* admission.gates.pipe(
+            Effect.map((gates) => gates.askRefused || gates.gatesWait),
+          )
+        )
+          return null
+        const started = yield* startWithin({ taskId, inputs: [], at })
+        return {
+          attempt: started.attempt,
+          grant: started.grant,
+          released: started.resumes ? yield* releasedBelow(taskId, at) : null,
+        }
+      }),
+    )
+    if (committed === null) return false
+    yield* runInBackground(committed)
+    if (committed.released !== null) yield* afterRelease(committed.released)
+    return true
+  }).pipe(Effect.withSpan("execution-core.accept.held-by-crash"))
 }
 
 export function acceptAnswer<E, R>(input: {

@@ -1,5 +1,6 @@
 import {
   JobCommandResultSchema,
+  JobToolResultSchema,
   JobResourceMinimumsSchema,
 } from "@outer/gate/contracts/space-resources/job-peer"
 import { ExecutionSurfaceResourceQuantitiesSchema } from "@outer/gate/contracts/execution-surface-placement"
@@ -15,6 +16,9 @@ import {
   FolderReadFileSchema,
   FolderFileTargetSchema,
   FolderPublishFileSchema,
+  ProgramJobFileSchema,
+  ProgramJobInputFileSchema,
+  ProgramJobOutputFileSchema,
   SpaceResourceFailureSchema,
 } from "@outer/gate/contracts/space-resources"
 export { NativeInputAnswerSchema } from "@outer/gate/contracts/native-input"
@@ -699,16 +703,34 @@ export type RunnerCommandPayload = Schema.Schema.Type<
 >
 
 export const RunnerWithdrawnToolsSchema = Schema.Array(NonEmptyString)
-export const RunnerChildWaitSchema = Schema.NonEmptyArray(NonEmptyString).check(
+const RunnerChildWaitIdsSchema = Schema.NonEmptyArray(NonEmptyString).check(
   Schema.isMaxLength(64),
 )
-export const RunnerChildOutcomeSchema = Schema.NullOr(
+export const RunnerChildWaitSchema = Schema.Union([
+  RunnerChildWaitIdsSchema,
   Schema.Struct({
-    taskId: NonEmptyString,
-    outcome: Schema.Literals(["succeeded", "failed", "canceled"]),
-    recordedAt: NonEmptyString,
+    taskIds: RunnerChildWaitIdsSchema,
+    timeoutMs: Schema.optionalKey(
+      Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    ),
   }),
+])
+export type RunnerChildWait = typeof RunnerChildWaitSchema.Type
+export const RunnerChildOutcomeSchema = Schema.NullOr(
+  Schema.Union([
+    Schema.Struct({
+      taskId: NonEmptyString,
+      outcome: Schema.Literals(["succeeded", "failed", "canceled"]),
+      recordedAt: NonEmptyString,
+    }),
+    Schema.Struct({
+      timedOut: Schema.Literal(true),
+      taskId: NonEmptyString,
+      state: NonEmptyString,
+    }),
+  ]),
 )
+export type RunnerChildOutcome = typeof RunnerChildOutcomeSchema.Type
 export const RunnerCommandResultSchema = Schema.Union([
   Schema.Struct({
     ok: Schema.Literal(true),
@@ -743,26 +765,15 @@ export const ProgramCommandSchema = Schema.Struct({
 })
 export type ProgramCommand = Schema.Schema.Type<typeof ProgramCommandSchema>
 const jobPath = FolderFileTargetSchema.fields.path
-const fileMode = Schema.optionalKey(Schema.Literals(["versioned", "volume"]))
-const aliasFile = Schema.Struct({
-  mode: fileMode,
-  alias: TaskFolderNameSchema,
-  path: jobPath,
-})
-const files = Schema.Record(jobPath, aliasFile).check(
+const fileMode = ProgramJobFileSchema.fields.mode
+const files = Schema.Record(jobPath, ProgramJobInputFileSchema).check(
   Schema.makeFilter((value) =>
     Object.keys(value).length <= 128
       ? undefined
       : "A job accepts at most 128 files.",
   ),
 )
-const markedFiles = Schema.Record(
-  jobPath,
-  Schema.Struct({
-    ...aliasFile.fields,
-    expected: Schema.optionalKey(FolderPublishFileSchema.fields.expected),
-  }),
-).check(
+const markedFiles = Schema.Record(jobPath, ProgramJobOutputFileSchema).check(
   Schema.makeFilter((value) =>
     Object.keys(value).length <= 128
       ? undefined
@@ -784,7 +795,7 @@ const position = FolderByteRangeSchema.fields.offset
 const readRevision = FolderReadFileSchema.fields.revision
 const programFolderRead = Schema.Struct({
   kind: Schema.Literal("folder_read"),
-  ...aliasFile.fields,
+  ...ProgramJobFileSchema.fields,
   revision: Schema.optionalKey(readRevision),
   offset: Schema.optionalKey(position),
   length: Schema.optionalKey(
@@ -895,8 +906,15 @@ export const ProgramJobInputSchema = Schema.Union([
     ),
   }),
   Schema.Struct({
-    kind: Schema.Literals(["lookup", "wait", "cancel"]),
+    kind: Schema.Literals(["lookup", "cancel"]),
     receiptId: jobId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("wait"),
+    receiptId: jobId,
+    timeoutMs: Schema.optionalKey(
+      Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    ),
   }),
   ProgramFolderListSchema,
   ProgramFolderStageSchema,
@@ -921,6 +939,11 @@ export const ProgramJobInputSchema = Schema.Union([
     kind: Schema.Literal("select_account"),
     accountAlias: jobId,
     callableAddress: Schema.NonEmptyString.check(Schema.isMaxLength(2048)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("tool"),
+    callableAddress: Schema.NonEmptyString.check(Schema.isMaxLength(2048)),
+    arguments: Schema.JsonObject,
   }),
 ])
 export type ProgramJobInput = typeof ProgramJobInputSchema.Type
@@ -979,11 +1002,13 @@ export const RunnerJobResultSchema = Schema.Union([
       "failed",
       "needs_review",
     ]),
+    timedOut: Schema.optionalKey(Schema.Literal(true)),
     independent: Schema.Boolean,
     resources: Schema.optionalKey(ExecutionSurfaceResourceQuantitiesSchema),
     stdout: Schema.optionalKey(JobCommandResultSchema.fields.stdout),
     stderr: Schema.optionalKey(JobCommandResultSchema.fields.stderr),
     exitCode: Schema.optionalKey(JobCommandResultSchema.fields.exitCode),
+    toolResult: Schema.optionalKey(JobToolResultSchema),
     stdoutTruncated: Schema.optionalKey(Schema.Boolean),
     stderrTruncated: Schema.optionalKey(Schema.Boolean),
     error: Schema.optionalKey(
@@ -1311,11 +1336,13 @@ export const RunnerToolCallHookResultSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("unchanged"),
     afterHooks: Schema.Boolean,
+    afterHooksRequired: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     kind: Schema.Literal("changed"),
     input: GatewayJsonObjectSchema,
     afterHooks: Schema.Boolean,
+    afterHooksRequired: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({ kind: Schema.Literal("refused"), message: NonEmptyString }),
   Schema.Struct({
@@ -1328,7 +1355,11 @@ export const RunnerToolCallHookResultSchema = Schema.Union([
     pluginId: NonEmptyString,
     trailers: Schema.optional(Schema.Array(Schema.String)),
   }),
-  Schema.Struct({ kind: Schema.Literal("failed"), message: NonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("failed"),
+    message: NonEmptyString,
+    pluginId: Schema.optional(NonEmptyString),
+  }),
 ])
 export type RunnerToolCallHookResult = Schema.Schema.Type<
   typeof RunnerToolCallHookResultSchema

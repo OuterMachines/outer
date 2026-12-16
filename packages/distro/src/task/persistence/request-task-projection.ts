@@ -4,9 +4,22 @@ import type { TaskRecord } from "@outer/gate/contracts/task"
 import type { SqliteGatewayDatabaseService } from "@outer/gate-adapters/sqlite"
 import { canonicalJson } from "@outer/utils/canonical-json"
 import type { TaskPersonExecutor } from "@outer/gate/contracts/task-execution"
-import { and, asc, eq, gt, gte, lte, ne, or, type SQL, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { outerRequestTaskProjection } from "#outer/database/task-schema"
+import { taskRows } from "#outer/execution-core/task-row-schema"
 import { heldByOf, shownByOf } from "#outer/task/core/held-asks"
 import { readJournalContent } from "#outer/journal/content"
 import { journalPersistence, journalRefusal } from "#outer/journal/entry"
@@ -173,8 +186,17 @@ const ApprovedPermissionPayloadSchema = Schema.fromJsonString(
     permission: Schema.String,
     patterns: Schema.Array(Schema.String),
     metadata: Schema.optional(
-      Schema.Struct({ placeId: Schema.optional(Schema.String) }),
+      Schema.Struct({
+        placeId: Schema.optional(Schema.String),
+        placeComputer: Schema.optional(Schema.String),
+      }),
     ),
+  }),
+)
+
+const ResolvedPermissionResponseSchema = Schema.fromJsonString(
+  Schema.Struct({
+    optionId: Schema.optional(Schema.String),
   }),
 )
 
@@ -206,54 +228,162 @@ export function taskApprovalKey(permission: string, pattern: string) {
   )
 }
 
+function taskLineage(input: {
+  readonly database: SqliteGatewayDatabaseService
+  readonly taskId: string
+  readonly spaceId?: string | undefined
+  readonly rootId?: string | undefined
+  readonly personId?: string | undefined
+}) {
+  return Effect.gen(function* () {
+    const taskIds: Array<string> = []
+    const seen = new Set<string>()
+    let spaceId = input.spaceId
+    let rootId = input.rootId
+    let personId = input.personId
+    let current: string | undefined = input.taskId
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current)
+      const rows: ReadonlyArray<{
+        readonly taskId: string
+        readonly parentId: string | null
+        readonly spaceId: string
+        readonly rootId: string
+        readonly personId: string
+      }> = yield* input.database.db
+        .select({
+          taskId: taskRows.taskId,
+          parentId: taskRows.parentId,
+          spaceId: taskRows.spaceId,
+          rootId: taskRows.rootId,
+          personId: taskRows.personId,
+        })
+        .from(taskRows)
+        .where(eq(taskRows.taskId, current))
+        .all()
+      const row = rows[0]
+      if (row === undefined) {
+        if (taskIds.length === 0) taskIds.push(current)
+        break
+      }
+      spaceId ??= row.spaceId
+      rootId ??= row.rootId
+      personId ??= row.personId
+      if (
+        row.spaceId !== spaceId ||
+        row.rootId !== rootId ||
+        row.personId !== personId
+      )
+        break
+      taskIds.push(row.taskId)
+      current = row.parentId ?? undefined
+    }
+    return { taskIds, spaceId, rootId, personId }
+  })
+}
+
 export function approvedForTask(input: {
   readonly database: SqliteGatewayDatabaseService
   readonly taskId: string
   readonly placeId: string
+  readonly computerId?: string | undefined
+  readonly spaceId?: string | undefined
+  readonly rootId?: string | undefined
+  readonly personId?: string | undefined
   readonly permission: string
   readonly patterns: ReadonlyArray<string>
 }) {
-  return input.database.db
-    .select({ payloadJson: outerRequestTaskProjection.payloadJson })
-    .from(outerRequestTaskProjection)
-    .where(
-      and(
-        eq(outerRequestTaskProjection.taskId, input.taskId),
-        eq(outerRequestTaskProjection.kind, "permission"),
-        eq(outerRequestTaskProjection.status, "resolved"),
-        sql`json_extract(${outerRequestTaskProjection.responseJson}, '$.optionId') = 'approve_task'`,
-      ),
+  if (input.patterns.length === 0) return Effect.succeed(false)
+  return Effect.gen(function* () {
+    const lineage = yield* taskLineage(input)
+    if (lineage.taskIds.length === 0) return false
+    const depthOfTask = new Map(lineage.taskIds.map((id, index) => [id, index]))
+    const filters: Array<SQL> = [
+      inArray(outerRequestTaskProjection.taskId, lineage.taskIds),
+      eq(outerRequestTaskProjection.kind, "permission"),
+      eq(outerRequestTaskProjection.status, "resolved"),
+      sql`json_extract(${outerRequestTaskProjection.responseJson}, '$.optionId') IN ('approve_task', 'deny', 'reject')`,
+    ]
+    if (lineage.spaceId !== undefined)
+      filters.push(eq(outerRequestTaskProjection.spaceId, lineage.spaceId))
+    if (lineage.rootId !== undefined)
+      filters.push(eq(outerRequestTaskProjection.rootId, lineage.rootId))
+    if (lineage.personId !== undefined)
+      filters.push(eq(outerRequestTaskProjection.personId, lineage.personId))
+    const rows = yield* input.database.db
+      .select({
+        taskId: outerRequestTaskProjection.taskId,
+        requestTaskId: outerRequestTaskProjection.requestTaskId,
+        payloadJson: outerRequestTaskProjection.payloadJson,
+        responseJson: outerRequestTaskProjection.responseJson,
+        createdAt: outerRequestTaskProjection.createdAt,
+        updatedAt: outerRequestTaskProjection.updatedAt,
+      })
+      .from(outerRequestTaskProjection)
+      .where(and(...filters))
+      .orderBy(
+        asc(outerRequestTaskProjection.updatedAt),
+        asc(outerRequestTaskProjection.createdAt),
+        asc(outerRequestTaskProjection.requestTaskId),
+      )
+      .all()
+    const sorted = [...rows].sort((left, right) => {
+      if (left.updatedAt !== right.updatedAt)
+        return left.updatedAt < right.updatedAt ? -1 : 1
+      const leftDepth = depthOfTask.get(left.taskId) ?? Number.MAX_SAFE_INTEGER
+      const rightDepth =
+        depthOfTask.get(right.taskId) ?? Number.MAX_SAFE_INTEGER
+      if (leftDepth !== rightDepth) return rightDepth - leftDepth
+      if (left.createdAt !== right.createdAt)
+        return left.createdAt < right.createdAt ? -1 : 1
+      return left.requestTaskId < right.requestTaskId
+        ? -1
+        : left.requestTaskId > right.requestTaskId
+          ? 1
+          : 0
+    })
+    const approved = new Set<string>()
+    for (const row of sorted) {
+      const payload = Schema.decodeUnknownOption(
+        ApprovedPermissionPayloadSchema,
+      )(row.payloadJson)
+      const response = Schema.decodeUnknownOption(
+        ResolvedPermissionResponseSchema,
+      )(row.responseJson ?? "")
+      if (Option.isNone(payload) || Option.isNone(response)) continue
+      const optionId = response.value.optionId
+      if (
+        optionId !== "approve_task" &&
+        optionId !== "deny" &&
+        optionId !== "reject"
+      )
+        continue
+      const data = payload.value
+      if (data.permission !== input.permission) continue
+      const sameTask = row.taskId === input.taskId
+      const placeMatches = sameTask
+        ? (data.metadata?.placeId ?? input.placeId) === input.placeId
+        : data.metadata?.placeId === input.placeId
+      if (!placeMatches) continue
+      const computerMatches =
+        input.computerId === undefined ||
+        (sameTask
+          ? (data.metadata?.placeComputer ?? input.computerId) ===
+            input.computerId
+          : data.metadata?.placeComputer === input.computerId)
+      if (!computerMatches) continue
+      if (optionId === "approve_task") {
+        for (const pattern of data.patterns)
+          approved.add(taskApprovalKey(input.permission, pattern))
+      } else {
+        for (const pattern of data.patterns)
+          approved.delete(taskApprovalKey(input.permission, pattern))
+      }
+    }
+    return input.patterns.every((pattern) =>
+      approved.has(taskApprovalKey(input.permission, pattern)),
     )
-    .all()
-    .pipe(
-      Effect.map((rows) => {
-        const approved = new Set(
-          rows.flatMap((row) =>
-            Option.match(
-              Schema.decodeUnknownOption(ApprovedPermissionPayloadSchema)(
-                row.payloadJson,
-              ),
-              {
-                onNone: () => [],
-                onSome: (payload) =>
-                  payload.permission === input.permission &&
-                  (payload.metadata?.placeId ?? input.placeId) === input.placeId
-                    ? payload.patterns.map((pattern) =>
-                        taskApprovalKey(input.permission, pattern),
-                      )
-                    : [],
-              },
-            ),
-          ),
-        )
-        return (
-          input.patterns.length > 0 &&
-          input.patterns.every((pattern) =>
-            approved.has(taskApprovalKey(input.permission, pattern)),
-          )
-        )
-      }),
-    )
+  })
 }
 
 export function settledRequestsBelowRoots(

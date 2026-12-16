@@ -22,6 +22,7 @@ export type McpRequest = {
 }
 
 export type McpInThePlace = {
+  readonly hosts: (serverId: string, localOnly: boolean) => boolean
   readonly serves: (serverId: string) => Effect.Effect<boolean>
   readonly perform: (request: McpRequest) => Effect.Effect<Json, Error>
 }
@@ -75,10 +76,13 @@ function taggedParams(input: {
 export function makeMcpCalls<A>(input: {
   readonly scope: Scope.Scope
   readonly taskId: string
+  readonly onThisComputer: boolean
   readonly placeServers: ReadonlyArray<string>
   readonly remoteMcp: Option.Option<CellEgressRemoteMcpApi>
 }): McpCalls<A> {
   const placeServers = new Set(input.placeServers)
+  const hosts = (serverId: string, localOnly: boolean) =>
+    placeServers.has(serverId) && (!localOnly || input.onThisComputer)
   const pending = new Map<
     string,
     {
@@ -158,7 +162,7 @@ export function makeMcpCalls<A>(input: {
             )
           })
         const fiber = yield* Effect.forkIn(
-          run({ serves, perform }),
+          run({ hosts, serves, perform }),
           input.scope,
         )
         const first = yield* Effect.raceFirst(

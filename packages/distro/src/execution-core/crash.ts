@@ -1,4 +1,6 @@
 import { Effect, Option } from "effect"
+import { SqliteGatewayDatabase } from "@outer/gate-adapters/sqlite"
+import { crashHeld } from "#outer/execution-core/crash-hold"
 import {
   ExecutionCoreTasks,
   type AttemptRow,
@@ -9,6 +11,7 @@ import {
   consumedTurn,
   endAttempt,
   lastAttemptsOf,
+  storeFailure,
 } from "#outer/execution-core/rows"
 import { startsAgainCommandKey } from "#outer/task/core/starts-again"
 
@@ -24,10 +27,11 @@ export const crashCommandKey = (
 
 export function crashedTwiceInARow(taskId: string) {
   return Effect.gen(function* () {
-    const [latest, previous] = yield* lastAttemptsOf(taskId, 2)
-    if (latest?.outcome !== "crashed" || previous?.outcome !== "crashed")
-      return false
-    return !(yield* consumedTurn(latest.attemptId))
+    return yield* crashHeld(yield* SqliteGatewayDatabase, taskId).pipe(
+      Effect.mapError(
+        storeFailure("Whether the Task crashed twice in a row is unreadable."),
+      ),
+    )
   })
 }
 
@@ -89,8 +93,11 @@ export function crashed(
 function wake(taskId: string, told: string | undefined) {
   return Effect.gen(function* () {
     const tasks = yield* ExecutionCoreTasks
-    if ((yield* tasks.parent(taskId)) !== null) return "woke" as const
-    if (yield* crashedTwiceInARow(taskId)) return "held" as const
+    if (yield* tasks.crashLeftToParent(taskId)) return "woke" as const
+    if (yield* crashedTwiceInARow(taskId)) {
+      yield* tasks.startHeldByCrash(taskId)
+      return "held" as const
+    }
     yield* tasks.restart(taskId, told)
     return "woke" as const
   })
